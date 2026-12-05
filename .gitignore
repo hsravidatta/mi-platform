@@ -9,3 +9,4 @@ build/
 recordings/*.json
 models/*/
 !models/models.lock.yaml
+docker/nginx/certs/

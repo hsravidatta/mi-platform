@@ -81,21 +81,22 @@ This prints the **MI Cockpit password** for `priya.nair` (MIM manager), `arjun.m
 
 ### 4. Preflight
 ```bash
-make preflight        # checks Docker, ports 8000/8100/8200/8233/8300/8400/8501-8504, RAM, disk
+make preflight        # checks Docker, ports 80/443/8000/8100/8200/8233/8300/8400/8501-8504, RAM, disk
 ```
 
 ### 5. Start everything
 ```bash
-make up               # builds images, starts 17 services; the bootstrap container seeds data and starts pollers
+make up               # builds images, starts 18 services incl. nginx; the bootstrap container seeds data and starts pollers
 make status
 ```
-- MI Cockpit: http://localhost:8000
+- MI Cockpit: **https://<this-host>** through nginx (self-signed certificate; see [HTTPS](#https-nginx-reverse-proxy)).
+  On the host itself, http://localhost:8000 also works.
 - Temporal UI: http://localhost:8233
 - ServiceNow emulator: http://localhost:8100/api/now/table/incident
 - SAP lab: http://localhost:8300/lab/status · Salesforce/CPI lab: http://localhost:8400/lab/status
 
 ### 6. Run the demo
-Sign in to the Cockpit as `priya.nair` and press **Start S3**, or run `make demo`. Then:
+Sign in to the Cockpit at https://<this-host> as `priya.nair` and press **Start S3**, or run `make demo`. Then:
 1. Watch alerts become a P1, children get linked, and the declaration approval appear (about 1 minute).
 2. Approve **INC…-declare** in the Cockpit, by Teams `approve <ID>`, or by setting *Major incident state =
    Accepted* on the P1 in ServiceNow (the PDI Workbench path).
@@ -110,6 +111,25 @@ resumes the work on the other. `make break-sap` injects the fault by hand.
 make down             # keeps data
 make clean            # also deletes the volumes
 ```
+
+### HTTPS (nginx reverse proxy)
+`nginx` (1.27) terminates TLS on **443** and redirects **80** to it, then proxies to the Cockpit on `api:8000`.
+The live timeline (`/stream`, Server-Sent Events) is proxied without buffering.
+
+- `make bootstrap` and `make up` create a self-signed certificate in `docker/nginx/certs/` (git-ignored) if there
+  isn't one. Its names cover `localhost`, `127.0.0.1`, this host's name and its IPv4 addresses.
+- Add a DNS name or IP and reload nginx: `make certs FORCE=1 NAMES="mi-demo.corp.local 10.0.0.25"`.
+- Browsers warn about a self-signed certificate. To trust it on a Linux client:
+  `sudo cp docker/nginx/certs/mi.crt /usr/local/share/ca-certificates/mi-cockpit.crt && sudo update-ca-certificates`.
+  On Windows, import `mi.crt` into *Trusted Root Certification Authorities*.
+- To use your own certificate, put it in `docker/nginx/certs/` as `mi.crt` (full chain) and `mi.key`, then
+  `docker compose restart nginx`.
+- Port 8000 is published on `127.0.0.1` only (`API_BIND`), so other machines must go through nginx.
+  Ports can be changed with `HTTPS_PORT` and `HTTP_PORT` in `.env`. If you change `HTTPS_PORT`, open
+  `https://<host>:<port>` directly, because the port-80 redirect assumes 443.
+- Set `PUBLIC_BASE_URL=https://<host>` in `.env` (bootstrap does this) so links in Teams cards use HTTPS.
+  A Teams *outgoing webhook* needs a publicly trusted certificate, so a self-signed one is enough only for the
+  Cockpit and the Workflows cards.
 
 ### Without Docker (optional)
 `make native-up` runs the same services as local processes (`scripts/dev_native.sh`). It needs PostgreSQL 16 with
@@ -142,7 +162,8 @@ mi/
 knowledge/       runbooks, known errors, PIRs, service docs (markdown + front matter)
 agents/          LOB agent repos (git submodules)
 docs/            blueprint and architecture
-scripts/         install, bootstrap, preflight, demo, dev_native, models_pull
+docker/nginx/     nginx.conf (TLS reverse proxy); certs/ is generated and git-ignored
+scripts/         install, bootstrap, preflight, gen_cert, demo, dev_native, models_pull
 ```
 
 ## Tests
@@ -159,6 +180,9 @@ make test        # platform unit tests + each LOB repo's tests
 | Temporal `shard status unknown` | An old Temporal is still running or its DB is stale. Run `make down && make up`, or `make clean` for a fresh start. |
 | Agents show `unknown agent key` (401) | `AGENT_KEYS` is empty: delete `.env` and rerun `make bootstrap`. |
 | `agents/mi-agent-* missing` | `git submodule update --init --recursive`. Check that the four LOB repos exist under the same owner. |
+| Browser shows *Your connection is not private* | Expected with the self-signed certificate. Trust `docker/nginx/certs/mi.crt` (see HTTPS), or click through for the demo. |
+| `https://<host>` gives 502 | The api container isn't up yet: `make logs SVC=api`. |
+| Live timeline doesn't update over HTTPS | Check that `/stream` still has `proxy_buffering off` in `docker/nginx/nginx.conf`. |
 | Port in use | `make preflight` names it. Stop that service or change the port mapping in `docker-compose.yml`. |
 
 ## Roadmap

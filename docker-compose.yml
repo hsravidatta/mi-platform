@@ -86,8 +86,18 @@ services:
   # ---------------------------------------------------------------- MI platform
   api:
     <<: *core
-    command: ["uvicorn", "mi.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
-    ports: ["8000:8000"]                               # MI Cockpit
+    command: ["uvicorn", "mi.api.app:app", "--host", "0.0.0.0", "--port", "8000",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    ports: ["${API_BIND:-127.0.0.1}:8000:8000"]        # direct HTTP for this host only; others use nginx
+  nginx:
+    image: nginx:1.27-alpine                           # TLS reverse proxy in front of the MI Cockpit
+    depends_on: [api]
+    ports: ["${HTTPS_PORT:-443}:443", "${HTTP_PORT:-80}:80"]
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./docker/nginx/certs:/etc/nginx/certs:ro
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"], interval: 10s, retries: 10 }
+    restart: unless-stopped
   worker:
     <<: *core
     command: ["python", "-m", "mi.worker"]

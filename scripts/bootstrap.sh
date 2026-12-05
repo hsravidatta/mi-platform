@@ -25,4 +25,11 @@ if [ ! -f .env ]; then
 else
   log ".env exists: left unchanged"
 fi
+log "self-signed TLS certificate for nginx"
+bash scripts/gen_cert.sh
+host=$(hostname -f 2>/dev/null || hostname)
+if grep -qE '^PUBLIC_BASE_URL=(http://localhost:8000|https://localhost)' .env; then
+  sed -i -E "s#^PUBLIC_BASE_URL=[^ ]*#PUBLIC_BASE_URL=https://${host}#" .env
+  log "PUBLIC_BASE_URL=https://${host}"
+fi
 log "done. Next: make up"

@@ -11,9 +11,13 @@ bootstrap:       ## step 2: fetch LOB agent repos, create .env with secrets
 	bash scripts/bootstrap.sh
 preflight:       ## step 3: check the host
 	bash scripts/preflight.sh
+certs:           ## self-signed TLS cert for nginx (FORCE=1 to regenerate, NAMES="host ip" to add SANs)
+	bash scripts/gen_cert.sh $(if $(FORCE),--force) $(NAMES)
+	-docker compose ps -q nginx >/dev/null 2>&1 && docker compose exec -T nginx nginx -s reload 2>/dev/null || true
 up:              ## step 4: build and start everything (seed + pollers run once)
+	bash scripts/gen_cert.sh
 	docker compose up -d --build
-	@echo "MI Cockpit http://localhost:8000 · Temporal UI http://localhost:8233"
+	@echo "MI Cockpit https://$$(hostname -f 2>/dev/null || hostname) (self-signed) · local http://localhost:8000 · Temporal UI http://localhost:8233"
 status:          ## show containers and lab health
 	docker compose ps
 	docker compose exec -T api labctl status || true
@@ -40,4 +44,4 @@ native-down:     ## stop the native run
 	bash scripts/dev_native.sh stop
 models:          ## milestone 2: pull pinned local models
 	bash scripts/models_pull.sh
-.PHONY: help install bootstrap preflight up status demo reset break-sap chaos-worker logs down clean test native-up native-down models
+.PHONY: help install bootstrap preflight certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models
