@@ -36,6 +36,14 @@ class Settings:
     snow_url: str = field(default_factory=lambda: _env("SNOW_INSTANCE_URL", "http://localhost:8100"))
     snow_user: str = field(default_factory=lambda: _env("SNOW_USER", "admin"))
     snow_password: str = field(default_factory=lambda: _env("SNOW_PASSWORD", "admin"))
+    snow_timeout: int = field(default_factory=lambda: int(_env("SNOW_TIMEOUT", "20")))
+    # outbound TLS (Admin → Network): verify certificates; extra CA bundle file written from the Admin page
+    tls_verify: bool = field(default_factory=lambda: _env("TLS_VERIFY", "true").lower() != "false")
+    ca_bundle: str = ""
+    # integration health checks (Admin → Health)
+    health_interval_s: int = field(default_factory=lambda: int(_env("HEALTH_INTERVAL_S", "60")))
+    health_fail_threshold: int = field(default_factory=lambda: int(_env("HEALTH_FAIL_THRESHOLD", "2")))
+    health_notify_teams: bool = field(default_factory=lambda: _env("HEALTH_NOTIFY_TEAMS", "true").lower() != "false")
     itsm_adapter: str = field(default_factory=lambda: _env("ITSM_ADAPTER", "mock"))
 
     # OpsRamp (emulator or real tenant; same v2 API)

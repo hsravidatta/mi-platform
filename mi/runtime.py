@@ -1,0 +1,428 @@
+"""Runtime settings managed from the MI Cockpit Admin pages.
+
+Precedence: a value saved in the Cockpit (table mi_setting) > environment / .env > built-in default.
+Secrets are encrypted at rest (Fernet; key derived from SESSION_SECRET, or SETTINGS_KEY if set).
+Every process (api, worker, intake) re-applies saved settings every few seconds, so most changes take effect without a
+restart. Users, roles and the Entra ID mapping also live in the database (imported once from config/access.yaml and
+COCKPIT_USERS), so they are edited in the Cockpit too.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import logging
+import os
+import secrets
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from mi import db
+from mi.config import Settings, _pairs, settings
+
+_BASE = Settings()        # environment / built-in values, before any Cockpit overrides
+
+log = logging.getLogger("mi.runtime")
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS mi_setting (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mi_setting_audit (
+  id BIGSERIAL PRIMARY KEY,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actor TEXT NOT NULL,
+  area TEXT NOT NULL,
+  item TEXT NOT NULL,
+  change TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mi_role (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  approve_max_tier INT NOT NULL DEFAULT 0,
+  approve_domains JSONB NOT NULL DEFAULT '[]',
+  can JSONB NOT NULL DEFAULT '[]',
+  builtin BOOLEAN NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS mi_user (
+  login TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  team TEXT NOT NULL DEFAULT '',
+  upn TEXT,
+  role TEXT NOT NULL,
+  admin BOOLEAN NOT NULL DEFAULT false,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  password_hash TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mi_user_upn ON mi_user (lower(upn)) WHERE upn IS NOT NULL AND upn <> '';
+CREATE TABLE IF NOT EXISTS mi_health_check (
+  id BIGSERIAL PRIMARY KEY,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  connector TEXT NOT NULL,
+  status TEXT NOT NULL,
+  latency_ms INT,
+  message TEXT
+);
+CREATE INDEX IF NOT EXISTS mi_health_check_conn ON mi_health_check (connector, id DESC);
+CREATE TABLE IF NOT EXISTS mi_health_state (
+  connector TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  since TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  latency_ms INT,
+  message TEXT,
+  failures INT NOT NULL DEFAULT 0
+);
+"""
+
+
+# ------------------------------------------------------------------ setting definitions
+@dataclass
+class Def:
+    key: str
+    group: str
+    label: str
+    kind: str = "str"            # str | secret | bool | int | float | select | url | text | json
+    attr: str | None = None      # attribute on mi.config.settings
+    env: str | None = None
+    help: str = ""
+    options: list[str] = field(default_factory=list)
+    default: Any = None
+
+
+DEFS: list[Def] = [
+    # ServiceNow
+    Def("itsm_adapter", "servicenow", "Mode", "select", "itsm_adapter", "ITSM_ADAPTER", "mock = built-in emulator, pdi = your instance", ["mock", "pdi"]),
+    Def("snow_url", "servicenow", "Instance URL", "url", "snow_url", "SNOW_INSTANCE_URL", "https://devNNNNNN.service-now.com (no trailing path)"),
+    Def("snow_user", "servicenow", "Integration user", "str", "snow_user", "SNOW_USER", "Basic auth user, e.g. mi.integration"),
+    Def("snow_password", "servicenow", "Password", "secret", "snow_password", "SNOW_PASSWORD"),
+    Def("snow_timeout", "servicenow", "Timeout (s)", "int", "snow_timeout", "SNOW_TIMEOUT", "per request", default=20),
+    # OpsRamp
+    Def("opsramp_url", "opsramp", "API base URL", "url", "opsramp_url", "OPSRAMP_BASE_URL", "https://<tenant>.api.opsramp.com"),
+    Def("opsramp_tenant", "opsramp", "Tenant ID", "str", "opsramp_tenant", "OPSRAMP_TENANT_ID"),
+    Def("opsramp_client_id", "opsramp", "Client ID (key)", "str", "opsramp_client_id", "OPSRAMP_CLIENT_ID"),
+    Def("opsramp_client_secret", "opsramp", "Client secret", "secret", "opsramp_client_secret", "OPSRAMP_CLIENT_SECRET"),
+    # LiteLLM
+    Def("llm_mode", "litellm", "LLM mode", "select", "llm_mode", "LLM_MODE", "rules = no model calls", ["rules", "live", "record", "replay"]),
+    Def("litellm_url", "litellm", "LiteLLM base URL", "url", "litellm_url", "LITELLM_BASE_URL", "without /v1"),
+    Def("litellm_key", "litellm", "LiteLLM API key", "secret", "litellm_key", "LITELLM_API_KEY"),
+    Def("model_fast", "litellm", "Alias: fast", "str", "model_fast", "LITELLM_MODEL_FAST", "model name or alias in LiteLLM"),
+    Def("model_reasoning", "litellm", "Alias: reasoning", "str", "model_reasoning", "LITELLM_MODEL_REASONING"),
+    # Teams
+    Def("teams_url_warroom", "teams", "Workflows URL: war room channel", "secret", "teams_url_warroom", "TEAMS_WORKFLOW_URL_WARROOM", "the URL contains a signature: treated as a secret"),
+    Def("teams_url_exec", "teams", "Workflows URL: exec channel", "secret", "teams_url_exec", "TEAMS_WORKFLOW_URL_EXEC"),
+    Def("teams_hmac", "teams", "Outgoing webhook security token", "secret", "teams_hmac", "TEAMS_OUTGOING_HMAC"),
+    Def("teams_approvers", "teams", "Teams name → Cockpit login", "text", "teams_approvers", "TEAMS_APPROVERS", "Priya Nair:priya.nair, Ryan Mitchell:ryan.mitchell"),
+    # Salesforce
+    Def("sfdc_instance_key", "salesforce", "Trust API instance key", "str", "sfdc_instance_key", "SFDC_INSTANCE_KEY", "e.g. NA224; empty = emulated"),
+    # Sign-in
+    Def("auth_entra_enabled", "signin", "Microsoft Entra ID sign-in", "bool", "auth_entra_enabled", "AUTH_ENTRA_ENABLED"),
+    Def("entra_tenant_id", "signin", "Directory (tenant) ID", "str", "entra_tenant_id", "ENTRA_TENANT_ID"),
+    Def("entra_client_id", "signin", "Application (client) ID", "str", "entra_client_id", "ENTRA_CLIENT_ID"),
+    Def("entra_client_secret", "signin", "Client secret", "secret", "entra_client_secret", "ENTRA_CLIENT_SECRET"),
+    Def("auth_entra_simulate", "signin", "Show 'Simulate Entra sign-in' (demo only)", "bool", "auth_entra_simulate", "AUTH_ENTRA_SIMULATE"),
+    Def("entra.default_role", "signin", "Default role for unlisted Entra users", "select", None, None, "", [], "elt_viewer"),
+    Def("entra.allow_unlisted", "signin", "Allow Entra users not in the user list", "bool", None, None, "if off, only listed users or mapped app roles/groups get in", default=True),
+    Def("entra.app_roles", "signin", "App role → MI role", "json", None, None, "", default={}),
+    Def("entra.groups", "signin", "Group (object ID or name) → MI role", "json", None, None, "", default={}),
+    # Network
+    Def("https_proxy", "network", "HTTPS proxy", "str", None, "HTTPS_PROXY", "http://proxy.corp:8080; used for ServiceNow, OpsRamp, Entra, Teams, LiteLLM"),
+    Def("http_proxy", "network", "HTTP proxy", "str", None, "HTTP_PROXY"),
+    Def("no_proxy", "network", "No proxy for", "str", None, "NO_PROXY", "internal names are always added"),
+    Def("tls_verify", "network", "Verify TLS certificates", "bool", "tls_verify", "TLS_VERIFY", "turn off only to diagnose", default=True),
+    Def("ca_bundle_pem", "network", "Extra CA certificates (PEM)", "text", None, "CA_BUNDLE_PEM", "paste your corporate root/intercepting CA if TLS inspection is used"),
+    # General / health
+    Def("public_base_url", "general", "Public base URL", "url", "public_base_url", "PUBLIC_BASE_URL", "used in Teams links and the Entra redirect URI"),
+    Def("demo_speed", "general", "Demo speed (business time ÷ wall time)", "float", "demo_speed", "DEMO_SPEED"),
+    Def("health_interval_s", "health", "Health check interval (s)", "int", "health_interval_s", "HEALTH_INTERVAL_S", "", default=60),
+    Def("health_fail_threshold", "health", "Failures before alerting", "int", "health_fail_threshold", "HEALTH_FAIL_THRESHOLD", "consecutive failed checks", default=2),
+    Def("health_notify_teams", "health", "Post integration alerts to Teams", "bool", "health_notify_teams", "HEALTH_NOTIFY_TEAMS", "", default=True),
+]
+BY_KEY = {d.key: d for d in DEFS}
+INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp," \
+                    "lab-sap,lab-sfdc,lab-monitor,agent-erp,agent-network,agent-security,agent-cloud,nginx"
+_env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
+
+
+# ------------------------------------------------------------------ secrets
+def _fernet():
+    from cryptography.fernet import Fernet
+    seed = os.environ.get("SETTINGS_KEY") or settings.session_secret
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(("mi-settings:" + seed).encode()).digest()))
+
+
+def encrypt(text: str) -> str:
+    return _fernet().encrypt(text.encode()).decode()
+
+
+def decrypt(token: str) -> str:
+    return _fernet().decrypt(token.encode()).decode()
+
+
+def mask(value: str | None) -> str:
+    if not value:
+        return ""
+    return "•••• " + value[-4:] if len(value) > 8 else "••••"
+
+
+# ------------------------------------------------------------------ passwords (scrypt)
+def hash_password(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    return f"scrypt$16384$8$1${base64.b64encode(salt).decode()}${base64.b64encode(h).decode()}"
+
+
+def check_password(pw: str, stored: str | None) -> bool:
+    try:
+        _, n, r, p, salt, h = (stored or "").split("$")
+        got = hashlib.scrypt(pw.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p), dklen=32)
+        return secrets.compare_digest(got, base64.b64decode(h))
+    except Exception:
+        return False
+
+
+# ------------------------------------------------------------------ store
+def init() -> None:
+    db.q(SCHEMA_SQL)
+    _import_access()
+
+
+def _raw() -> dict[str, dict]:
+    return {r["key"]: r for r in db.q("SELECT key, value, updated_by, updated_at FROM mi_setting")}
+
+
+def _decode(d: Def, stored: Any) -> Any:
+    if d.kind == "secret" and isinstance(stored, dict) and "enc" in stored:
+        try:
+            return decrypt(stored["enc"])
+        except Exception:
+            log.warning("cannot decrypt %s (SESSION_SECRET/SETTINGS_KEY changed?)", d.key)
+            return None
+    return stored
+
+
+def _cast(d: Def, v: Any) -> Any:
+    if v is None:
+        return None
+    if d.kind == "bool":
+        return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
+    if d.kind == "int":
+        return int(v)
+    if d.kind == "float":
+        return float(v)
+    if d.kind == "json":
+        return v if isinstance(v, (dict, list)) else json.loads(v or "{}")
+    return str(v).strip()
+
+
+def env_value(d: Def) -> Any:
+    if d.env and os.environ.get(d.env) not in (None, ""):
+        return _cast(d, os.environ[d.env])
+    if d.attr and hasattr(_BASE, d.attr):
+        v = getattr(_BASE, d.attr)
+        return ",".join(f"{k}:{x}" for k, x in v.items()) if isinstance(v, dict) else v
+    return d.default
+
+
+def get(key: str, raw: dict | None = None) -> Any:
+    d = BY_KEY[key]
+    raw = _raw() if raw is None else raw
+    if key in raw:
+        return _cast(d, _decode(d, raw[key]["value"]))
+    return env_value(d)
+
+
+def save(key: str, value: Any, actor: str) -> None:
+    d = BY_KEY[key]
+    v = _cast(d, value)
+    stored: Any = {"enc": encrypt(v)} if d.kind == "secret" and v else v
+    old = get(key)
+    db.q("INSERT INTO mi_setting (key, value, updated_by, updated_at) VALUES (%s,%s,%s,now()) "
+         "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()",
+         (key, db.j(stored), actor))
+    shown = (lambda x: mask(x) if d.kind == "secret" else json.dumps(x, ensure_ascii=False)[:120])
+    audit(actor, "setting", key, f"{shown(old)} → {shown(v)}")
+    notify()
+
+
+def reset(key: str, actor: str) -> None:
+    db.q("DELETE FROM mi_setting WHERE key=%s", (key,))
+    audit(actor, "setting", key, "reset to .env / default")
+    notify()
+
+
+def audit(actor: str, area: str, item: str, change: str) -> None:
+    db.q("INSERT INTO mi_setting_audit (actor, area, item, change) VALUES (%s,%s,%s,%s)", (actor, area, item, change))
+
+
+def notify() -> None:
+    try:
+        import redis
+        redis.Redis.from_url(settings.redis_url).publish("mi:config", "changed")
+    except Exception:
+        pass
+    apply()
+
+
+def describe() -> list[dict]:
+    raw = _raw()
+    out = []
+    for d in DEFS:
+        stored = raw.get(d.key)
+        val = get(d.key, raw)
+        source = "cockpit" if stored else ("env" if d.env and os.environ.get(d.env) not in (None, "") else "default")
+        out.append({"key": d.key, "group": d.group, "label": d.label, "kind": d.kind, "help": d.help,
+                    "options": d.options, "source": source,
+                    "updated_by": stored["updated_by"] if stored else None,
+                    "updated_at": stored["updated_at"] if stored else None,
+                    "value": (mask(val) if d.kind == "secret" else val), "is_set": bool(val)})
+    return out
+
+
+# ------------------------------------------------------------------ apply to this process
+_ca_file: str | None = None
+
+
+def apply() -> None:
+    """Overlay saved settings onto mi.config.settings and the process environment (proxy, CA)."""
+    global _ca_file
+    try:
+        raw = _raw()
+    except Exception as exc:
+        log.debug("settings not applied: %s", exc)
+        return
+    for d in DEFS:
+        if not d.attr:
+            continue
+        v = get(d.key, raw)
+        if d.key == "teams_approvers":
+            v = _pairs(v or "")
+        if v is not None:
+            setattr(settings, d.attr, v)
+    # proxy: saved value > original environment
+    for key, names in (("https_proxy", ("HTTPS_PROXY", "https_proxy")), ("http_proxy", ("HTTP_PROXY", "http_proxy"))):
+        v = get(key, raw)
+        for n in names:
+            if v:
+                os.environ[n] = v
+            elif _env_snapshot.get(n) is None:
+                os.environ.pop(n, None)
+    np = ",".join(filter(None, [get("no_proxy", raw) or "", INTERNAL_NO_PROXY]))
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = np
+    pem = (get("ca_bundle_pem", raw) or "").strip()
+    if pem:
+        import certifi
+        if _ca_file is None:
+            _ca_file = os.path.join(tempfile.gettempdir(), "mi-ca-bundle.pem")
+        with open(certifi.where()) as base, open(_ca_file, "w") as out:
+            out.write(base.read() + "\n" + pem + "\n")
+        settings.ca_bundle = _ca_file
+    else:
+        settings.ca_bundle = ""
+    _access_cache["t"] = 0
+
+
+def verify() -> Any:
+    """httpx 'verify' argument for outbound calls."""
+    if not getattr(settings, "tls_verify", True):
+        return False
+    return getattr(settings, "ca_bundle", "") or True
+
+
+_started = False
+
+
+def start_refresher(every: float = 10.0) -> None:
+    """Re-apply saved settings periodically (and immediately on a 'mi:config' Redis message)."""
+    global _started
+    if _started:
+        return
+    _started = True
+    apply()
+
+    def loop() -> None:
+        while True:
+            time.sleep(every)
+            apply()
+
+    def listen() -> None:
+        while True:
+            try:
+                import redis
+                ps = redis.Redis.from_url(settings.redis_url).pubsub()
+                ps.subscribe("mi:config")
+                for m in ps.listen():
+                    if m.get("type") == "message":
+                        apply()
+            except Exception:
+                time.sleep(5)
+
+    threading.Thread(target=loop, daemon=True, name="settings-refresh").start()
+    threading.Thread(target=listen, daemon=True, name="settings-listen").start()
+
+
+# ------------------------------------------------------------------ users, roles (DB) + one-time import
+_access_cache: dict = {"t": 0, "v": None}
+
+
+def _import_access() -> None:
+    """First start: copy roles, users and the Entra mapping from config/access.yaml, passwords from COCKPIT_USERS.
+    Later starts: add roles/users that are new in the file (never overwrite what the Cockpit changed)."""
+    from mi import access
+    cfg = access.file_config()
+    for rid, r in cfg["roles"].items():
+        db.q("INSERT INTO mi_role (id, label, description, approve_max_tier, approve_domains, can, builtin) "
+             "VALUES (%s,%s,%s,%s,%s,%s,true) ON CONFLICT (id) DO NOTHING",
+             (rid, r["label"], r.get("description", ""), r["approve"]["max_tier"], db.j(r["approve"]["domains"]),
+              db.j(r.get("can", []))))
+    creds = settings.users()
+    for u in cfg.get("users", []):
+        pw = creds.get(u["login"], (None,))[0]
+        db.q("INSERT INTO mi_user (login, name, team, upn, role, admin, password_hash) VALUES (%s,%s,%s,%s,%s,%s,%s) "
+             "ON CONFLICT (login) DO NOTHING",
+             (u["login"], u["name"], u.get("team", ""), u.get("upn"), u["role"], bool(u.get("admin")),
+              hash_password(pw) if pw else None))
+    for login, (pw, role) in creds.items():      # .env-only users (not in access.yaml)
+        db.q("INSERT INTO mi_user (login, name, role, password_hash) VALUES (%s,%s,%s,%s) ON CONFLICT (login) DO NOTHING",
+             (login, login, role if role in cfg["roles"] else "elt_viewer", hash_password(pw)))
+    e = cfg.get("entra", {})
+    for key, val in (("entra.app_roles", e.get("app_roles", {})), ("entra.groups", e.get("groups", {})),
+                     ("entra.default_role", e.get("default_role", "elt_viewer")),
+                     ("entra.allow_unlisted", e.get("allow_unlisted", True))):
+        db.q("INSERT INTO mi_setting (key, value, updated_by) VALUES (%s,%s,'import: config/access.yaml') "
+             "ON CONFLICT (key) DO NOTHING", (key, db.j(val)))
+
+
+def access_data() -> dict:
+    """Roles, users and Entra mapping as one dict (cached for a few seconds)."""
+    if _access_cache["v"] and time.time() - _access_cache["t"] < 5:
+        return _access_cache["v"]
+    from mi import access
+    roles = {r["id"]: {"label": r["label"], "description": r["description"],
+                       "approve": {"max_tier": r["approve_max_tier"], "domains": r["approve_domains"]}, "can": r["can"],
+                       "builtin": r["builtin"]} for r in db.q("SELECT * FROM mi_role ORDER BY approve_max_tier DESC, id")}
+    users = db.q("SELECT login, name, team, upn, role, admin, enabled, (password_hash IS NOT NULL) AS has_password, "
+                 "last_login, updated_at FROM mi_user ORDER BY role, name")
+    raw = _raw()
+    v = {"roles": roles, "users": users, "domains": access.file_config().get("domains", {}),
+         "entra": {"app_roles": get("entra.app_roles", raw) or {}, "groups": get("entra.groups", raw) or {},
+                   "default_role": get("entra.default_role", raw) or "elt_viewer",
+                   "allow_unlisted": get("entra.allow_unlisted", raw)}}
+    _access_cache.update(t=time.time(), v=v)
+    return v
+
+
+def password_hash(login: str) -> tuple[bool, str | None, bool]:
+    """(exists, hash, enabled) for a local login."""
+    r = db.q1("SELECT password_hash, enabled FROM mi_user WHERE login=%s", (login,))
+    return (bool(r), r["password_hash"] if r else None, r["enabled"] if r else False)

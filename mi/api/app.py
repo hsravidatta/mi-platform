@@ -28,9 +28,11 @@ from mi.tools import registry
 
 app = FastAPI(title="MI platform API")
 app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", max_age=12 * 3600)
+from mi.api.admin import router as admin_router  # noqa: E402
 from mi.api.entra import router as entra_router  # noqa: E402
 
 app.include_router(entra_router)
+app.include_router(admin_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()
@@ -51,7 +53,18 @@ def need_user(request: Request) -> dict:
     u = user(request)
     if not u:
         raise HTTPException(401, "login required")
-    if "display" not in u:                       # session from an older version: enrich once
+    # re-read person and role on every request, so Admin changes (role, disable) apply at once
+    person = access._person(login=u["name"]) or (access._person(upn=u["upn"]) if u.get("upn") else None)
+    if person is not None:
+        if person.get("enabled") is False:
+            request.session.clear()
+            raise HTTPException(401, "account disabled")
+        fresh = {**u, "display": person.get("name") or u.get("display", u["name"]), "team": person.get("team", ""),
+                 "role": person.get("role") or u["role"], "admin": bool(person.get("admin"))}
+        fresh["role_label"] = access.roles().get(fresh["role"], {}).get("label", fresh["role"])
+        if fresh != u:
+            request.session["user"] = u = fresh
+    elif "display" not in u:
         u = {**access.by_login(u["name"]), "auth": u.get("auth", "local")}
         request.session["user"] = u
     return u
@@ -67,6 +80,8 @@ def need(request: Request, action: str) -> dict:
 @app.on_event("startup")
 def _startup() -> None:
     db.init_schema()
+    from mi import runtime
+    runtime.start_refresher()
 
 
 # ------------------------------------------------------------------ sign-in (local; Entra via Keycloak in M3)

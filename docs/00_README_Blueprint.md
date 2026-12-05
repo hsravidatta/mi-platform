@@ -1,6 +1,6 @@
 # 00 · AI-Led Major Incident Management Prototype: Blueprint Index
 
-**Version 0.7 · December 2026** · the code that implements it lives in this repository (`mi-platform`) and four LOB agent repositories (`mi-agent-erp`, `-network`, `-security`, `-cloud`)
+**Version 0.8 · December 2026** · the code that implements it lives in this repository (`mi-platform`) and four LOB agent repositories (`mi-agent-erp`, `-network`, `-security`, `-cloud`)
 
 This set of documents is a **blueprint for generating the code and the application** of an AI-agent-led Major Incident Management (MIM) prototype. The AI agents act as the single IT MIM SPOC across the ERP, Security, Network and Cloud teams. The audience for the finished prototype is the executive leadership team (ELT), as a live demo and walkthrough.
 
@@ -46,6 +46,8 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D20 | **Roles by approval tier × domain** (MIM manager, LOB on-call lead, Application engineer, Windows/Linux engineer, Executive viewer) in `config/access.yaml`; the same file maps **Entra ID** users, app roles and groups | 05 §0.2–0.3, 12 §8 |
 | D21 | Prototype signs in to **Entra ID directly** (OIDC + PKCE); Keycloak brokering stays the target when other apps share the login | 05 §0.3 |
 | D22 | Cockpit built as **one vanilla-JS page** served by the API (no build chain) for the prototype; Next.js is the target | 13 §1 |
+| D23 | **Settings, users, roles and SSO are managed in the MI Cockpit (Admin)**, stored in Postgres (secrets encrypted), applied live; `.env` and `access.yaml` are only the initial values | 12 §9 |
+| D24 | **Automatic integration health checks** in a durable Temporal workflow, with step-by-step diagnostics, alerts and a banner for everyone | 12 §9–10 |
 | D8 | Separation of duties: no LLM agent executes changes; a deterministic **executor** runs approved runbooks after an OPA check and re-validation | 01 §9, 03 §7.7 |
 
 ## As built (v0.7) vs blueprint
@@ -54,7 +56,8 @@ This set of documents is a **blueprint for generating the code and the applicati
 | Scenarios | S3 SAP + Salesforce (self-healing, end to end); S1 Email (human-led, war room, *Mark resolved*); S1+S3 together | Email and Internet labs with self-healing runbooks (S2) |
 | Agents | Commander, Runbook, Summary, Scribe, RCA, Executor + 4 LOB agents over A2A in their own repos | Comms agent, chat responder, memory consolidation, Laya decisions |
 | Cockpit | Dashboard, MI workspaces, war room, approvals, landscape (55 systems), agents, history, RCA reports, governance | Runbook-runs, knowledge viewer, insights, memory review, durable-jobs pages |
-| Identity | Local accounts + Entra ID (OIDC) with role mapping; 9 demo users across 5 roles | Keycloak broker, TOTP, OpenBao |
+| Identity | Local accounts + Entra ID (OIDC) with role mapping; 10 demo users across 5 roles; managed in Admin | Keycloak broker, TOTP, OpenBao |
+| Operations | Admin pages (connections + tests, health, SSO, users, roles, network, audit); automatic health checks | Grafana dashboards, paging integration |
 | Platform | FastAPI, Temporal, LangGraph, NATS, Postgres, Redis, nginx TLS, Compose | OPA, MCP gateway, OTel stack, Langfuse, chaos tooling |
 
 ## How to generate the application with a coding agent

@@ -1,6 +1,6 @@
 # 13 · Technology stack: what is used, and why
 
-**Version 0.7 · December 2026.** Two columns matter: **As built** is what the code in these repositories runs today;
+**Version 0.8 · December 2026.** Two columns matter: **As built** is what the code in these repositories runs today;
 **Target** is what the blueprint (files 01, 09–11) adds on the way to production. Everything is open source unless
 marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 and your LiteLLM server.
 
@@ -22,8 +22,11 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 | **Python 3.12** | As built | One language for API, agents, workflows, emulators and lab |
 | **FastAPI** + **Uvicorn** | As built | MI API: Cockpit read models, approvals, war room, governed tool API for agents, Teams outgoing webhook, report pages, SSE |
 | Starlette `SessionMiddleware` + **itsdangerous** | As built | Signed session cookie after local or Entra ID sign-in |
+| **cryptography (Fernet)** | As built | Encrypts secrets saved in Admin (ServiceNow password, client secrets, webhook URLs) at rest in Postgres |
+| **hashlib.scrypt** (Python standard library) | As built | Hashes local Cockpit passwords |
+| **certifi** + custom CA bundle | As built | Trust store for outbound TLS, extended with a corporate CA pasted in Admin → Network |
 | **PyJWT[crypto]** | As built | Validates Microsoft Entra ID ID tokens (RS256 via the tenant's JWKS, audience, issuer, nonce) |
-| **Temporal OSS** (server via `temporal` CLI dev server; **temporalio** Python SDK) | As built | Durable workflows: one `MajorIncidentWorkflow` per MI, `ApprovalWorkflow` with escalation ladder, ITSM/OpsRamp pollers with watermarks; survives worker crashes (`make chaos-worker`) |
+| **Temporal OSS** (server via `temporal` CLI dev server; **temporalio** Python SDK) | As built | Durable workflows: one `MajorIncidentWorkflow` per MI, `ApprovalWorkflow` with escalation ladder, ITSM/OpsRamp pollers with watermarks, `HealthCheckWorkflow` (integration health every 60 s); survives worker crashes (`make chaos-worker`) |
 | **LangGraph** | As built | Agent reasoning graphs: Commander triage, Runbook agent, each LOB agent (`gather → analyze → narrate`) |
 | **langchain-openai** → **your LiteLLM** server | As built (optional) | OpenAI-compatible calls by alias (`mi-fast`, `mi-reasoning`); modes rules / live / record / replay |
 | **NATS JetStream** (`nats-py`) | As built | Event bus between pollers and intake (`events.alerts`, `events.itsm`), durable consumers |
@@ -88,7 +91,10 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 
 | Control | How |
 |---|---|
-| Sign-in | Local accounts (`COCKPIT_USERS`) or Entra ID (OIDC + PKCE); roles from `config/access.yaml` |
+| Sign-in | Local accounts (scrypt-hashed passwords in Postgres) or Entra ID (OIDC + PKCE); people, roles and mapping managed in Admin |
+| Admin | Separate admin flag; last enabled admin can't be removed; every change and connection test in an audit log; host CLI break-glass (`mi admin`) |
+| Settings secrets | Encrypted at rest (Fernet), shown masked, write-only in the UI |
+| Integration monitoring | Automatic health checks, down/recovered events, banner for all users, Teams alert |
 | Authorisation | Role → approval tier + domain (application / infrastructure / network / security / MI), checked in the API and shown in the UI |
 | Agent least privilege | Per-agent tool allow-list; write tools executor-only; every call logged (`mi_tool_call`) |
 | Agent identity | `X-Agent-Key` per LOB agent; `X-API-Key` on A2A |

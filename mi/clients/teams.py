@@ -34,7 +34,8 @@ def post(payload: dict, channel: str = "warroom") -> bool:
     started = time.time()
     status = None
     try:
-        r = httpx.post(url, json=payload, timeout=10)
+        from mi import runtime
+        r = httpx.post(url, json=payload, timeout=10, verify=runtime.verify())
         status = r.status_code
         return r.status_code < 300
     except httpx.HTTPError as exc:

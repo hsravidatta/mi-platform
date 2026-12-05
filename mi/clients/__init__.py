@@ -24,8 +24,11 @@ class Logged:
     """Small wrapper around httpx.Client that records every call."""
 
     def __init__(self, connector: str, base_url: str, emulated: bool, **kw):
+        from mi import runtime
         self.connector, self.emulated = connector, emulated
-        self.http = httpx.Client(base_url=base_url, timeout=kw.pop("timeout", 15), **kw)
+        # trust_env: honours HTTPS_PROXY / NO_PROXY (Admin → Network or the host environment)
+        self.http = httpx.Client(base_url=base_url, timeout=kw.pop("timeout", 15), verify=runtime.verify(),
+                                 trust_env=True, **kw)
 
     def request(self, method: str, path: str, **kw) -> httpx.Response:
         started = time.time()

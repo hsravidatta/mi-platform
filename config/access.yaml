@@ -1,6 +1,7 @@
 # MI Cockpit access: who people are, which role they have, and how Entra ID sign-ins map to them.
-# Passwords for LOCAL sign-in are NOT here: they live in .env (COCKPIT_USERS=login:password:role,...).
-# The role below wins over the role in COCKPIT_USERS. See docs/05 §2 and docs/12 §8.
+# This file is the SEED: on first start it is imported into the database, and from then on people, roles and the
+# Entra mapping are managed in the MI Cockpit (Admin). New entries added here later are imported; edits are not.
+# Passwords are not here: initial ones come from .env (COCKPIT_USERS=login:password:role,...), then Admin → Users.
 
 roles:
   mim_manager:
@@ -36,9 +37,11 @@ domains:
   network: [net., dns., fw.]
   security: [sec., edr.]
 
-# People. login = local Cockpit user; upn = Entra ID user principal name (preferred_username claim).
+# People. admin: true = may open the Admin pages (settings, sign-in, users, roles). Independent of the role.
+# login = local Cockpit user; upn = Entra ID user principal name (preferred_username claim).
 users:
-  - { login: priya.nair,     upn: priya.nair@northwind.example,     name: Priya Nair,      team: Major Incident Mgmt, role: mim_manager }
+  - { login: admin,          upn: '',                               name: Platform Admin,  team: MI platform,         role: elt_viewer, admin: true }
+  - { login: priya.nair,     upn: priya.nair@northwind.example,     name: Priya Nair,      team: Major Incident Mgmt, role: mim_manager, admin: true }
   - { login: ryan.mitchell,  upn: ryan.mitchell@northwind.example,  name: Ryan Mitchell,   team: Major Incident Mgmt, role: mim_manager }
   - { login: maxwell.okafor, upn: maxwell.okafor@northwind.example, name: Maxwell Okafor,  team: Major Incident Mgmt, role: mim_manager }
   - { login: arjun.mehta,    upn: arjun.mehta@northwind.example,    name: Arjun Mehta,     team: Network-Ops,         role: lob_engineer }

@@ -31,9 +31,11 @@ async def start_pollers() -> None:
     now = dt.datetime.now(dt.timezone.utc)
     itsm_wm = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
     ops_wm = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")
-    for wf, wid, arg in (("ITSMSyncWorkflow", "itsm-sync", itsm_wm), ("OpsRampPollWorkflow", "opsramp-poll", ops_wm)):
+    for wf, wid, arg in (("ITSMSyncWorkflow", "itsm-sync", itsm_wm), ("OpsRampPollWorkflow", "opsramp-poll", ops_wm),
+                         ("HealthCheckWorkflow", "health-check", None)):
         try:
-            await client.start_workflow(wf, arg, id=wid, task_queue=settings.task_queue)
+            args = [arg] if arg is not None else []
+            await client.start_workflow(wf, *args, id=wid, task_queue=settings.task_queue)
             print(f"started {wid}")
         except RPCError as exc:
             print(f"{wid}: {exc.message if hasattr(exc, 'message') else exc}")
@@ -58,6 +60,31 @@ def reset() -> None:
     print("reset done (terminate running workflows from the Temporal UI or: temporal workflow terminate --query ...)")
 
 
+def admin_cmd(action: str, login: str | None, password: str | None) -> None:
+    import getpass
+
+    from mi import runtime
+    if action == "list":
+        for u in db.q("SELECT login, name, role, admin, enabled FROM mi_user ORDER BY login"):
+            print(f"{u['login']:20} {u['name']:22} {u['role']:15} {'admin' if u['admin'] else '':6} "
+                  f"{'enabled' if u['enabled'] else 'DISABLED'}")
+        return
+    if not login or not db.q1("SELECT 1 AS x FROM mi_user WHERE login=%s", (login,)):
+        raise SystemExit(f"unknown login {login!r} (mi admin list)")
+    if action == "set-password":
+        pw = password or getpass.getpass(f"New password for {login}: ")
+        if len(pw) < 10:
+            raise SystemExit("use at least 10 characters")
+        db.q("UPDATE mi_user SET password_hash=%s, enabled=true, updated_at=now() WHERE login=%s",
+             (runtime.hash_password(pw), login))
+    elif action in ("grant-admin", "revoke-admin"):
+        db.q("UPDATE mi_user SET admin=%s, updated_at=now() WHERE login=%s", (action == "grant-admin", login))
+    elif action == "enable":
+        db.q("UPDATE mi_user SET enabled=true, updated_at=now() WHERE login=%s", (login,))
+    runtime.audit("cli (host shell)", "user", login, action)
+    print(f"{action}: {login} done")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     p = argparse.ArgumentParser(prog="mi")
@@ -69,7 +96,19 @@ def main() -> None:
     sc.add_argument("action", choices=["run"])
     sc.add_argument("name", default="S3", nargs="?")
     sub.add_parser("reset")
+    adm = sub.add_parser("admin", help="break-glass user management (when nobody can open Admin)")
+    adm.add_argument("action", choices=["set-password", "grant-admin", "revoke-admin", "enable", "list"])
+    adm.add_argument("login", nargs="?")
+    adm.add_argument("password", nargs="?")
+    sub.add_parser("health", help="run all connection checks once and print them")
     a = p.parse_args()
+    if a.cmd not in ("init-db",):
+        try:
+            from mi import runtime
+            runtime.init()
+            runtime.apply()          # use settings saved in the Cockpit (e.g. ServiceNow PDI) for seed etc.
+        except Exception as exc:
+            logging.warning("saved settings not applied: %s", exc)
     if a.cmd == "init-db":
         db.init_schema()
     elif a.cmd == "seed":
@@ -82,6 +121,12 @@ def main() -> None:
         asyncio.run(SCENARIOS[a.name]())
     elif a.cmd == "reset":
         reset()
+    elif a.cmd == "admin":
+        admin_cmd(a.action, a.login, a.password)
+    elif a.cmd == "health":
+        from mi import health
+        for r in health.run_all():
+            print(f"{r['status']:5} {r['name']}: {r['message']}")
 
 
 if __name__ == "__main__":

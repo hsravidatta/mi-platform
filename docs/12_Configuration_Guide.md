@@ -4,6 +4,12 @@ Everything runs with synthetic data and **no configuration** beyond `make bootst
 set when you connect real things: ServiceNow, Teams (war room and exec channel), the agents, the on-call roster,
 the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it needs an **admin** (most don't).
 
+> **Since v0.8 most of this is done in the MI Cockpit: Admin** (sign in as `admin` or `priya.nair`):
+> Connections (ServiceNow, OpsRamp, LiteLLM, Teams, Salesforce) with **Test connection**, Health, Sign-in (SSO and
+> role mapping), Users, Roles, Network (proxy, CA certificates) and an Audit log. Values saved there override `.env`,
+> secrets are encrypted in the database, and changes apply within about 10 seconds without a restart. `.env` and
+> `config/access.yaml` remain the **initial** values (and the fallback). See §9 and §10.
+
 ## 0. Checklist
 
 | # | What | Where | Admin needed? | Required for |
@@ -190,7 +196,10 @@ add Scribe tags. For a repeatable demo run once with `record`, then use `replay`
 
 ## 8. Sign-in, users and roles
 
-**People and roles live in `config/access.yaml`**; passwords for local sign-in live in `.env` (`COCKPIT_USERS`).
+**People, roles and the Entra mapping are managed in Admin → Users / Roles / Sign-in.** On first start they are
+imported from `config/access.yaml` (people, roles, mapping) and `.env` `COCKPIT_USERS` (initial passwords, stored
+hashed with scrypt). Later additions to `access.yaml` are imported too; edits made in the Cockpit are never
+overwritten. The tables below describe the defaults.
 
 | Role | Approves | Also |
 |---|---|---|
@@ -204,9 +213,11 @@ add Scribe tags. For a repeatable demo run once with `record`, then use `replay`
 `maxwell.okafor` (MIM managers), `arjun.mehta` (LOB lead), `wei.zhang`, `fatima.alsayed` (application engineers),
 `diego.hernandez`, `aiko.tanaka` (Windows/Linux engineers), `maria.rossi` (executive viewer).
 
-**Add a person:** add a line under `users:` in `config/access.yaml`, run `make users` (adds them to `.env` with the
-demo password, or `bash scripts/sync_users.sh <password>`), then restart the API (`docker compose up -d api`).
-Change a role: edit `access.yaml` only; it wins over the role in `COCKPIT_USERS`.
+**Add a person:** Admin → Users → *Add a user* (login, name, team, Entra UPN, role, admin flag, optional local
+password; Entra-only users need no password). Change a role, disable, reset a password: same page; it applies on the
+person's next click. **Admin access** is a flag on the user, separate from the role (`admin` and `priya.nair` have it
+by default). Locked out? On the host: `docker compose exec api mi admin list`, `… mi admin set-password <login>`,
+`… mi admin grant-admin <login>`.
 
 **Microsoft Entra ID** (needs an app registration; in many tenants that needs an admin):
 1. *Entra admin center → App registrations → New registration*: name `MI Cockpit`, single tenant, redirect URI
@@ -219,16 +230,64 @@ Change a role: edit `access.yaml` only; it wins over the role in `COCKPIT_USERS`
    - **Groups**: *Token configuration → Add groups claim* (security groups). Map the group object IDs under
      `entra.groups` in `access.yaml`. Beyond 200 groups Entra sends an "overage" instead of the list; then use
      app roles.
-4. `.env`:
-   ```ini
-   AUTH_ENTRA_ENABLED=true
-   ENTRA_TENANT_ID=<directory (tenant) ID>
-   ENTRA_CLIENT_ID=<application (client) ID>
-   ENTRA_CLIENT_SECRET=<secret value>
-   PUBLIC_BASE_URL=https://mi.yourhost.example      # must match the redirect URI
-   ```
-5. Restart the API. The login page shows **Sign in with Microsoft**. Mapping order: listed user (by UPN) → app role →
+4. Admin → Sign-in (SSO): turn on Entra ID, paste tenant ID, client ID and secret, map app roles/groups to MI roles,
+   **Test connection** (checks the tenant and that the ID + secret are accepted), Save. Admin → Connections → General:
+   *Public base URL* must match the redirect URI. (The same values can be set in `.env` as `AUTH_ENTRA_ENABLED`,
+   `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`.)
+5. The login page shows **Sign in with Microsoft** immediately. Mapping order: listed user (by UPN) → app role →
    group → `default_role` (`elt_viewer`); set `allow_unlisted: false` to refuse unknown accounts.
 
-Without a tenant, set `AUTH_ENTRA_SIMULATE=true` to get **Simulate an Entra ID sign-in** on the login page: type a
+Without a tenant, turn on *Show 'Simulate Entra sign-in'* in Admin → Sign-in (or `AUTH_ENTRA_SIMULATE=true`) to get **Simulate an Entra ID sign-in** on the login page: type a
 UPN, groups and app roles and see the person and role the mapping produces. Keep it off outside demos.
+
+## 9. Admin pages: what is where
+
+| Tab | What you do there | Applies |
+|---|---|---|
+| Connections | ServiceNow (mode mock/pdi, URL, user, password, timeout), OpsRamp, LiteLLM (mode, URL, key, model aliases), Teams (Workflows URLs, outgoing token, name → login map, **Send test card**), Salesforce Trust key, public base URL, demo speed. **Test connection** runs a step-by-step diagnosis with the values in the form, before you save | within ~10 s |
+| Health | Status of every integration, last 30 checks, latency, *Diagnose*, *Run all checks now*; interval, failures-before-alert, Teams alerts | next check |
+| Sign-in (SSO) | Entra ID on/off, tenant/client/secret, simulator, default role, allow unlisted users, app role → role and group → role tables | immediately |
+| Users | Add, edit (name, team, UPN, role), admin flag, enable/disable, set/remove local password, delete | next click |
+| Roles | Per role: highest tier it approves, domains, capabilities (declare, pause, resolve, war room, demo controls); add custom roles | next click |
+| Network | HTTPS/HTTP proxy, no-proxy list, TLS verification, extra CA certificates (PEM) | within ~10 s |
+| Audit log | Who changed which setting, user or role, and every connection test | — |
+
+Notes:
+- Secrets are encrypted with a key derived from `SESSION_SECRET` (or `SETTINGS_KEY` if set). If you change that
+  value, re-enter the secrets in Admin.
+- LOB agent containers still read their LiteLLM settings from `.env` (they're separate repos); the platform's own
+  services take everything from Admin.
+
+**Automatic health checks.** A durable Temporal workflow (`health-check`) checks every integration every
+60 s (configurable): ServiceNow, OpsRamp, LiteLLM, Teams (both channels and the outgoing webhook), Entra ID, the four
+LOB agents over A2A, the platform (Postgres, Redis, NATS, Temporal, and whether the checks themselves are running) and
+the lab. After 2 failed checks in a row (configurable) a connector is marked **down**: an `integration_down` event is
+logged, a red banner appears on every Cockpit page for every user, the dashboard shows *Integrations healthy x/y*,
+admins get a pop-up, and a card is posted to the Teams war-room channel. Recovery is announced the same way.
+`docker compose exec api mi health` runs all checks once from the shell.
+
+## 10. Troubleshooting ServiceNow ("it works in Postman")
+
+Run **Admin → Connections → ServiceNow → Test connection**. It stops at the first failing step and says why:
+
+| Failing step | Usual cause | Fix |
+|---|---|---|
+| DNS / TCP/TLS | The containers can't reach the internet directly; Postman on your laptop uses the corporate proxy | Admin → Network → HTTPS proxy (e.g. `http://proxy.corp:8080`) |
+| TLS: certificate not trusted | Corporate TLS inspection; Postman uses the laptop's certificate store or has SSL verification off | Admin → Network → paste the corporate root CA (PEM) |
+| Proxy: 403 / ProxyError | The proxy doesn't allow `*.service-now.com` from this host | Ask for an allow rule |
+| Authenticate: 401 | Wrong user/password, locked account, or the password has `$`/`#` which Docker Compose mangles in `.env` | Enter the password in Admin (stored encrypted, no `.env` parsing) |
+| Authenticate: hibernating | PDIs sleep when unused | Wake the instance at developer.servicenow.com |
+| Authenticate: not JSON | Wrong URL (path included), SSO login page, or a proxy error page | Use `https://devNNNNNN.service-now.com` only |
+| Read incidents: 403 | Missing role | Grant `itil` (and `major_incident_manager`) |
+| User time zone: warning | Integration user not on GMT | Set its time zone to GMT |
+| Field incident.major_incident_state: missing | MIM plugin not active | Activate *Major Incident Management* |
+| Field u_external_id / u_open_actions: missing | Custom fields not created | §1 step 4 |
+| Change Management API: warning | Change API not available to the user | Grant change roles, or Tier 3 steps can't raise emergency changes |
+
+Fixed in v0.8 (these broke real instances even with correct credentials):
+- New and changed incidents are polled with the **raw UTC** `sys_updated_on` as the watermark
+  (`sysparm_display_value=all`). Before, the display value (integration user's time zone and date format) was used,
+  so "changed since" queries drifted or failed on a real PDI; the emulator hid this.
+- Proxy and CA settings now apply to every outbound call (ServiceNow, OpsRamp, Entra ID, Teams, LiteLLM).
+- ServiceNow errors are reported in plain words (401/403/404, hibernation, HTML instead of JSON) in logs, Health and
+  the test, instead of a bare HTTP error.

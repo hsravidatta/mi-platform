@@ -79,7 +79,8 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
         return RedirectResponse(f"/login?err={html.escape(error_description or error)[:200]}", 303)
     if not pending or not secrets.compare_digest(state, pending["state"]):
         return RedirectResponse("/login?err=Sign-in+expired,+please+try+again", 303)
-    async with httpx.AsyncClient(timeout=15) as c:
+    from mi import runtime
+    async with httpx.AsyncClient(timeout=15, verify=runtime.verify()) as c:
         r = await c.post(f"{_authority()}/oauth2/v2.0/token", data={
             "client_id": settings.entra_client_id, "client_secret": settings.entra_client_secret,
             "grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),

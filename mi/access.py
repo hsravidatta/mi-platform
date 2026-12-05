@@ -16,8 +16,19 @@ FALLBACK_ROLE = "elt_viewer"
 
 
 @lru_cache(maxsize=1)
-def config() -> dict:
+def file_config() -> dict:
+    """config/access.yaml: the seed. After first start the database (Admin → Users / Roles / Sign-in) is the source."""
     return yaml.safe_load(FILE.read_text())
+
+
+def config() -> dict:
+    if os.environ.get("MI_ACCESS_SOURCE") == "file":
+        return file_config()
+    try:
+        from mi import runtime
+        return runtime.access_data()
+    except Exception:            # database not reachable: fall back to the file so sign-in still works
+        return file_config()
 
 
 def roles() -> dict[str, dict]:
@@ -36,16 +47,37 @@ def _identity(person: dict | None, login: str, role: str, auth: str, **extra: An
     role = role if role in roles() else FALLBACK_ROLE
     return {"name": login, "display": (person or {}).get("name") or login, "team": (person or {}).get("team") or "",
             "upn": (person or {}).get("upn") or extra.get("upn"), "role": role, "auth": auth,
+            "admin": bool((person or {}).get("admin")),
             "role_label": roles()[role]["label"], **{k: v for k, v in extra.items() if k != "upn"}}
 
 
 # ------------------------------------------------------------------ local sign-in
 def local_login(login: str, password: str) -> dict | None:
+    """Database password (set in Admin → Users) first; a user without one falls back to COCKPIT_USERS in .env.
+    Disabled users are refused either way."""
     import hmac
-    creds = settings.users().get(login)
-    if not creds or not hmac.compare_digest(creds[0], password):
-        return None
     person = _person(login=login)
+    if person is not None and person.get("enabled") is False:
+        return None
+    db_hash = None
+    if os.environ.get("MI_ACCESS_SOURCE") != "file":
+        try:
+            from mi import runtime
+            _, db_hash, _ = runtime.password_hash(login)
+            if db_hash and not runtime.check_password(password, db_hash):
+                return None
+        except Exception:
+            db_hash = None
+    if not db_hash:
+        creds = settings.users().get(login)
+        if not creds or not hmac.compare_digest(creds[0], password):
+            return None
+    creds = settings.users().get(login, ("", FALLBACK_ROLE))
+    try:
+        from mi import db
+        db.q("UPDATE mi_user SET last_login=now() WHERE login=%s", (login,))
+    except Exception:
+        pass
     return _identity(person, login, (person or {}).get("role") or creds[1], "local")
 
 
@@ -61,7 +93,9 @@ def entra_identity(claims: dict) -> dict | None:
     → default_role. Returns None if the user is unlisted and allow_unlisted is false."""
     e = config().get("entra", {})
     upn = claims.get("preferred_username") or claims.get("upn") or claims.get("email") or ""
-    person = _person(upn=upn)
+    person = _person(upn=upn) if upn else None
+    if person is not None and person.get("enabled") is False:
+        return None
     role, source = None, ""
     if person:
         role, source = person["role"], "user list"
@@ -113,6 +147,11 @@ def can_decide(role: str, approval: dict) -> tuple[bool, str]:
 
 def who_can_decide(approval: dict) -> list[str]:
     return [r["label"] for k, r in roles().items() if can_decide(k, approval)[0]]
+
+
+def is_admin(ident: dict) -> bool:
+    person = _person(login=ident.get("name", ""))
+    return bool(person and person.get("admin") and person.get("enabled", True))
 
 
 def permissions(role: str) -> dict:

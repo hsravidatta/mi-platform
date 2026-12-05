@@ -9,7 +9,7 @@ import datetime as dt
 import uuid
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 
 from mi import db
 from mi.mocks import snow_query
@@ -80,11 +80,15 @@ def _fields(rec: dict, fields: str | None) -> dict:
 
 
 @app.get("/api/now/table/{table}")
-def list_records(table: str, sysparm_query: str = "", sysparm_limit: int = 100, sysparm_offset: int = 0,
-                 sysparm_fields: str | None = None) -> dict[str, Any]:
+def list_records(table: str, response: Response, sysparm_query: str = "", sysparm_limit: int = 100,
+                 sysparm_offset: int = 0, sysparm_fields: str | None = None,
+                 sysparm_display_value: str = "false") -> dict[str, Any]:
     rows = snow_query.apply(_rows(table), sysparm_query)
-    page = rows[sysparm_offset: sysparm_offset + sysparm_limit]
-    return {"result": [_fields(r, sysparm_fields) for r in page]}
+    response.headers["X-Total-Count"] = str(len(rows))
+    page = [_fields(r, sysparm_fields) for r in rows[sysparm_offset: sysparm_offset + sysparm_limit]]
+    if sysparm_display_value == "all":      # like the real API: every field as {value, display_value}
+        page = [{k: {"value": v, "display_value": v} for k, v in r.items()} for r in page]
+    return {"result": page}
 
 
 @app.get("/api/now/table/{table}/{sys_id}")

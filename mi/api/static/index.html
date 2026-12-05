@@ -139,6 +139,18 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .empty{color:var(--dim);padding:18px;text-align:center;border:1px dashed var(--line2);border-radius:10px}
 .chart{position:relative}.chart svg{display:block;width:100%;height:160px}
 .tip{position:absolute;pointer-events:none;background:#0b1222;border:1px solid var(--line2);border-radius:6px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap}
+.intbanner{background:#3b0f1b;border-top:1px solid #7f2a3a;color:#fecdd3;padding:7px 20px;font-size:13px}
+.intbanner a{color:#fff;text-decoration:underline}
+.form{display:grid;grid-template-columns:minmax(160px,240px) 1fr;gap:8px 14px;align-items:start}
+.form label{padding-top:7px;color:var(--muted);font-size:13px}.form .fv{display:flex;flex-direction:column;gap:3px}
+.form input[type=text],.form input[type=password],.form select,.form textarea{width:100%}
+.form textarea{min-height:70px;font-family:var(--mono);font-size:12px}
+.src{font-size:11px;color:var(--dim)}.src a{cursor:pointer}
+.steps{list-style:none;padding:0;margin:10px 0 0}.steps li{display:grid;grid-template-columns:22px 210px 1fr 60px;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.steps .hint{grid-column:3/5;color:var(--warn);font-size:12px}
+.hdots{display:flex;gap:2px}.hdots span{width:7px;height:14px;border-radius:2px;background:var(--line2)}
+.hdots .ok{background:var(--ok)}.hdots .warn{background:var(--warn)}.hdots .fail{background:var(--crit)}.hdots .skip{background:#475569}
+.st.fail{color:var(--crit)}.st.fail i{background:var(--crit)}.st.warn{color:var(--warn)}.st.warn i{background:var(--warn)}.st.skip i{background:#64748b}.st.skip{color:#94a3b8}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
 </head>
@@ -154,6 +166,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
       <a href="#/agents" data-r="agents">Agents</a>
       <a href="#/history" data-r="history">History</a>
       <a href="#/governance" data-r="governance">Governance</a>
+      <a href="#/admin" data-r="admin" id="nav-admin" style="display:none">Admin<span class="badge zero" id="b-adm">0</span></a>
     </nav>
     <div class="spacer"></div>
     <div class="live"><span class="dot up" id="livedot"></span><span id="livetxt">live</span></div>
@@ -163,6 +176,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
     </div>
     <button class="pill" id="me" title="Your access">…</button><a href="/logout" class="small">Sign out</a>
   </div>
+  <div id="intbanner" class="intbanner" style="display:none" role="alert"></div>
   <div class="ticker" id="ticker" aria-live="polite"><span class="dim">Agent activity appears here as it happens.</span></div>
 </header>
 <main id="view"></main>
@@ -176,7 +190,10 @@ const api = async (p, o = {}) => {
   const r = await fetch(p, {headers: {"Content-Type": "application/json"}, ...o});
   if (r.status === 401) { location.href = "/login"; return; }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.detail || r.statusText);
+  if (!r.ok) {
+    const d = j.detail;
+    throw new Error(typeof d === "string" ? d : d && d.errors ? Object.entries(d.errors).map(([k, v]) => `${k}: ${v}`).join("; ") : r.statusText);
+  }
   return j;
 };
 const post = (p, body) => api(p, {method: "POST", body: JSON.stringify(body || {})});
@@ -192,7 +209,7 @@ const AGENT_NAME = {"mi-commander": "MI Commander", "svc-executor": "Executor", 
   "agent-erp": "ERP agent", "agent-network": "Network agent", "agent-security": "Security agent", "agent-cloud": "Cloud agent", "agent-scribe": "Scribe", "agent-rca": "RCA agent"};
 const KIND_ICON = {state_change: "➜", finding: "🔎", diagnostic: "🧪", runbook_match: "📘", hypothesis: "💡", approval_requested: "✋", approval_decided: "✅",
   approval_escalated: "⏰", action_executed: "⚙️", verify: "📈", resolved: "🏁", summary_updated: "📝", mi_proposed: "📣", mi_declared: "🚨", change_created: "📄",
-  warroom_opened: "🛖", warroom_joined: "👋", warroom_capture: "📌", rca_drafted: "📄", awaiting_manual: "🧑‍🔧", investigation_open: "❔", manual_resolution: "✅", incident_linked: "🔗", triage: "🩺"};
+  warroom_opened: "🛖", warroom_joined: "👋", warroom_capture: "📌", rca_drafted: "📄", awaiting_manual: "🧑‍🔧", integration_down: "🔴", integration_recovered: "🟢", investigation_open: "❔", manual_resolution: "✅", incident_linked: "🔗", triage: "🩺"};
 let ME = {}, ROUTE = {}, CACHE = {}, wsTimer = null;
 const PERM = () => ME.permissions || {can: [], approve_domains: [], approve_max_tier: 0};
 const canDo = a => PERM().can.includes(a);
@@ -236,6 +253,9 @@ function live() {
     ticker(e); feedTrackers(e);
     if (e.kind === "approval_requested") toast(`✋ <b>Approval needed</b> · ${esc(e.incident)}<br>${esc(e.summary)}<br><a href="#/mi/${esc(e.incident)}">Open MI</a>`, "", 8000);
     if (e.kind === "mi_proposed") toast(`📣 <b>${esc(e.incident)}</b> proposed as a Major Incident. <a href="#/mi/${esc(e.incident)}">Review</a>`, "", 8000);
+    if (e.kind === "integration_down") toast(`🔴 <b>Integration down</b><br>${esc(e.summary)}${ME.admin ? '<br><a href="#/admin/health">Open Admin → Health</a>' : ""}`, "err", 15000);
+    if (e.kind === "integration_recovered") toast(`🟢 ${esc(e.summary)}`, "ok", 8000);
+    if (e.kind && e.kind.startsWith("integration_")) intBanner();
     if (e.kind === "rca_drafted") toast(`📄 RCA draft ready for ${esc(e.incident)}. <a href="/reports/${esc(e.incident)}" target="_blank">Open report</a>`, "ok", 9000);
     softRefresh(e);
   };
@@ -269,6 +289,7 @@ function parse() {
   const h = location.hash.replace(/^#\/?/, "").split("/");
   if (!h[0]) return {r: "dash"};
   if (h[0] === "mi") return {r: "mi", id: h[1], tab: h[2] || "overview"};
+  if (h[0] === "admin") return {r: "admin", tab: h[1] || "connections"};
   return {r: h[0]};
 }
 async function render(soft = false) {
@@ -343,6 +364,7 @@ document.addEventListener("click", async ev => {
 const VIEWS = {}, AFTER = {};
 
 VIEWS.dash = async () => {
+  if (!CACHE.health) await intBanner();
   const d = await api("/api/dashboard"); CACHE.dash = d;
   setBadge("b-mis", d.kpis.active_mis); setBadge("b-appr", d.kpis.pending_approvals); setBadge("b-land", d.landscape.counts.critical);
   const k = d.kpis;
@@ -354,6 +376,7 @@ VIEWS.dash = async () => {
     ${(() => { const all = d.active.flatMap(m => m.pending), mine = all.filter(canApprove).length;
       return kpi(mine, "Waiting on you", `${k.pending_approvals} approvals pending in total`, mine > 0); })()}
     ${kpi(`${k.agents_up}/${k.agents_total}`, "Agents healthy", `${k.agents_busy} busy right now`, k.agents_up < k.agents_total)}
+    ${(() => { const h = CACHE.health; return h ? kpi(`${h.ok}/${h.total}`, "Integrations healthy", h.down.length ? `${h.down.length} down` : (h.warn.length ? `${h.warn.length} warning` : "all checks passing"), h.down.length > 0) : ""; })()}
     ${kpi(k.landscape_issues, "Landscape issues", `of ${k.landscape_total} systems monitored`, d.landscape.counts.critical > 0)}
     ${kpi(dur(k.mttr_median_min), "Median time to restore", `${k.mis_90d} MIs in 90 days`)}
     ${kpi(dur(k.time_to_declare_median_min), "Median detect → declare", "90 days")}
@@ -733,6 +756,202 @@ VIEWS.governance = async () => {
   ${ac.map(a => `<tr><td class="small">${tm(a.ts)}</td><td>${esc(a.connector)}${a.emulated ? '<div class="small dim">emulated</div>' : ""}</td><td class="mono small">${esc(a.method)} ${esc(a.path.slice(0, 80))}</td><td>${esc(a.status)}</td><td>${esc(a.latency_ms)}</td></tr>`).join("")}</table></div></div>`;
 };
 
+/* ---------------------------------------------------------------- integration health banner (everyone) */
+async function intBanner() {
+  try {
+    const h = await api("/api/health/summary"); CACHE.health = h;
+    const b = $("#intbanner"), crit = h.down.filter(d => d.critical), any = h.down;
+    if (any.length) {
+      b.style.display = "block";
+      b.innerHTML = `🔴 <b>${any.length} integration${any.length > 1 ? "s" : ""} down</b>${crit.length ? " (critical)" : ""}: ` +
+        any.map(d => `${esc(d.name)} since ${tm(d.since)}`).join(" · ") +
+        (ME.admin ? ` · <a href="#/admin/health">Admin → Health</a>` : " · the platform team has been notified");
+    } else b.style.display = "none";
+    setBadge("b-adm", any.length);
+  } catch {}
+}
+
+/* ---------------------------------------------------------------- admin */
+const ADM_TABS = [["connections", "Connections"], ["health", "Health"], ["signin", "Sign-in (SSO)"], ["users", "Users"], ["roles", "Roles"], ["network", "Network"], ["audit", "Audit log"]];
+const GROUPS = {servicenow: ["ServiceNow", ["servicenow"]], opsramp: ["OpsRamp", ["opsramp"]], litellm: ["LiteLLM (models)", ["litellm"]],
+  teams: ["Microsoft Teams", ["teams_warroom", "teams_exec", "teams_outgoing"]], salesforce: ["Salesforce Trust + lab", ["lab"]], general: ["General", []]};
+const SRC = s => s.source === "cockpit" ? `saved in Cockpit${s.updated_by ? " by " + esc(s.updated_by) : ""} · <a data-reset="${esc(s.key)}">reset to .env</a>` : s.source === "env" ? "from .env" : "default";
+const stIcon = st => ({ok: "✓", warn: "!", fail: "✕", skip: "–", unknown: "?"})[st] || "?";
+const stPill = (st, label) => `<span class="st ${st === "unknown" ? "unknown" : st}"><i>${stIcon(st)}</i>${esc(label || {ok: "Healthy", warn: "Warning", fail: "Down", skip: "Not used", unknown: "Not checked"}[st] || st)}</span>`;
+
+function field(s) {
+  const id = `f-${s.key}`, v = s.value;
+  let input;
+  if (s.kind === "select") input = `<select id="${id}" data-key="${esc(s.key)}">${(s.options.length ? s.options : CACHE.adm.roles).map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  else if (s.kind === "bool") input = `<label style="padding:0;color:var(--text)"><input type="checkbox" id="${id}" data-key="${esc(s.key)}" ${v ? "checked" : ""}> ${v ? "on" : "off"}</label>`;
+  else if (s.kind === "secret") input = `<input type="password" id="${id}" data-key="${esc(s.key)}" autocomplete="new-password" placeholder="${s.is_set ? esc(v) + " (set) · leave blank to keep" : "not set"}">`;
+  else if (s.kind === "text") input = `<textarea id="${id}" data-key="${esc(s.key)}">${esc(v ?? "")}</textarea>`;
+  else input = `<input type="text" id="${id}" data-key="${esc(s.key)}" value="${esc(v ?? "")}">`;
+  return `<label for="${id}">${esc(s.label)}</label><div class="fv">${input}<span class="src">${s.help ? esc(s.help) + " · " : ""}${SRC(s)}</span></div>`;
+}
+function formValues(root) {
+  const out = {};
+  root.querySelectorAll("[data-key]").forEach(el => { out[el.dataset.key] = el.type === "checkbox" ? el.checked : el.value; });
+  root.querySelectorAll("table[data-map]").forEach(t => { delete out[t.dataset.map]; });
+  return out;
+}
+function stepsHtml(r) {
+  return `<div class="row" style="margin-top:10px">${stPill(r.status)}<b>${esc(r.name)}</b><span class="muted small">${esc(r.message)} · ${r.ms} ms</span></div>
+    <ul class="steps">${r.steps.map(x => `<li><span>${stPill(x.status, " ").replace(/<\/i>\s*<\/span>/, "</i></span>")}</span><b style="font-weight:600">${esc(x.name)}</b><span>${esc(x.detail)}</span><span class="dim small">${x.ms != null ? x.ms + " ms" : ""}</span>
+    ${x.hint ? `<span class="hint">→ ${esc(x.hint)}</span>` : ""}</li>`).join("")}</ul>`;
+}
+async function adminSave(root, keys, extra = {}) {
+  const vals = formValues(root), values = {};
+  const orig = Object.fromEntries(CACHE.adm.settings.map(x => [x.key, x]));
+  for (const k of Object.keys(vals)) {
+    if (keys && !keys.includes(k)) continue;
+    const o = orig[k];
+    if (o.kind === "secret") { if (vals[k]) values[k] = vals[k]; continue; }
+    if (String(vals[k] ?? "") !== String(o.value ?? "")) values[k] = vals[k];      // only what changed
+  }
+  Object.assign(values, extra);
+  if (!Object.keys(values).length) { toast("Nothing changed."); return; }
+  try { await api("/api/admin/settings", {method: "PUT", body: JSON.stringify({values})}); toast("Saved. Running services pick it up within about 10 seconds.", "ok"); render(true); }
+  catch (e) { toast(`Not saved: ${esc(e.message === "[object Object]" ? "check the fields" : e.message)}`, "err", 9000); }
+}
+async function adminTest(cid, root, out, send) {
+  out.innerHTML = `<div class="muted small" style="margin-top:10px"><span class="spin"></span> Testing ${esc(cid)} with the values in the form (unsaved values included)…</div>`;
+  try { const r = await post(`/api/admin/test/${cid}`, {values: root ? formValues(root) : {}, send}); out.innerHTML = stepsHtml(r); }
+  catch (e) { out.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+
+VIEWS.admin = async () => {
+  if (!ME.admin) return `<div class="empty">Admin only. An admin can grant access in Admin → Users, or on the host: <span class="mono">mi admin grant-admin ${esc(ME.name)}</span></div>`;
+  const tab = (location.hash.split("/")[2] || "connections");
+  const [cfg, hs] = await Promise.all([api("/api/admin/settings"), api("/api/admin/health")]);
+  CACHE.adm = cfg; CACHE.admHealth = hs.connectors;
+  const hmap = Object.fromEntries(hs.connectors.map(c => [c.connector, c]));
+  const by = g => cfg.settings.filter(s => s.group === g);
+  const head = `<div class="row"><h1>Admin</h1><span class="spacer"></span><span class="small dim">Changes apply live (about 10 s), except where noted. Secrets are encrypted in the database. Every change is in the audit log.</span></div>
+    <div class="tabs">${ADM_TABS.map(([k, l]) => `<a href="#/admin/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>`;
+  let body = "";
+  if (tab === "connections") {
+    body = Object.entries(GROUPS).map(([g, [title, cids]]) => `<div class="card" style="margin-bottom:14px" data-group="${g}">
+      <div class="row"><h2>${title}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
+        ${cids.map(c => `<button data-test="${c}">Test ${cids.length > 1 ? esc(hmap[c]?.name.replace("Teams: ", "") || c) : "connection"}</button>`).join("")}
+        ${g === "teams" ? `<button data-send="teams_warroom">Send test card: war room</button><button data-send="teams_exec">exec</button>` : ""}
+        <button class="primary" data-save="${g}">Save</button></div>
+      ${g === "servicenow" ? `<p class="small muted">Mode <b>pdi</b> uses your instance. Basic auth, so no OAuth app is needed. Test checks network, TLS, proxy, credentials, the integration user's roles and time zone, the MIM plugin, custom fields and the Change API.</p>` : ""}
+      ${g === "teams" ? `<p class="small muted">Outgoing webhook callback for Teams: <span class="mono">${esc((by("general").find(s => s.key === "public_base_url") || {}).value || "")}/teams/outgoing</span> (needs public HTTPS).</p>` : ""}
+      <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div><div class="out"></div></div>`).join("");
+  } else if (tab === "network") {
+    body = `<div class="card" data-group="network"><div class="row"><h2>Outbound network</h2><span class="spacer"></span><button data-test="servicenow">Test ServiceNow through it</button><button data-test="entra">Test Entra ID</button><button class="primary" data-save="network">Save</button></div>
+      <p class="small muted">Use these when this host reaches the internet through a corporate proxy or TLS inspection. Postman on a laptop uses the laptop's proxy and certificate store; containers don't, so set them here. Internal service names are never proxied.</p>
+      <div class="form">${by("network").map(field).join("")}</div><div class="out"></div></div>`;
+  } else if (tab === "signin") {
+    const ent = by("signin"), simple = ent.filter(s => s.kind !== "json"), maps = ent.filter(s => s.kind === "json");
+    body = `<div class="card" data-group="signin"><div class="row"><h2>Microsoft Entra ID</h2>${hmap.entra ? stPill(hmap.entra.status) : ""}<span class="spacer"></span><button data-test="entra">Test connection</button><button class="primary" data-save="signin">Save</button></div>
+      <p class="small muted">Redirect URI to register in the app registration (platform Web): <span class="mono">${esc((by("general").find(s => s.key === "public_base_url") || {}).value || "")}/auth/entra/callback</span>. Test checks the tenant, and that the client ID and secret are accepted.</p>
+      <div class="form">${simple.map(field).join("")}</div>
+      ${maps.map(m => `<h3 style="margin-top:16px">${esc(m.label)}</h3><table class="map" data-map="${esc(m.key)}"><tr><th>${m.key.endsWith("groups") ? "Group object ID or name" : "App role value"}</th><th>MI role</th><th></th></tr>
+        ${Object.entries(m.value || {}).map(([k, r]) => mapRow(k, r)).join("")}</table><button class="ghost" data-addrow="${esc(m.key)}" style="margin-top:6px">+ Add</button>`).join("")}
+      <p class="small dim" style="margin-top:12px">Order: listed user (by UPN, Users tab) → app role → group → default role.</p><div class="out"></div></div>`;
+  } else if (tab === "health") {
+    body = `<div class="card"><div class="row"><h2>Integration health</h2><span class="spacer"></span><button class="primary" id="hrun">Run all checks now</button></div>
+      <table style="margin-top:8px"><tr><th>Integration</th><th>Status</th><th>Since</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th><th></th></tr>
+      ${hs.connectors.map(c => `<tr><td><b>${esc(c.name)}</b>${c.critical ? ' <span class="pill small">critical</span>' : ""}</td><td>${stPill(c.status)}${c.failures ? `<div class="small dim">${c.failures} failed in a row</div>` : ""}</td>
+        <td class="small">${tm(c.since)}</td><td class="small">${tm(c.last_ts)}</td><td>${c.latency_ms ?? "—"} ms</td>
+        <td><div class="hdots">${c.history.map(h => `<span class="${h.status}" title="${esc(h.status)} · ${tm(h.ts)} · ${h.ms} ms"></span>`).join("")}</div></td>
+        <td class="small" style="max-width:380px">${esc(c.message || "")}</td><td><button data-test="${c.connector}">Diagnose</button></td></tr><tr><td colspan="8" class="out" data-out="${c.connector}" style="padding:0"></td></tr>`).join("")}</table></div>
+      <div class="card" style="margin-top:14px" data-group="health"><div class="row"><h2>Schedule and alerts</h2><span class="spacer"></span><button class="primary" data-save="health">Save</button></div>
+      <p class="small muted">Checks run in a durable Temporal workflow. A connector is reported down after the set number of failed checks in a row; recovery and failures are posted to the timeline, the banner on every page and, if set, the Teams war-room channel.</p>
+      <div class="form">${by("health").map(field).join("")}</div></div>`;
+  } else if (tab === "users") {
+    const users = await api("/api/admin/users"), roles = cfg.roles;
+    body = `<div class="card"><div class="row"><h2>Users</h2><span class="spacer"></span><span class="small dim">Role and admin changes apply on the person's next click.</span></div>
+      <table style="margin-top:8px"><tr><th>Name</th><th>Login</th><th>Entra UPN</th><th>Team</th><th>Role</th><th>Admin</th><th>Enabled</th><th>Local password</th><th>Last sign-in</th><th></th></tr>
+      ${users.map(u => `<tr data-user="${esc(u.login)}"><td><input type="text" data-f="name" value="${esc(u.name)}" style="width:150px"></td><td class="mono">${esc(u.login)}</td>
+        <td><input type="text" data-f="upn" value="${esc(u.upn || "")}" placeholder="for Entra ID" style="width:220px"></td><td><input type="text" data-f="team" value="${esc(u.team)}" style="width:140px"></td>
+        <td><select data-f="role">${roles.map(r => `<option ${r === u.role ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></td>
+        <td><input type="checkbox" data-f="admin" ${u.admin ? "checked" : ""}></td><td><input type="checkbox" data-f="enabled" ${u.enabled ? "checked" : ""}></td>
+        <td class="small">${u.has_password ? "set" : '<span class="dim">none (Entra only)</span>'} <a data-pw="${esc(u.login)}">${u.has_password ? "change" : "set"}</a></td>
+        <td class="small">${u.last_login ? dt(u.last_login) : "never"}</td><td><button class="ghost" data-usave="${esc(u.login)}">Save</button> <button class="bad" data-udel="${esc(u.login)}">Delete</button></td></tr>`).join("")}</table></div>
+      <div class="card" style="margin-top:14px" id="newuser"><h2>Add a user</h2><div class="form" style="margin-top:10px">
+        <label>Login</label><input type="text" id="nu-login" placeholder="first.last">
+        <label>Name</label><input type="text" id="nu-name">
+        <label>Team</label><input type="text" id="nu-team">
+        <label>Entra UPN</label><input type="text" id="nu-upn" placeholder="first.last@company.com (optional)">
+        <label>Role</label><select id="nu-role">${roles.map(r => `<option>${esc(r)}</option>`).join("")}</select>
+        <label>Admin</label><label style="padding:0;color:var(--text)"><input type="checkbox" id="nu-admin"> may open Admin</label>
+        <label>Local password</label><div class="fv"><input type="password" id="nu-pw" autocomplete="new-password" placeholder="optional: leave empty for Entra-only users"><span class="src">at least 10 characters</span></div>
+      </div><button class="primary" id="nu-add" style="margin-top:10px">Add user</button></div>`;
+  } else if (tab === "roles") {
+    const rr = await api("/api/admin/roles");
+    body = `<div class="card"><h2>Roles</h2><p class="small muted">What each role may approve (highest tier × domains) and do. Built-in roles can be edited, not deleted. The API enforces these on every request.</p>
+      <table><tr><th>Role</th><th>Label / description</th><th>Approves up to</th><th>Domains</th><th>Can</th><th>Users</th><th></th></tr>
+      ${rr.roles.map(r => roleRow(r, rr)).join("")}</table></div>
+      <div class="card" style="margin-top:14px"><h2>Add a custom role</h2><table>${roleRow({id: "", label: "", description: "", approve_max_tier: 0, approve_domains: [], can: ["warroom_post"], users: 0, builtin: false}, rr, true)}</table></div>`;
+  } else if (tab === "audit") {
+    const a = await api("/api/admin/audit");
+    body = `<div class="card"><table><tr><th>When</th><th>Who</th><th>Area</th><th>Item</th><th>Change</th></tr>${a.map(x => `<tr><td class="small">${dt(x.ts)}</td><td>${esc(x.actor)}</td><td>${esc(x.area)}</td><td class="mono small">${esc(x.item)}</td><td class="small">${esc(x.change)}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">No changes yet</td></tr>`}</table></div>`;
+  }
+  return head + body;
+};
+const mapRow = (k, r) => `<tr><td><input type="text" data-mk value="${esc(k)}" style="width:100%"></td><td><select data-mv>${CACHE.adm.roles.map(x => `<option ${x === r ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></td><td><button class="ghost" data-delrow>✕</button></td></tr>`;
+function roleRow(r, rr, isNew) {
+  return `<tr data-role="${esc(r.id)}" ${isNew ? 'data-new="1"' : ""}><td>${isNew ? `<input type="text" data-r="id" placeholder="e.g. secops_lead" style="width:130px">` : `<span class="mono">${esc(r.id)}</span>${r.builtin ? '<div class="small dim">built-in</div>' : ""}`}</td>
+    <td><input type="text" data-r="label" value="${esc(r.label)}" placeholder="Label" style="width:180px"><br><input type="text" data-r="description" value="${esc(r.description)}" placeholder="Description" style="width:260px;margin-top:4px"></td>
+    <td><select data-r="approve_max_tier">${[0, 1, 2, 3].map(t => `<option value="${t}" ${t === r.approve_max_tier ? "selected" : ""}>${t ? "Tier " + t : "nothing"}</option>`).join("")}</select></td>
+    <td class="small">${rr.domains.map(d => `<label style="display:block"><input type="checkbox" data-dom="${d}" ${r.approve_domains.includes(d) ? "checked" : ""}> ${d}</label>`).join("")}</td>
+    <td class="small">${rr.capabilities.map(c => `<label style="display:block"><input type="checkbox" data-cap="${c}" ${r.can.includes(c) ? "checked" : ""}> ${c.replace("_", " ")}</label>`).join("")}</td>
+    <td>${r.users}</td><td><button class="primary" data-rsave>${isNew ? "Add" : "Save"}</button>${!r.builtin && !isNew ? ` <button class="bad" data-rdel>Delete</button>` : ""}</td></tr>`;
+}
+AFTER.admin = () => {
+  const v = $("#view");
+  v.querySelectorAll("[data-save]").forEach(b => b.onclick = () => {
+    const card = b.closest("[data-group]");
+    const keys = CACHE.adm.settings.filter(s => s.group === b.dataset.save).map(s => s.key);
+    const maps = {};
+    card.querySelectorAll("table[data-map]").forEach(t => { const o = {}; t.querySelectorAll("tr").forEach(tr => { const k = tr.querySelector("[data-mk]"); if (k && k.value.trim()) o[k.value.trim()] = tr.querySelector("[data-mv]").value; }); maps[t.dataset.map] = o; });
+    adminSave(card, keys, maps);
+  });
+  v.querySelectorAll("[data-test]").forEach(b => b.onclick = () => {
+    const card = b.closest("[data-group]"), cid = b.dataset.test;
+    const out = card ? card.querySelector(".out") : v.querySelector(`[data-out="${cid}"]`);
+    adminTest(cid, card, out, false);
+  });
+  v.querySelectorAll("[data-send]").forEach(b => b.onclick = () => adminTest(b.dataset.send, b.closest("[data-group]"), b.closest("[data-group]").querySelector(".out"), true));
+  v.querySelectorAll("[data-reset]").forEach(a => a.onclick = async () => { if (!confirm(`Reset ${a.dataset.reset} to the .env / default value?`)) return; await api(`/api/admin/settings/${a.dataset.reset}`, {method: "DELETE"}); toast("Reset.", "ok"); render(true); });
+  v.querySelectorAll("[data-addrow]").forEach(b => b.onclick = () => $(`table[data-map="${b.dataset.addrow}"]`).insertAdjacentHTML("beforeend", mapRow("", CACHE.adm.roles[CACHE.adm.roles.length - 1])));
+  v.addEventListener("click", e => { if (e.target.matches("[data-delrow]")) e.target.closest("tr").remove(); });
+  $("#hrun")?.addEventListener("click", async e => { e.target.disabled = true; e.target.textContent = "Checking…"; try { await post("/api/admin/health/run"); toast("All checks done.", "ok"); } catch (x) { toast(esc(x.message), "err"); } render(true); intBanner(); });
+  // users
+  v.querySelectorAll("[data-usave]").forEach(b => b.onclick = async () => {
+    const tr = b.closest("tr"), body = {};
+    tr.querySelectorAll("[data-f]").forEach(el => body[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value);
+    try { const r = await api(`/api/admin/users/${b.dataset.usave}`, {method: "PATCH", body: JSON.stringify(body)}); toast(r.changed.length ? `Saved: ${r.changed.join(", ")}` : "No changes.", "ok"); render(true); }
+    catch (e) { toast(esc(e.message), "err", 8000); }
+  });
+  v.querySelectorAll("[data-udel]").forEach(b => b.onclick = async () => { if (!confirm(`Delete ${b.dataset.udel}? (Disable keeps their history; delete removes the account.)`)) return; try { await api(`/api/admin/users/${b.dataset.udel}`, {method: "DELETE"}); toast("Deleted.", "ok"); render(true); } catch (e) { toast(esc(e.message), "err"); } });
+  v.querySelectorAll("[data-pw]").forEach(a => a.onclick = async () => {
+    const pw = prompt(`New local password for ${a.dataset.pw} (min 10 characters). Leave empty and press OK to remove the local password (Entra-only).`);
+    if (pw === null) return;
+    try { await post(`/api/admin/users/${a.dataset.pw}/password`, pw ? {password: pw} : {remove: true}); toast(pw ? "Password set." : "Local password removed.", "ok"); render(true); } catch (e) { toast(esc(e.message), "err"); }
+  });
+  $("#nu-add")?.addEventListener("click", async () => {
+    const body = {login: $("#nu-login").value, name: $("#nu-name").value, team: $("#nu-team").value, upn: $("#nu-upn").value, role: $("#nu-role").value, admin: $("#nu-admin").checked, password: $("#nu-pw").value};
+    try { await post("/api/admin/users", body); toast(`Added ${esc(body.login)}.`, "ok"); render(true); } catch (e) { toast(esc(e.message), "err", 8000); }
+  });
+  // roles
+  v.querySelectorAll("[data-rsave]").forEach(b => b.onclick = async () => {
+    const tr = b.closest("tr"), body = {approve_domains: [], can: []};
+    tr.querySelectorAll("[data-r]").forEach(el => body[el.dataset.r] = el.value);
+    body.approve_max_tier = +body.approve_max_tier;
+    tr.querySelectorAll("[data-dom]").forEach(el => el.checked && body.approve_domains.push(el.dataset.dom));
+    tr.querySelectorAll("[data-cap]").forEach(el => el.checked && body.can.push(el.dataset.cap));
+    try {
+      if (tr.dataset.new) await post("/api/admin/roles", body); else await api(`/api/admin/roles/${tr.dataset.role}`, {method: "PUT", body: JSON.stringify(body)});
+      toast("Role saved. Applies on the next click of each user.", "ok"); render(true);
+    } catch (e) { toast(esc(e.message), "err", 8000); }
+  });
+  v.querySelectorAll("[data-rdel]").forEach(b => b.onclick = async () => { const id = b.closest("tr").dataset.role; if (!confirm(`Delete role ${id}?`)) return; try { await api(`/api/admin/roles/${id}`, {method: "DELETE"}); render(true); } catch (e) { toast(esc(e.message), "err"); } });
+};
+
 /* ---------------------------------------------------------------- boot */
 (async () => {
   ME = await api("/api/me");
@@ -756,7 +975,9 @@ VIEWS.governance = async () => {
       try { await post("/api/demo/reset"); toast("Demo reset.", "ok"); render(); } catch (e) { toast(esc(e.message), "err"); }
     };
   }
-  render(); live(); badges();
+  if (ME.admin) $("#nav-admin").style.display = "";
+  render(); live(); badges(); intBanner();
+  setInterval(intBanner, 60000);
   setInterval(() => { if (ROUTE.r === "dash" || ROUTE.r === "agents") render(true); }, 20000);
 })();
 </script>

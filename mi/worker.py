@@ -16,6 +16,8 @@ from mi.workflows import activities, workflows
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     db.init_schema()
+    from mi import runtime
+    runtime.start_refresher()
     client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
     worker = Worker(client, task_queue=settings.task_queue, workflows=workflows.ALL, activities=activities.ALL,
                     activity_executor=ThreadPoolExecutor(32), max_concurrent_activities=32)

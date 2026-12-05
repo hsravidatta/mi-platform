@@ -109,9 +109,14 @@ new demo users.
 | `wei.zhang`, `fatima.alsayed` | Wei Zhang (SAP), Fatima Al-Sayed (Salesforce) | Application engineer | Tier ≤ 2 application steps (SAP, CPI, Salesforce) |
 | `diego.hernandez`, `aiko.tanaka` | Diego Hernández (Linux), Aiko Tanaka (Windows) | Windows / Linux engineer | Tier ≤ 2 infrastructure steps (hosts, OS, VMs) |
 | `maria.rossi` | Maria Rossi (CFO) | Executive viewer | nothing (read-only) |
+| `admin` | Platform Admin | Executive viewer + **Admin** | nothing; opens the Admin pages (`priya.nair` also has Admin) |
 
-People and roles are in [`config/access.yaml`](config/access.yaml), which also maps **Entra ID** sign-ins (by UPN,
-app role or group) to the same roles. Details: [`docs/05` §0.2](docs/05_MI_Cockpit_Spec.md) and
+**Admin** (menu → Admin): connections with *Test connection*, automatic health checks, sign-in/SSO, users, roles,
+network (proxy, CA) and an audit log. Values saved there override `.env` and apply within about 10 seconds; see
+[`docs/12` §9–10](docs/12_Configuration_Guide.md) (including "ServiceNow works in Postman but not here").
+
+People and roles start from [`config/access.yaml`](config/access.yaml) and are then managed in **Admin → Users /
+Roles / Sign-in**, which also maps **Entra ID** sign-ins (by UPN, app role or group) to the same roles. Details: [`docs/05` §0.2](docs/05_MI_Cockpit_Spec.md) and
 [`docs/12` §8](docs/12_Configuration_Guide.md).
 
 ### 4. Preflight
@@ -225,6 +230,8 @@ make test        # platform unit tests + each LOB repo's tests
 | Browser shows *Your connection is not private* | Expected with the self-signed certificate. Trust `docker/nginx/certs/mi.crt` (see HTTPS), or click through for the demo. |
 | `https://<host>` gives 502 | The api container isn't up yet: `make logs SVC=api`. |
 | Live timeline doesn't update over HTTPS | Check that `/stream` still has `proxy_buffering off` in `docker/nginx/nginx.conf`. |
+| ServiceNow works in Postman but not here | Admin → Connections → ServiceNow → **Test connection**; usually a proxy, a corporate CA or a `$` in the password (`docs/12` §10) |
+| Locked out of Admin | `docker compose exec api mi admin set-password <login>` / `mi admin grant-admin <login>` |
 | Port in use | `make preflight` names it. Stop that service or change the port mapping in `docker-compose.yml`. |
 
 ## Roadmap

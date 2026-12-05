@@ -152,6 +152,8 @@ def conn() -> Iterator[psycopg.Connection]:
 def init_schema() -> None:
     with conn() as c:
         c.execute(SCHEMA)
+    from mi import runtime          # settings, users, roles, health tables + one-time import from access.yaml
+    runtime.init()
 
 
 def q(sql: str, params: tuple | dict | None = None) -> list[dict[str, Any]]:

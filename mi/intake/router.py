@@ -128,6 +128,8 @@ async def on_itsm(client: Client, inc: dict) -> None:
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     db.init_schema()
+    from mi import runtime
+    runtime.start_refresher()
     client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
     nc = await nats.connect(settings.nats_url)
     js = nc.jetstream()

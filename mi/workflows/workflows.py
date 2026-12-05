@@ -208,4 +208,16 @@ class OpsRampPollWorkflow:
         workflow.continue_as_new(watermark)
 
 
-ALL = [ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]
+@workflow.defn(name="HealthCheckWorkflow")
+class HealthCheckWorkflow:
+    """Checks every integration on a schedule (interval from Admin → Health); durable, survives restarts."""
+
+    @workflow.run
+    async def run(self) -> None:
+        for _ in range(200):
+            interval = await workflow.execute_activity("health_checks", start_to_close_timeout=timedelta(minutes=3))
+            await workflow.sleep(timedelta(seconds=interval))
+        workflow.continue_as_new()
+
+
+ALL = [HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]

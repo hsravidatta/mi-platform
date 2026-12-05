@@ -326,16 +326,20 @@ async def _publish(subject: str, items: list[dict]) -> None:
 
 @activity.defn(name="poll_itsm")
 async def poll_itsm(watermark: str) -> str:
+    """Watermark = raw UTC sys_updated_on (sysparm_display_value=all), never the display value: on a real instance the
+    display value is in the integration user's time zone and date format, which breaks 'changed since' queries."""
     sn = _sn()
     rows, offset = [], 0
     while True:
-        page = sn.query("incident", f"sys_updated_on>={watermark}^ORDERBYsys_updated_on", limit=100, offset=offset)
+        page = sn.query("incident", f"sys_updated_on>={watermark}^ORDERBYsys_updated_on", limit=100, offset=offset,
+                        display="all")
         rows += page
         if len(page) < 100:
             break
         offset += 100
     await _publish("events.itsm", rows)
-    return max([watermark] + [str(r.get("sys_updated_on", "")) for r in rows])
+    raw = [str(r.get("_raw_sys_updated_on") or r.get("sys_updated_on") or "") for r in rows]
+    return max([watermark] + [x for x in raw if len(x) == 19 and x[4] == "-"])
 
 
 @activity.defn(name="poll_opsramp")
@@ -348,6 +352,14 @@ async def poll_opsramp(watermark: str) -> str:
     return dt.datetime.fromisoformat(latest).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")
 
 
-ALL = [set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
+@activity.defn(name="health_checks")
+def health_checks() -> int:
+    """Run every connector's quick check, store results, alert on state changes. Returns the next interval (s)."""
+    from mi import health
+    health.record(health.run_all())
+    return max(15, int(settings.health_interval_s))
+
+
+ALL = [health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
        verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report]

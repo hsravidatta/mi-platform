@@ -1,0 +1,537 @@
+"""Connection tests (step-by-step diagnostics) and automatic health checks for every integration.
+
+diagnose(id, overrides)  full test from Admin → Connections (can test unsaved values), returns each step
+quick(id)                light read-only check run every HEALTH_INTERVAL_S by HealthCheckWorkflow
+record(results)          stores history, tracks state changes, raises integration_down / integration_recovered
+"""
+from __future__ import annotations
+
+import datetime as dt
+import email.utils
+import os
+import socket
+import ssl
+import time
+import urllib.parse
+from contextlib import contextmanager
+from typing import Any, Callable
+
+import httpx
+
+from mi import db, events, runtime
+from mi.config import settings
+
+OK, WARN, FAIL, SKIP = "ok", "warn", "fail", "skip"
+
+
+# ------------------------------------------------------------------ helpers
+class Steps:
+    def __init__(self) -> None:
+        self.items: list[dict] = []
+
+    def add(self, name: str, status: str, detail: str = "", ms: int | None = None, hint: str = "") -> str:
+        self.items.append({"name": name, "status": status, "detail": detail, "ms": ms, "hint": hint})
+        return status
+
+    def result(self) -> dict:
+        worst = FAIL if any(s["status"] == FAIL for s in self.items) else WARN if any(
+            s["status"] == WARN for s in self.items) else OK
+        return {"status": worst, "steps": self.items}
+
+
+@contextmanager
+def overridden(values: dict[str, Any]):
+    """Temporarily apply unsaved form values (Test before Save). Secrets left blank keep the saved value."""
+    saved = {}
+    try:
+        for k, v in (values or {}).items():
+            d = runtime.BY_KEY.get(k)
+            if not d or not d.attr or (d.kind == "secret" and not v):
+                continue
+            saved[d.attr] = getattr(settings, d.attr)
+            setattr(settings, d.attr, runtime._cast(d, v))
+        yield
+    finally:
+        for attr, v in saved.items():
+            setattr(settings, attr, v)
+
+
+def _proxy_for(url: str) -> str | None:
+    host = urllib.parse.urlsplit(url).hostname or ""
+    for n in (os.environ.get("NO_PROXY") or "").split(","):
+        n = n.strip().lstrip(".")
+        if n and (host == n or host.endswith("." + n)):
+            return None
+    scheme = urllib.parse.urlsplit(url).scheme
+    return os.environ.get("HTTPS_PROXY" if scheme == "https" else "HTTP_PROXY") or None
+
+
+def network_steps(st: Steps, url: str, label: str = "") -> bool:
+    """URL → DNS → TCP/TLS (direct, unless a proxy is used). Returns False if the host is unreachable."""
+    u = urllib.parse.urlsplit(url or "")
+    if u.scheme not in ("http", "https") or not u.hostname:
+        st.add(f"{label}URL", FAIL, f"'{url}' is not a valid http(s) URL")
+        return False
+    if u.path not in ("", "/"):
+        st.add(f"{label}URL", WARN, f"has a path '{u.path}': use the base URL only")
+    proxy = _proxy_for(url)
+    if proxy:
+        st.add(f"{label}Proxy", OK, f"calls go through {proxy}; DNS and TLS are checked by the proxy")
+        return True
+    port = u.port or (443 if u.scheme == "https" else 80)
+    t = time.time()
+    try:
+        ip = socket.getaddrinfo(u.hostname, port, proto=socket.IPPROTO_TCP)[0][4][0]
+        st.add(f"{label}DNS", OK, f"{u.hostname} → {ip}", int((time.time() - t) * 1000))
+    except OSError as exc:
+        st.add(f"{label}DNS", FAIL, f"cannot resolve {u.hostname}: {exc}", hint=(
+            "From inside the container the corporate DNS or a proxy may be needed: set Admin → Network → HTTPS proxy"))
+        return False
+    t = time.time()
+    try:
+        with socket.create_connection((u.hostname, port), timeout=6) as sock:
+            if u.scheme == "https":
+                ctx = ssl.create_default_context(cafile=getattr(settings, "ca_bundle", "") or None)
+                if not getattr(settings, "tls_verify", True):
+                    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+                with ctx.wrap_socket(sock, server_hostname=u.hostname) as tls:
+                    cert = tls.getpeercert() or {}
+                    issuer = dict(x[0] for x in cert.get("issuer", [])).get("organizationName", "?")
+                    exp = cert.get("notAfter")
+                    days = (dt.datetime.strptime(exp, "%b %d %H:%M:%S %Y %Z") - dt.datetime.utcnow()).days if exp else None
+                    st.add(f"{label}TLS", WARN if days is not None and days < 14 else OK,
+                           f"{tls.version()}, issuer {issuer}" + (f", expires in {days} days" if days is not None else ""),
+                           int((time.time() - t) * 1000))
+            else:
+                st.add(f"{label}TCP", OK, f"connected to port {port}", int((time.time() - t) * 1000))
+    except ssl.SSLCertVerificationError as exc:
+        st.add(f"{label}TLS", FAIL, f"certificate not trusted: {exc.verify_message}", hint=(
+            "Corporate TLS inspection? Paste your root CA in Admin → Network → Extra CA certificates. "
+            "(Postman often works because it uses the laptop's certificate store or has SSL verification off.)"))
+        return False
+    except (OSError, ssl.SSLError) as exc:
+        st.add(f"{label}TCP/TLS", FAIL, f"cannot connect to {u.hostname}:{port}: {exc}", hint=(
+            "Blocked by a firewall, or a proxy is required from this host: set Admin → Network → HTTPS proxy"))
+        return False
+    return True
+
+
+def _client(**kw) -> httpx.Client:
+    return httpx.Client(timeout=kw.pop("timeout", 12), verify=runtime.verify(), trust_env=True, **kw)
+
+
+def net_hint(exc: Exception) -> str:
+    n = type(exc).__name__
+    if n == "ProxyError":
+        return "The proxy refused or failed the request: ask for this host to be allowed, or check the proxy URL/credentials"
+    if n in ("ConnectTimeout", "ConnectError"):
+        return "No connection from this host: firewall, wrong URL, or a proxy is required (Admin → Network)"
+    if n == "ReadTimeout":
+        return "Connected but no answer in time: instance slow or waking up; raise the timeout or retry"
+    if "SSL" in n or "certificate" in str(exc).lower():
+        return "TLS problem: add your corporate CA in Admin → Network, or check the URL"
+    return ""
+
+
+def _ms(t: float) -> int:
+    return int((time.time() - t) * 1000)
+
+
+# ------------------------------------------------------------------ ServiceNow
+def diag_servicenow(deep: bool = True) -> dict:
+    from mi.clients.servicenow import explain
+    st = Steps()
+    url = settings.snow_url.rstrip("/")
+    mode = settings.itsm_adapter
+    st.add("Mode", OK, f"{mode} → {url}" + (" (built-in emulator)" if mode != "pdi" else ""))
+    if mode == "pdi" and ".service-now.com" not in url:
+        st.add("Instance URL", WARN, "doesn't look like https://<instance>.service-now.com")
+    if not network_steps(st, url):
+        return st.result()
+    user = settings.snow_user
+    if not user or not settings.snow_password:
+        st.add("Credentials", FAIL, "user or password is empty")
+        return st.result()
+    with _client(base_url=url, auth=(user, settings.snow_password), headers={"Accept": "application/json"}) as c:
+        t = time.time()
+        try:
+            r = c.get("/api/now/table/sys_user", params={"sysparm_query": f"user_name={user}", "sysparm_limit": 1,
+                                                        "sysparm_fields": "user_name,time_zone,active,locked_out,"
+                                                                          "web_service_access_only,sys_id"})
+        except httpx.HTTPError as exc:
+            st.add("Authenticate", FAIL, f"{type(exc).__name__}: {exc}", _ms(t), net_hint(exc))
+            return st.result()
+        if r.status_code >= 400 or "json" not in r.headers.get("content-type", "") or "hibernat" in r.text[:2000].lower():
+            st.add("Authenticate", FAIL, explain(r), _ms(t))
+            return st.result()
+        rows = r.json().get("result", [])
+        st.add("Authenticate", OK, f"signed in as {user} (Basic auth)", _ms(t))
+        if r.headers.get("date"):
+            skew = abs((email.utils.parsedate_to_datetime(r.headers["date"]) - dt.datetime.now(dt.timezone.utc)).total_seconds())
+            st.add("Clock", WARN if skew > 120 else OK, f"instance clock differs by {int(skew)} s")
+        if rows and mode == "pdi":
+            tz = rows[0].get("time_zone") or "(system default)"
+            st.add("User time zone", OK if tz in ("GMT", "UTC", "Etc/UTC") else WARN, tz,
+                   hint="" if tz in ("GMT", "UTC", "Etc/UTC") else
+                   "Set the integration user's Time zone to GMT so dates in work notes and queries line up")
+        elif mode == "pdi":
+            st.add("User record", WARN, "can't read its own sys_user record (fine, but time zone can't be checked)")
+        t = time.time()
+        r = c.get("/api/now/table/incident", params={"sysparm_limit": 1, "sysparm_fields": "number,major_incident_state"})
+        if r.status_code >= 400:
+            st.add("Read incidents", FAIL, explain(r), _ms(t))
+            return st.result()
+        st.add("Read incidents", OK, f"{r.headers.get('x-total-count', '?')} incidents visible", _ms(t))
+        if not deep:
+            return st.result()
+        if mode == "pdi":
+            def field_exists(table: str, element: str) -> bool | None:
+                rr = c.get("/api/now/table/sys_dictionary", params={
+                    "sysparm_query": f"name={table}^element={element}", "sysparm_limit": 1, "sysparm_fields": "element"})
+                return None if rr.status_code >= 400 else bool(rr.json().get("result"))
+            for table, element, need, why in (
+                    ("incident", "major_incident_state", FAIL, "activate the Major Incident Management plugin"),
+                    ("task", "u_external_id", WARN, "add String field u_external_id on task (seed idempotency)"),
+                    ("cmdb_ci", "u_external_id", WARN, "add String field u_external_id on cmdb_ci"),
+                    ("problem", "u_open_actions", WARN, "add String field u_open_actions on problem")):
+                ok = field_exists(table, element)
+                st.add(f"Field {table}.{element}", OK if ok else (WARN if ok is None else need),
+                       "present" if ok else ("can't read the dictionary (needs admin to check)" if ok is None else "missing"),
+                       hint="" if ok else why)
+            rr = c.get("/api/now/table/sys_user_has_role", params={
+                "sysparm_query": f"user.user_name={user}", "sysparm_fields": "role.name", "sysparm_limit": 200})
+            if rr.status_code < 400:
+                roles = {x.get("role.name") for x in rr.json().get("result", [])}
+                missing = [x for x in ("itil", "major_incident_manager") if x not in roles and "admin" not in roles]
+                st.add("Roles", WARN if missing else OK, ", ".join(sorted(r for r in roles if r)[:8]) or "none visible",
+                       hint=f"grant {', '.join(missing)}" if missing else "")
+            rr = c.get("/api/sn_chg_rest/change", params={"sysparm_limit": 1})
+            st.add("Change Management API", OK if rr.status_code < 400 else WARN,
+                   "reachable" if rr.status_code < 400 else explain(rr),
+                   hint="" if rr.status_code < 400 else "Tier 3 steps need it to raise emergency changes")
+    return st.result()
+
+
+def quick_servicenow() -> dict:
+    return diag_servicenow(deep=False)
+
+
+# ------------------------------------------------------------------ OpsRamp
+def diag_opsramp(deep: bool = True) -> dict:
+    st = Steps()
+    url = settings.opsramp_url.rstrip("/")
+    emulated = "api.opsramp.com" not in url
+    st.add("Mode", OK, f"{'emulator' if emulated else 'OpsRamp'} → {url}, tenant {settings.opsramp_tenant}")
+    if not network_steps(st, url):
+        return st.result()
+    with _client(base_url=url) as c:
+        t = time.time()
+        try:
+            r = c.post("/tenancy/auth/oauth/token", data={"grant_type": "client_credentials",
+                                                          "client_id": settings.opsramp_client_id,
+                                                          "client_secret": settings.opsramp_client_secret})
+        except httpx.HTTPError as exc:
+            st.add("OAuth token", FAIL, f"{type(exc).__name__}: {exc}", _ms(t), net_hint(exc))
+            return st.result()
+        if r.status_code >= 400:
+            st.add("OAuth token", FAIL, f"HTTP {r.status_code}: {r.text[:200]}", _ms(t), "check client ID/secret and tenant")
+            return st.result()
+        tok = r.json().get("access_token")
+        st.add("OAuth token", OK, f"token issued, expires in {r.json().get('expires_in')} s", _ms(t))
+        t = time.time()
+        since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%S 0000")
+        r = c.get(f"/api/v2/tenants/{settings.opsramp_tenant}/alerts/search", headers={"Authorization": f"Bearer {tok}"},
+                  params={"queryString": f"startDate:{since}", "pageSize": 1})
+        st.add("alerts/search", OK if r.status_code < 400 else FAIL,
+               f"{r.json().get('totalResults', '?')} alerts in 5 min" if r.status_code < 400 else f"HTTP {r.status_code}",
+               _ms(t))
+    return st.result()
+
+
+# ------------------------------------------------------------------ LiteLLM
+def diag_litellm(deep: bool = True) -> dict:
+    st = Steps()
+    if settings.llm_mode == "rules":
+        st.add("Mode", SKIP, "LLM mode is 'rules': no model calls are made (nothing to check)")
+        return {"status": SKIP, "steps": st.items}
+    url = (settings.litellm_url or "").rstrip("/")
+    if not url:
+        st.add("Base URL", FAIL, "LLM mode is not 'rules' but the LiteLLM base URL is empty")
+        return st.result()
+    if not network_steps(st, url):
+        return st.result()
+    with _client(base_url=url, headers={"Authorization": f"Bearer {settings.litellm_key}"}) as c:
+        t = time.time()
+        r = c.get("/v1/models")
+        if r.status_code >= 400:
+            st.add("/v1/models", FAIL, f"HTTP {r.status_code}: {r.text[:200]}", _ms(t),
+                   "401 = wrong key; 404 = base URL should not include /v1")
+            return st.result()
+        names = {m.get("id") for m in r.json().get("data", [])}
+        st.add("/v1/models", OK, f"{len(names)} models available", _ms(t))
+        for alias in (settings.model_fast, settings.model_reasoning):
+            st.add(f"Model '{alias}'", OK if alias in names else FAIL, "available" if alias in names else "not served",
+                   hint="" if alias in names else "add it to model_list in your LiteLLM config, or change the alias")
+        if deep and settings.model_fast in names:
+            t = time.time()
+            r = c.post("/v1/chat/completions", json={"model": settings.model_fast, "max_tokens": 5,
+                                                     "messages": [{"role": "user", "content": "Reply with OK"}]})
+            st.add("Test prompt (fast)", OK if r.status_code < 400 else FAIL,
+                   "answered" if r.status_code < 400 else f"HTTP {r.status_code}: {r.text[:160]}", _ms(t))
+    return st.result()
+
+
+# ------------------------------------------------------------------ Teams
+def _diag_teams_url(url: str, label: str, deep: bool, send: bool) -> dict:
+    st = Steps()
+    if not url:
+        st.add(label, SKIP, "not configured: cards are only shown in the MI Cockpit")
+        return {"status": SKIP, "steps": st.items}
+    host = urllib.parse.urlsplit(url).hostname or ""
+    st.add("URL", OK if any(h in host for h in ("logic.azure.com", "powerplatform.com", "office.com")) else WARN, host)
+    if not network_steps(st, url):
+        return st.result()
+    if send:
+        from mi.clients import teams
+        t = time.time()
+        with _client() as c:
+            r = c.post(url, json=teams.card("✅ MI Cockpit connection test", text="If you can read this, the Workflows "
+                                                                                    "webhook works."))
+        st.add("Send test card", OK if r.status_code < 300 else FAIL, f"HTTP {r.status_code}", _ms(t),
+               "" if r.status_code < 300 else "the flow may be off or deleted; recreate it in the channel")
+    else:
+        st.add("Send test card", SKIP, "use 'Send test card' to post a card to the channel")
+    return st.result()
+
+
+def diag_teams_warroom(deep: bool = True, send: bool = False) -> dict:
+    return _diag_teams_url(settings.teams_url_warroom, "War-room channel", deep, send)
+
+
+def diag_teams_exec(deep: bool = True, send: bool = False) -> dict:
+    return _diag_teams_url(settings.teams_url_exec, "Exec channel", deep, send)
+
+
+def diag_teams_outgoing(deep: bool = True) -> dict:
+    st = Steps()
+    st.add("Security token", OK if settings.teams_hmac else WARN,
+           "set" if settings.teams_hmac else "not set: @MI messages from Teams are accepted unsigned",
+           hint="" if settings.teams_hmac else "paste the token Teams showed when you created the outgoing webhook")
+    pub = settings.public_base_url
+    st.add("Callback URL", OK if pub.startswith("https://") and "localhost" not in pub else WARN,
+           f"{pub.rstrip('/')}/teams/outgoing",
+           hint="Teams needs a public HTTPS URL with a trusted certificate (tunnel or DMZ proxy)")
+    n = len(settings.teams_approvers or {})
+    st.add("Approver mapping", OK if n else WARN, f"{n} Teams name(s) mapped to Cockpit logins")
+    last = db.q1("SELECT ts FROM mi_event WHERE kind='teams_message' ORDER BY id DESC LIMIT 1")
+    st.add("Last message from Teams", OK if last else SKIP, str(last["ts"])[:19] if last else "none yet")
+    return st.result()
+
+
+# ------------------------------------------------------------------ Entra ID
+def diag_entra(deep: bool = True) -> dict:
+    st = Steps()
+    if not settings.auth_entra_enabled:
+        st.add("Entra ID sign-in", SKIP, "disabled (local accounts only)")
+        if not settings.entra_tenant_id:
+            return {"status": SKIP, "steps": st.items}
+    tid, cid = settings.entra_tenant_id, settings.entra_client_id
+    for name, val in (("Tenant ID", tid), ("Client ID", cid), ("Client secret", settings.entra_client_secret)):
+        st.add(name, OK if val else FAIL, "set" if val else "missing")
+    if not (tid and cid):
+        return st.result()
+    base = "https://login.microsoftonline.com"
+    if not network_steps(st, base):
+        return st.result()
+    with _client() as c:
+        t = time.time()
+        r = c.get(f"{base}/{tid}/v2.0/.well-known/openid-configuration")
+        st.add("OpenID discovery", OK if r.status_code == 200 else FAIL,
+               r.json().get("issuer", "") if r.status_code == 200 else f"HTTP {r.status_code}: tenant not found?", _ms(t))
+        if r.status_code != 200 or not settings.entra_client_secret:
+            return st.result()
+        t = time.time()
+        r = c.post(f"{base}/{tid}/oauth2/v2.0/token", data={
+            "grant_type": "client_credentials", "client_id": cid, "client_secret": settings.entra_client_secret,
+            "scope": "https://graph.microsoft.com/.default"})
+        if r.status_code == 200:
+            st.add("Client ID + secret", OK, "accepted by Entra ID", _ms(t))
+        else:
+            err = r.json() if "json" in r.headers.get("content-type", "") else {}
+            code = (err.get("error_codes") or [None])[0]
+            why = {7000215: "the secret value is wrong (copy the Value, not the Secret ID)",
+                   7000222: "the secret has expired: create a new one", 700016: "no app with this client ID in the tenant",
+                   90002: "tenant not found"}.get(code, err.get("error_description", r.text)[:200])
+            st.add("Client ID + secret", FAIL, f"AADSTS{code}: {why}" if code else why, _ms(t))
+    st.add("Redirect URI to register", OK, f"{settings.public_base_url.rstrip('/')}/auth/entra/callback",
+           hint="must match exactly in the app registration (platform: Web)")
+    return st.result()
+
+
+# ------------------------------------------------------------------ internal and A2A
+def diag_agents(deep: bool = True) -> dict:
+    st = Steps()
+    for lob, url in settings.agent_urls.items():
+        t = time.time()
+        try:
+            r = httpx.get(f"{url}/.well-known/agent-card.json", timeout=4)
+            card = r.json() if r.status_code == 200 else {}
+            st.add(f"{lob} agent", OK if r.status_code == 200 else FAIL,
+                   f"{card.get('name', '')} v{card.get('version', '?')}" if card else f"HTTP {r.status_code}", _ms(t))
+        except Exception as exc:
+            st.add(f"{lob} agent", FAIL, f"{url}: {type(exc).__name__}", _ms(t))
+    return st.result()
+
+
+def diag_platform(deep: bool = True) -> dict:
+    st = Steps()
+    t = time.time()
+    try:
+        db.q1("SELECT 1 AS x")
+        st.add("PostgreSQL", OK, "query ok", _ms(t))
+    except Exception as exc:
+        st.add("PostgreSQL", FAIL, str(exc)[:200], _ms(t))
+    t = time.time()
+    try:
+        import redis
+        redis.Redis.from_url(settings.redis_url, socket_timeout=3).ping()
+        st.add("Redis", OK, "ping ok", _ms(t))
+    except Exception as exc:
+        st.add("Redis", FAIL, str(exc)[:200], _ms(t))
+    for name, target in (("NATS", settings.nats_url), ("Temporal", settings.temporal_host)):
+        hostport = target.split("://")[-1]
+        host, _, port = hostport.rpartition(":")
+        t = time.time()
+        try:
+            socket.create_connection((host, int(port)), timeout=3).close()
+            st.add(name, OK, f"{hostport} reachable", _ms(t))
+        except OSError as exc:
+            st.add(name, FAIL, f"{hostport}: {exc}", _ms(t))
+    last = db.q1("SELECT max(ts) AS ts FROM mi_health_check")
+    if last and last["ts"]:
+        age = (dt.datetime.now(dt.timezone.utc) - last["ts"]).total_seconds()
+        st.add("Scheduled health checks", OK if age < 3 * settings.health_interval_s else WARN,
+               f"last run {int(age)} s ago", hint="" if age < 3 * settings.health_interval_s else
+               "the health-check workflow isn't running: is a worker up? (mi start-pollers starts it)")
+    return st.result()
+
+
+def diag_lab(deep: bool = True) -> dict:
+    st = Steps()
+    for name, url in (("SAP lab", settings.lab_sap_url), ("Salesforce + CPI lab", settings.lab_sfdc_url)):
+        t = time.time()
+        try:
+            r = httpx.get(f"{url}/lab/status", timeout=4)
+            st.add(name, OK if r.status_code == 200 else FAIL, f"HTTP {r.status_code}", _ms(t))
+        except Exception as exc:
+            st.add(name, FAIL, f"{url}: {type(exc).__name__}", _ms(t))
+    if settings.sfdc_instance_key:
+        t = time.time()
+        try:
+            with _client() as c:
+                r = c.get(f"{settings.sfdc_trust_url}/v1/instances/{settings.sfdc_instance_key}/status")
+            st.add("Salesforce Trust API", OK if r.status_code == 200 else WARN,
+                   f"{settings.sfdc_instance_key}: {r.json().get('status', r.status_code)}" if r.status_code == 200
+                   else f"HTTP {r.status_code}", _ms(t))
+        except Exception as exc:
+            st.add("Salesforce Trust API", WARN, str(exc)[:160], _ms(t))
+    return st.result()
+
+
+# ------------------------------------------------------------------ registry
+CONNECTORS: dict[str, dict] = {
+    "servicenow": {"name": "ServiceNow", "group": "servicenow", "diag": diag_servicenow, "quick": quick_servicenow,
+                   "critical": True},
+    "opsramp": {"name": "OpsRamp", "group": "opsramp", "diag": diag_opsramp, "quick": lambda: diag_opsramp(False),
+                "critical": True},
+    "litellm": {"name": "LiteLLM", "group": "litellm", "diag": diag_litellm, "quick": lambda: diag_litellm(False)},
+    "teams_warroom": {"name": "Teams: war-room channel", "group": "teams", "diag": diag_teams_warroom,
+                      "quick": lambda: diag_teams_warroom(False)},
+    "teams_exec": {"name": "Teams: exec channel", "group": "teams", "diag": diag_teams_exec,
+                   "quick": lambda: diag_teams_exec(False)},
+    "teams_outgoing": {"name": "Teams: @MI outgoing webhook", "group": "teams", "diag": diag_teams_outgoing,
+                       "quick": lambda: diag_teams_outgoing(False)},
+    "entra": {"name": "Microsoft Entra ID", "group": "signin", "diag": diag_entra, "quick": lambda: diag_entra(False)},
+    "agents": {"name": "LOB agents (A2A)", "group": "agents", "diag": diag_agents, "quick": diag_agents, "critical": True},
+    "platform": {"name": "Platform (Postgres, Redis, NATS, Temporal)", "group": "platform", "diag": diag_platform,
+                 "quick": diag_platform, "critical": True},
+    "lab": {"name": "SAP / Salesforce lab + Trust API", "group": "salesforce", "diag": diag_lab, "quick": diag_lab},
+}
+
+
+def _summary(res: dict) -> str:
+    bad = [s for s in res["steps"] if s["status"] in (FAIL, WARN)]
+    if not bad:
+        steps = [x for x in res["steps"] if x["status"] == OK]
+        if len(steps) > 2:
+            return f"all {len(steps)} checks passed"
+        last = res["steps"][-1] if res["steps"] else {}
+        return last.get("detail", "ok")
+    return "; ".join(f"{s['name']}: {s['detail']}" for s in bad[:2])
+
+
+def run(cid: str, deep: bool = True, overrides: dict | None = None, **kw) -> dict:
+    c = CONNECTORS[cid]
+    t = time.time()
+    with overridden(overrides or {}):
+        try:
+            fn: Callable = c["diag"] if deep else c["quick"]
+            res = fn(**kw) if kw else fn()
+        except Exception as exc:
+            res = {"status": FAIL, "steps": [{"name": "Request failed", "status": FAIL,
+                                              "detail": f"{type(exc).__name__}: {exc}", "ms": None, "hint": net_hint(exc)}]}
+    res.update(connector=cid, name=c["name"], ms=_ms(t), message=_summary(res), checked_at=dt.datetime.now(dt.timezone.utc))
+    return res
+
+
+def run_all() -> list[dict]:
+    return [run(cid, deep=False) for cid in CONNECTORS]
+
+
+def record(results: list[dict]) -> list[dict]:
+    """Store results; raise events when a connector goes down (after N failures) or recovers."""
+    changes = []
+    threshold = max(1, int(getattr(settings, "health_fail_threshold", 2)))
+    for r in results:
+        db.q("INSERT INTO mi_health_check (connector, status, latency_ms, message) VALUES (%s,%s,%s,%s)",
+             (r["connector"], r["status"], r["ms"], r["message"][:500]))
+        prev = db.q1("SELECT * FROM mi_health_state WHERE connector=%s", (r["connector"],))
+        failures = (prev["failures"] + 1 if prev else 1) if r["status"] == FAIL else 0
+        prev_status = prev["status"] if prev else None
+        alerting_status = r["status"] if r["status"] != FAIL or failures >= threshold else (prev_status or OK)
+        db.q("INSERT INTO mi_health_state (connector, status, since, last_ts, latency_ms, message, failures) "
+             "VALUES (%s,%s,now(),now(),%s,%s,%s) ON CONFLICT (connector) DO UPDATE SET "
+             "since = CASE WHEN mi_health_state.status = EXCLUDED.status THEN mi_health_state.since ELSE now() END, "
+             "status=EXCLUDED.status, last_ts=now(), latency_ms=EXCLUDED.latency_ms, message=EXCLUDED.message, "
+             "failures=EXCLUDED.failures", (r["connector"], alerting_status, r["ms"], r["message"][:500], failures))
+        if prev_status and prev_status != alerting_status and FAIL in (prev_status, alerting_status):
+            down = alerting_status == FAIL
+            events.emit(None, "health-check", "integration_down" if down else "integration_recovered",
+                        f"{r['name']} {'is DOWN' if down else 'recovered'}: {r['message'][:200]}",
+                        payload={"connector": r["connector"], "critical": CONNECTORS[r["connector"]].get("critical", False)},
+                        actor_type="system")
+            changes.append({"connector": r["connector"], "down": down})
+            if settings.health_notify_teams and r["connector"] not in ("teams_warroom", "platform"):
+                try:
+                    from mi.clients import teams
+                    teams.post(teams.card(f"{'🔴' if down else '🟢'} Integration {'down' if down else 'recovered'}: "
+                                          f"{r['name']}", text=r["message"][:300],
+                                          actions=[("Open Admin → Health", f"{settings.public_base_url}/#/admin/health")]))
+                except Exception:
+                    pass
+    return changes
+
+
+def state() -> list[dict]:
+    rows = {r["connector"]: r for r in db.q("SELECT * FROM mi_health_state")}
+    hist = db.q("SELECT connector, status, ts, latency_ms FROM (SELECT *, row_number() OVER (PARTITION BY connector "
+                "ORDER BY id DESC) AS rn FROM mi_health_check) x WHERE rn <= 30 ORDER BY connector, id")
+    out = []
+    for cid, c in CONNECTORS.items():
+        s = rows.get(cid, {})
+        out.append({"connector": cid, "name": c["name"], "group": c["group"], "critical": c.get("critical", False),
+                    "status": s.get("status", "unknown"), "since": s.get("since"), "last_ts": s.get("last_ts"),
+                    "latency_ms": s.get("latency_ms"), "message": s.get("message"), "failures": s.get("failures", 0),
+                    "history": [{"status": h["status"], "ts": h["ts"], "ms": h["latency_ms"]} for h in hist
+                                if h["connector"] == cid]})
+    return out

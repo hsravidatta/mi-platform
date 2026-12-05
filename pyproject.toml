@@ -1,7 +1,7 @@
 [project]
 name = "mi-platform"
-version = "0.7.0"
-description = "AI-led Major Incident Management platform: prototype (blueprint v0.7)"
+version = "0.8.0"
+description = "AI-led Major Incident Management platform: prototype (blueprint v0.8)"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",

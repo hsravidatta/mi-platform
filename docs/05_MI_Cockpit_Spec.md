@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | **0.7 · December 2026 (as built: §0)**. §1–§9 keep the 0.6 target design for the larger Next.js Cockpit |
+| Version | **0.8 · December 2026 (as built: §0)**. §1–§9 keep the 0.6 target design for the larger Next.js Cockpit |
 | Read with | `01` (architecture), `02` (technical flow), `03` (scenarios, lab, knowledge), `04` (build step B18) |
 | Audience | Build team (UI), demo presenter |
 
@@ -25,6 +25,7 @@ inside the MI, not across the top of the app.
 | `#/agents` | **Agents** | 6 platform + 4 LOB agents: health (live A2A card probe / Temporal pollers), busy/idle and on which MI, owner, autonomy, protocol, version, tool calls and denials (24 h), last action |
 | `#/history` | History & reports | Searchable resolved MIs (16 synthetic historical + live), duration, root cause, report link |
 | `#/governance` | Governance | Tool-call ledger (allowed/denied, tier) and outbound API calls (real paths) |
+| `#/admin/<tab>` | **Admin** (admin flag only) | Connections + Test connection, Health (history, diagnose), Sign-in (Entra ID + role mapping), Users, Roles, Network (proxy/CA), Audit log. See docs/12 §9 |
 | `/reports/<INC>` | RCA report | Printable post-incident report drafted by the RCA agent |
 | `/approvals/<ID>` | Approval deep link | One-click decision page used from Teams cards |
 
@@ -46,11 +47,13 @@ under the header shows the last agent actions across all MIs.
 - The API enforces the same rules (HTTP 403 with "who can" in the message); the UI only hides what you can't do.
 - *Needs you* appears only when **you** can act; otherwise the banner reads *Waiting on people* and names the roles.
 - The header chip opens **Your access**: role, approval tiers and domains, sign-in method, and where the role came from.
-- War-room posts carry the person's name and team from `config/access.yaml` (local or Entra sign-in alike).
+- War-room posts carry the person's name and team (local or Entra sign-in alike).
+- **Admin** is a separate flag on a person (default: `admin` and `priya.nair`); it shows the Admin menu.
+- When an integration is down, **every** user sees a red banner and the dashboard's *Integrations healthy* tile.
 
 ### 0.3 Sign-in as built
-- **Local accounts:** `COCKPIT_USERS` in `.env` holds login and password; the person and role come from
-  `config/access.yaml` (its role wins). `make users` adds new people from `access.yaml` to `.env`.
+- **Local accounts:** people, roles and passwords (scrypt-hashed) are managed in Admin → Users. First start imports
+  them from `config/access.yaml` and `.env` `COCKPIT_USERS`; a user without a database password falls back to `.env`.
 - **Microsoft Entra ID:** direct OpenID Connect (authorization code + PKCE) to
   `login.microsoftonline.com/{tenant}/v2.0`, ID token validated against the tenant's keys. The token's
   `preferred_username` is matched to `users[].upn`; unlisted people get a role from **app roles** (`MI.Manager`,
