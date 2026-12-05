@@ -2,7 +2,7 @@
 
 Implements the Graph calls the platform makes, with the same paths and permission checks as Microsoft Graph:
   POST /oauth2/v2.0/token                                   (emulator grant, refresh_token)
-  GET  /v1.0/me, /v1.0/me/joinedTeams, /v1.0/teams/{id}/channels
+  GET  /v1.0/me, /v1.0/me/photo/$value, /v1.0/me/joinedTeams, /v1.0/teams/{id}/channels
   GET|POST /v1.0/teams/{id}/channels/{id}/messages          (Read needs ChannelMessage.Read.All, Send needs ChannelMessage.Send)
   GET  /v1.0/me/onlineMeetings?$filter=JoinWebUrl eq '...'  (OnlineMeetings.Read)
   GET  /v1.0/me/onlineMeetings/{id}/transcripts[/{tid}/content]   (OnlineMeetingTranscript.Read.All)
@@ -19,7 +19,9 @@ import urllib.parse
 import uuid
 
 from fastapi import Body, FastAPI, Form, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+
+from mi import avatar
 
 app = FastAPI(title="Microsoft Graph emulator")
 LOCK = threading.Lock()
@@ -110,6 +112,15 @@ def me(authorization: str = Header("")) -> dict:
     p = _who(authorization, "User.Read")
     return {"id": uuid.uuid5(uuid.NAMESPACE_DNS, p["upn"]).hex, "userPrincipalName": p["upn"], "mail": p["upn"],
             "displayName": PEOPLE.get(p["upn"]) or p["upn"].split("@")[0].replace(".", " ").title()}
+
+
+@app.get("/v1.0/me/photo/$value")
+def my_photo(authorization: str = Header("")) -> Response:
+    """Profile photo (JPEG in Microsoft 365; a generated PNG of the initials here). User.Read is enough."""
+    p = _who(authorization, "User.Read")
+    if p["upn"].startswith("nophoto"):
+        raise HTTPException(404, detail={"error": {"code": "ImageNotFound", "message": "Exception of type 'Microsoft.Fast.Profile.Core.Exception.ImageNotFoundException' was thrown."}})
+    return Response(avatar.png(PEOPLE.get(p["upn"]) or p["upn"].split("@")[0], 160), media_type="image/png")
 
 
 @app.get("/v1.0/me/joinedTeams")

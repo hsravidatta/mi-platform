@@ -33,11 +33,13 @@ from mi.api.entra import router as entra_router  # noqa: E402
 
 from mi.api.agents_api import router as agents_router  # noqa: E402
 from mi.api.m365_api import router as m365_router  # noqa: E402
+from mi.api.profile_api import router as profile_router  # noqa: E402
 
 app.include_router(entra_router)
 app.include_router(m365_router)
 app.include_router(admin_router)
 app.include_router(agents_router)
+app.include_router(profile_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()

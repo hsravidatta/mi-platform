@@ -50,3 +50,14 @@ def test_solarwinds_emulator_requires_auth_and_answers_swql():
     assert c.get(url, params={"query": "SELECT Caption FROM Orion.Nodes"}).status_code == 401
     r = c.get(url, params={"query": "SELECT Caption, Status FROM Orion.Nodes"}, auth=("mi-readonly", "x"))
     assert r.status_code == 200 and len(r.json()["results"]) >= 10
+
+
+def test_avatar_png_and_photo_sniffing():
+    import pytest
+    from mi import avatar, profile
+    data = avatar.png("Priya Nair", 64)
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and avatar.initials("priya.nair@x.example") == "PN"
+    assert profile.sniff(data) == "image/png"
+    assert profile.sniff(b"\xff\xd8\xff\xe0rest") == "image/jpeg"
+    with pytest.raises(profile.PhotoError):
+        profile.sniff(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")

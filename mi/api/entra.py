@@ -112,6 +112,8 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
         try:                                       # same token, kept for Teams (delegated Graph)
             from mi import m365
             m365.store_tokens(ident["name"], tok, "sign-in")
+            from mi.api.m365_api import _first_photo
+            _first_photo(ident["name"])
         except Exception as exc:
             log.warning("could not keep Teams token from sign-in: %s", exc)
     return RedirectResponse(pending["next"], 303)

@@ -4,20 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MI Cockpit</title>
+<script>(function(){try{var t=localStorage.getItem("mi.theme")||"dark";if(t==="system")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";document.documentElement.dataset.theme=t;}catch(e){}})();</script>
 <style>
 :root{
   --bg:#0a1020;--panel:#101a2f;--panel2:#0d1628;--line:#1e2b45;--line2:#2a3a5c;--text:#e6edf7;--muted:#8fa0bb;--dim:#62748f;
   --accent:#22d3ee;--accent-ink:#04202a;--ok:#34d399;--warn:#fbbf24;--crit:#fb7185;--info:#a78bfa;--human:#f9a8d4;
   --radius:10px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+
+  --btn:#16233d;--hover:#13203a;--sel:#18284a;--chip:#18253f;--crit-bg:#3b0f1b;--crit-line:#7f2a3a;--crit-ink:#fecdd3;--warn-bg:#3a2a07;--warn-line:#7a5a12;--warn-line2:#6b5110;--warn-ink:#fde68a;--crit-bg2:#1c1020;--accent-bg:#062a35;--info-bg:#0c2230;--info-line:#164457;--human-bg:#2a2108;--appr-bg:#1d1a0e;--flash:#123247;--bub:#14223b;--bub-agent:#0b2531;--bub-me:#1f2a52;--bub-me-line:#33407a;--tag-dec-bg:#2e1f5e;--tag-dec:#c4b5fd;--tag-act-bg:#0f3a2c;--tag-act:#6ee7b7;--tag-imp:#fda4af;--tag-obs-bg:#13283f;--tag-obs:#93c5fd;--tag-q-bg:#2a2f3a;--tag-q:#cbd5e1;--avatar:#1d2c4c;--tip:#0b1222;--ok-line:#1f6f53;--ok-bg:#0f2a21;--header:rgba(10,16,32,.96);--shadow:rgba(0,0,0,.35);
 }
+[data-theme=light]{color-scheme:light;
+  --bg:#f4f6fb;--panel:#ffffff;--panel2:#f7f9fc;--line:#e2e8f0;--line2:#cbd5e1;--text:#0f172a;--muted:#475569;--dim:#64748b;
+  --accent:#0891b2;--accent-ink:#ffffff;--ok:#059669;--warn:#b45309;--crit:#e11d48;--info:#7c3aed;--human:#db2777;
+  --btn:#ffffff;--hover:#eef2f8;--sel:#e0eaf8;--chip:#eef2f7;--crit-bg:#ffe4e8;--crit-line:#f1a7b5;--crit-ink:#9f1239;--warn-bg:#fff4d6;--warn-line:#e3bd62;--warn-line2:#e8c879;--warn-ink:#8a5300;--crit-bg2:#fff3f5;--accent-bg:#d6f4fa;--info-bg:#e7f6fb;--info-line:#9fd8e6;--human-bg:#fff7e0;--appr-bg:#fffbf0;--flash:#cdeef9;--bub:#f1f4f9;--bub-agent:#e4f6fa;--bub-me:#e5eafb;--bub-me-line:#aab6ea;--tag-dec-bg:#ede7ff;--tag-dec:#5b3fc4;--tag-act-bg:#dcf6eb;--tag-act:#047350;--tag-imp:#b4123a;--tag-obs-bg:#e2eefc;--tag-obs:#1d4f91;--tag-q-bg:#eceef2;--tag-q:#3f4a5c;--avatar:#dbe4f3;--tip:#ffffff;--ok-line:#7fd0aa;--ok-bg:#e2f7ee;--header:rgba(255,255,255,.95);--shadow:rgba(15,23,42,.14);
+}
+:root:not([data-theme=light]){color-scheme:dark}
+
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line2);background:#16233d;color:var(--text);padding:6px 12px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line2);background:var(--btn);color:var(--text);padding:6px 12px}
 button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:wait}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button.ok{background:var(--ok);color:#052e1f;border-color:var(--ok);font-weight:600}
-button.bad{background:transparent;color:var(--crit);border-color:#7f2a3a}
+button.bad{background:transparent;color:var(--crit);border-color:var(--crit-line)}
 button.ghost{background:transparent}
 input,select,textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 10px}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -26,8 +36,8 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid v
 .grid{display:grid;gap:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
 .card h3{margin:0 0 10px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:600}
-.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;background:#18253f;border:1px solid var(--line2);font-size:12px;white-space:nowrap}
-.p1{background:#3b0f1b;border-color:#7f2a3a;color:#fecdd3}.p2{background:#3a2a07;border-color:#7a5a12;color:#fde68a}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;background:var(--chip);border:1px solid var(--line2);font-size:12px;white-space:nowrap}
+.p1{background:var(--crit-bg);border-color:var(--crit-line);color:var(--crit-ink)}.p2{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
 .st{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600}
 .st i{font-style:normal;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:10px;color:#061018}
 .st.ok i{background:var(--ok)}.st.warning i{background:var(--warn)}.st.critical i{background:var(--crit)}.st.maintenance i,.st.unknown i{background:#64748b}
@@ -35,18 +45,18 @@ input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid v
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}.dot.up{background:var(--ok)}.dot.down{background:var(--crit)}.dot.busy{background:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.18);animation:pulse 1.4s infinite}
 @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(34,211,238,0)}}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:12px;color:var(--muted);font-weight:600}tr.click{cursor:pointer}tr.click:hover td{background:#13203a}
+th{font-size:12px;color:var(--muted);font-weight:600}tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}
 
 /* header */
-header{position:sticky;top:0;z-index:20;background:rgba(10,16,32,.96);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+header{position:sticky;top:0;z-index:20;background:var(--header);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
 .top{display:flex;align-items:center;gap:12px;padding:10px 20px}
 .top .row{flex-wrap:nowrap}.top a.small{white-space:nowrap}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;white-space:nowrap}
 .brand .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#22d3ee,#a78bfa);display:grid;place-items:center;color:#04121a;font-size:13px;font-weight:800}
 header nav{display:flex;gap:2px;flex-wrap:nowrap;overflow-x:auto;min-width:0}
 header nav a{color:var(--muted);padding:6px 9px;border-radius:7px;font-weight:500;white-space:nowrap}
-header nav a:hover{color:var(--text);background:#13203a;text-decoration:none}
-header nav a.on{color:var(--text);background:#18284a}
+header nav a:hover{color:var(--text);background:var(--hover);text-decoration:none}
+header nav a.on{color:var(--text);background:var(--sel)}
 .badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--crit);color:#2a0710;font-size:11px;font-weight:700;margin-left:4px}
 .badge.zero{display:none}
 .live{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
@@ -59,7 +69,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
 .kpi .v{font-size:26px;font-weight:700;letter-spacing:-.01em}.kpi .l{font-size:12px;color:var(--muted)}
-.kpi .s{font-size:12px;color:var(--dim);margin-top:2px}.kpi.alert{border-color:#7f2a3a;background:#1c1020}.kpi.alert .v{color:var(--crit)}
+.kpi .s{font-size:12px;color:var(--dim);margin-top:2px}.kpi.alert{border-color:var(--crit-line);background:var(--crit-bg2)}.kpi.alert .v{color:var(--crit)}
 
 /* stage stepper */
 .stepper{display:flex;align-items:flex-start;gap:0;margin:4px 0}
@@ -68,7 +78,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .step:first-child::before{display:none}
 .step .b{position:relative;z-index:1;width:20px;height:20px;border-radius:50%;margin:0 auto 4px;background:var(--panel2);border:2px solid var(--line2);display:grid;place-items:center;font-size:10px}
 .step.done{color:var(--muted)}.step.done .b{background:var(--ok);border-color:var(--ok);color:#052e1f}.step.done::before{background:var(--ok)}
-.step.cur{color:var(--text);font-weight:700}.step.cur .b{border-color:var(--accent);background:#062a35;box-shadow:0 0 0 4px rgba(34,211,238,.15)}.step.cur::before{background:var(--ok)}
+.step.cur{color:var(--text);font-weight:700}.step.cur .b{border-color:var(--accent);background:var(--accent-bg);box-shadow:0 0 0 4px rgba(34,211,238,.15)}.step.cur::before{background:var(--ok)}
 .mini{display:flex;gap:4px;align-items:center}.mini span{width:18px;height:5px;border-radius:3px;background:var(--line2)}
 .mini span.d{background:var(--ok)}.mini span.c{background:var(--accent)}
 
@@ -76,10 +86,10 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .mis{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}
 .mi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px;cursor:pointer;display:flex;flex-direction:column;gap:10px}
 .mi:hover{border-color:var(--line2)}
-.mi.wait{border-color:#7a5a12;box-shadow:inset 3px 0 0 var(--warn)}
+.mi.wait{border-color:var(--warn-line);box-shadow:inset 3px 0 0 var(--warn)}
 .mi .t{font-weight:600;font-size:15px}
-.now{border-radius:8px;padding:9px 12px;background:#0c2230;border:1px solid #164457;display:flex;gap:10px;align-items:flex-start}
-.now.human{background:#2a2108;border-color:#6b5110}
+.now{border-radius:8px;padding:9px 12px;background:var(--info-bg);border:1px solid var(--info-line);display:flex;gap:10px;align-items:flex-start}
+.now.human{background:var(--human-bg);border-color:var(--warn-line2)}
 .now .ic{font-size:16px;line-height:1.2}
 .now .h{font-weight:600}.now .d{font-size:12.5px;color:var(--muted)}
 
@@ -90,15 +100,15 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .tabs a.on{color:var(--text);border-color:var(--accent)}.tabs a:hover{text-decoration:none;color:var(--text)}
 .cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:14px}
 @media(max-width:1000px){.cols{grid-template-columns:1fr}.mis{grid-template-columns:1fr}}
-.appr{border:1px solid #6b5110;background:#1d1a0e;border-radius:10px;padding:12px;margin-top:10px}
+.appr{border:1px solid var(--warn-line2);background:var(--appr-bg);border-radius:10px;padding:12px;margin-top:10px}
 .appr dl{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:8px 0;font-size:13px}.appr dt{color:var(--muted)}.appr dd{margin:0}
 .ev{display:grid;grid-template-columns:70px 22px 1fr;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
 .ev .who{font-weight:600}.ev .k{font-size:11px;color:var(--dim)}
 .ev.human .who{color:var(--human)}.ev.agent .who{color:var(--accent)}.ev.system .who{color:var(--muted)}
-.ev.flash{animation:flash 2.4s}@keyframes flash{0%{background:#123247}100%{background:transparent}}
+.ev.flash{animation:flash 2.4s}@keyframes flash{0%{background:var(--flash)}100%{background:transparent}}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{padding:3px 10px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--muted);font-size:12px}
-.chip.on{background:#18284a;color:var(--text);border-color:var(--accent)}
+.chip.on{background:var(--sel);color:var(--text);border-color:var(--accent)}
 
 /* war room */
 .wr{display:grid;grid-template-columns:190px minmax(0,1fr) 260px;gap:14px;height:calc(100vh - 300px);min-height:460px}
@@ -106,21 +116,21 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .chat{display:flex;flex-direction:column;min-height:0}
 .msgs{flex:1;overflow:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px}
 .msg{max-width:88%}.msg .meta{font-size:11.5px;color:var(--dim);margin-bottom:2px}.msg .meta b{color:var(--muted)}
-.msg .bub{background:#14223b;border:1px solid var(--line2);padding:8px 11px;border-radius:10px;border-top-left-radius:3px}
-.msg.agent .bub{background:#0b2531;border-color:#164457}.msg.agent .meta b{color:var(--accent)}
-.msg.me{align-self:flex-end}.msg.me .bub{background:#1f2a52;border-color:#33407a;border-top-left-radius:10px;border-top-right-radius:3px}
+.msg .bub{background:var(--bub);border:1px solid var(--line2);padding:8px 11px;border-radius:10px;border-top-left-radius:3px}
+.msg.agent .bub{background:var(--bub-agent);border-color:var(--info-line)}.msg.agent .meta b{color:var(--accent)}
+.msg.me{align-self:flex-end}.msg.me .bub{background:var(--bub-me);border-color:var(--bub-me-line);border-top-left-radius:10px;border-top-right-radius:3px}
 .tag{font-size:10.5px;padding:0 6px;border-radius:4px;margin-left:4px;font-weight:600;text-transform:uppercase;letter-spacing:.03em}
-.tag.decision{background:#2e1f5e;color:#c4b5fd}.tag.action{background:#0f3a2c;color:#6ee7b7}.tag.customer_impact{background:#3b0f1b;color:#fda4af}
-.tag.hypothesis{background:#3a2a07;color:#fde68a}.tag.observation{background:#13283f;color:#93c5fd}.tag.question{background:#2a2f3a;color:#cbd5e1}
+.tag.decision{background:var(--tag-dec-bg);color:var(--tag-dec)}.tag.action{background:var(--tag-act-bg);color:var(--tag-act)}.tag.customer_impact{background:var(--crit-bg);color:var(--tag-imp)}
+.tag.hypothesis{background:var(--warn-bg);color:var(--warn-ink)}.tag.observation{background:var(--tag-obs-bg);color:var(--tag-obs)}.tag.question{background:var(--tag-q-bg);color:var(--tag-q)}
 .composer{display:flex;gap:8px;margin-top:10px}.composer textarea{flex:1;resize:none;height:44px}
-.member{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px}.member .av{width:26px;height:26px;border-radius:50%;background:#1d2c4c;display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
+.member{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px}.member .av{width:26px;height:26px;border-radius:50%;background:var(--avatar);display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
 .member.invited{opacity:.55}
 
 /* landscape */
 .fam{margin-top:16px}.fam h2{display:flex;gap:10px;align-items:center}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:8px}
 .tile{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12.5px}
-.tile.warning{border-left-color:var(--warn)}.tile.critical{border-left-color:var(--crit);background:#1c1020}.tile.maintenance,.tile.unknown{border-left-color:#64748b}
+.tile.warning{border-left-color:var(--warn)}.tile.critical{border-left-color:var(--crit);background:var(--crit-bg2)}.tile.maintenance,.tile.unknown{border-left-color:#64748b}
 .tile .sid{font-family:var(--mono);font-weight:700;font-size:13px}.tile .n{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile.mi{outline:2px solid var(--crit);outline-offset:1px}
 .bars{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:2px}
@@ -130,7 +140,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,96vw);background:var(--panel);border-left:1px solid var(--line2);z-index:40;padding:18px;overflow:auto;transform:translateX(100%);transition:transform .2s}
 .drawer.open{transform:none}
 .toasts{position:fixed;right:18px;bottom:18px;z-index:50;display:flex;flex-direction:column;gap:8px;width:min(420px,92vw)}
-.toast{background:#13203a;border:1px solid var(--line2);border-left:4px solid var(--accent);border-radius:9px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:13px}
+.toast{background:var(--hover);border:1px solid var(--line2);border-left:4px solid var(--accent);border-radius:9px;padding:10px 12px;box-shadow:0 8px 24px var(--shadow);font-size:13px}
 .toast.ok{border-left-color:var(--ok)}.toast.err{border-left-color:var(--crit)}
 .track{list-style:none;padding:0;margin:6px 0 0;font-size:12.5px}.track li{display:flex;gap:6px;padding:2px 0;color:var(--muted)}.track li.done{color:var(--text)}
 .track li .i{width:16px;text-align:center}
@@ -138,23 +148,27 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 @keyframes sp{to{transform:rotate(360deg)}}
 .empty{color:var(--dim);padding:18px;text-align:center;border:1px dashed var(--line2);border-radius:10px}
 .chart{position:relative}.chart svg{display:block;width:100%;height:160px}
-.tip{position:absolute;pointer-events:none;background:#0b1222;border:1px solid var(--line2);border-radius:6px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap}
+.tip{position:absolute;pointer-events:none;background:var(--tip);border:1px solid var(--line2);border-radius:6px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap}
 .two{display:grid;grid-template-columns:230px minmax(0,1fr);gap:18px;align-items:start;margin-top:14px}
 @media(max-width:900px){.two{grid-template-columns:1fr}}
 .side{position:sticky;top:120px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:8px}
 .side h4{margin:10px 8px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600}
 .side a{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;color:var(--muted);font-weight:500;font-size:13.5px}
-.side a:hover{background:#13203a;color:var(--text);text-decoration:none}.side a.on{background:#18284a;color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+.side a:hover{background:var(--hover);color:var(--text);text-decoration:none}.side a.on{background:var(--sel);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+.ptabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 12px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.ptabs a{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:7px;color:var(--muted);font-weight:500;font-size:13.5px}
+.ptabs a:hover{background:var(--hover);color:var(--text);text-decoration:none}.ptabs a.on{background:var(--sel);color:var(--text);box-shadow:inset 0 -2px 0 var(--accent)}
+.ptabs .dot{width:8px;height:8px}.subtabs{margin:12px 0 10px}
 .side a .c{margin-left:auto;font-size:11px;color:var(--dim)}.side .dot{width:8px;height:8px}
 .wf{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:10px;overflow-x:auto;padding-bottom:6px}
 .wf .col h4{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 8px;text-align:center}
 .wf .stp{background:var(--panel);border:1px solid var(--line2);border-radius:9px;padding:9px;margin-bottom:8px;font-size:12.5px;position:relative}
-.wf .stp.off{opacity:.45}.wf .stp.done{border-color:#1f6f53}.wf .stp.cur{border-color:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.12)}
+.wf .stp.off{opacity:.45}.wf .stp.done{border-color:var(--ok-line)}.wf .stp.cur{border-color:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.12)}
 .wf .stp b{font-size:13px}.wf .kind{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
 .agentchip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);font-size:11.5px;margin:2px 3px 0 0}
-.agentchip.on{border-color:#1f6f53;background:#0f2a21}.agentchip.off{opacity:.5;text-decoration:line-through}
-.intbanner{background:#3b0f1b;border-top:1px solid #7f2a3a;color:#fecdd3;padding:7px 20px;font-size:13px}
-.intbanner a{color:#fff;text-decoration:underline}
+.agentchip.on{border-color:var(--ok-line);background:var(--ok-bg)}.agentchip.off{opacity:.5;text-decoration:line-through}
+.intbanner{background:var(--crit-bg);border-top:1px solid var(--crit-line);color:var(--crit-ink);padding:7px 20px;font-size:13px}
+.intbanner a{color:var(--crit-ink);text-decoration:underline}
 .form{display:grid;grid-template-columns:minmax(160px,240px) 1fr;gap:8px 14px;align-items:start}
 .form label{padding-top:7px;color:var(--muted);font-size:13px}.form .fv{display:flex;flex-direction:column;gap:3px}
 .form input[type=text],.form input[type=password],.form select,.form textarea{width:100%}
@@ -166,6 +180,28 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .hdots .ok{background:var(--ok)}.hdots .warn{background:var(--warn)}.hdots .fail{background:var(--crit)}.hdots .skip{background:#475569}
 .st.fail{color:var(--crit)}.st.fail i{background:var(--crit)}.st.warn{color:var(--warn)}.st.warn i{background:var(--warn)}.st.skip i{background:#64748b}.st.skip{color:#94a3b8}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* profile menu */
+.pmenu{position:relative}
+.pbtn{display:flex;align-items:center;gap:8px;padding:3px 8px 3px 3px;border-radius:999px;background:var(--chip)}
+.pbtn .pname{white-space:nowrap;font-size:13px}.pbtn .pname b{font-weight:600}@media(max-width:1500px){.pbtn .pname{display:none}}
+.pbtn .caret{color:var(--muted);font-size:11px}
+.av{width:28px;height:28px;border-radius:50%;background:var(--avatar);display:inline-grid;place-items:center;font-size:12px;font-weight:700;overflow:hidden;flex:none;color:var(--text)}
+.av img{width:100%;height:100%;object-fit:cover;display:block}.av.lg{width:56px;height:56px;font-size:20px}.av.xl{width:96px;height:96px;font-size:32px}
+.pdrop{position:absolute;right:0;top:calc(100% + 8px);width:300px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:0 12px 32px var(--shadow);padding:6px;z-index:60}
+.pdrop .phead{display:flex;gap:12px;align-items:center;padding:10px}
+.pdrop .phead .small{line-height:1.35}
+.pdrop hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+.pdrop .mi-item{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:transparent;border:0;border-radius:8px;padding:8px 10px;color:var(--text);font-size:13.5px}
+.pdrop .mi-item:hover,.pdrop .mi-item:focus-visible{background:var(--hover);text-decoration:none}
+.pdrop .mi-item .ic{width:18px;text-align:center;color:var(--muted)}
+.pdrop .mi-label{padding:6px 10px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.seg{display:flex;gap:4px;padding:0 10px 6px}.seg button{flex:1;padding:6px 4px;font-size:12.5px;background:var(--panel2)}
+.seg button.on{background:var(--sel);border-color:var(--accent);color:var(--text);font-weight:600}
+.prof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}@media(max-width:900px){.prof{grid-template-columns:1fr}}
+.thumbs{display:flex;gap:10px}.thumbs button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px;width:110px}
+.thumbs .sw{width:80px;height:50px;border-radius:6px;border:1px solid var(--line2)}
+.thumbs button.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 </style>
 </head>
 <body>
@@ -189,7 +225,12 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
       <select id="scn" aria-label="Demo scenario"><option value="S3">S3 · SAP month-end</option><option value="S1">S1 · Email</option><option value="S1+S3">S1 + S3 together</option></select>
       <button id="btn-start" class="primary">Start</button><button id="btn-reset" class="ghost">Reset</button>
     </div>
-    <button class="pill" id="me" title="Your access">…</button><a href="/logout" class="small">Sign out</a>
+    <div class="pmenu" id="pmenu">
+      <button id="me" class="pbtn" aria-haspopup="menu" aria-expanded="false" aria-controls="pdrop" title="Profile and settings">
+        <span class="av" id="me-av">·</span><span class="pname"><b id="me-name">…</b></span><span class="caret" aria-hidden="true">▾</span></button>
+      <div class="pdrop" id="pdrop" role="menu" hidden></div>
+      <input type="file" id="photo-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+    </div>
   </div>
   <div id="intbanner" class="intbanner" style="display:none" role="alert"></div>
   <div class="ticker" id="ticker" aria-live="polite"><span class="dim">Agent activity appears here as it happens.</span></div>
@@ -304,7 +345,12 @@ function parse() {
   const h = location.hash.replace(/^#\/?/, "").split("/");
   if (!h[0]) return {r: "dash"};
   if (h[0] === "mi") return {r: "mi", id: h[1], tab: h[2] || "overview"};
-  if (h[0] === "admin") return {r: "admin", tab: h[1] || "connections", sub: h[2] || ""};
+  if (h[0] === "admin") {
+    let tab = h[1] || "integrations", sub = h[2] || "", pane = h[3] || "";
+    if (tab === "connections") { tab = sub === "general" ? "general" : "integrations"; }      // old links
+    return {r: "admin", tab, sub, pane};
+  }
+  if (h[0] === "profile" || h[0] === "settings") return {r: "profile"};
   if (h[0] === "agents") return {r: "agents", id: h[1] || ""};
   return {r: h[0]};
 }
@@ -446,13 +492,13 @@ function trendChart(weeks) {
   const W = 640, H = 160, pad = 26, max = Math.max(3, ...weeks.map(w => w.total));
   const bw = (W - pad * 2) / weeks.length;
   const y = v => H - 22 - (H - 40) * v / max;
-  const grid = [0, Math.ceil(max / 2), max].map(v => `<line x1="${pad}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" stroke="#1e2b45"/><text x="${pad - 6}" y="${y(v) + 4}" fill="#62748f" font-size="10" text-anchor="end">${v}</text>`).join("");
+  const grid = [0, Math.ceil(max / 2), max].map(v => `<line x1="${pad}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" style="stroke:var(--line)"/><text x="${pad - 6}" y="${y(v) + 4}" style="fill:var(--dim)" font-size="10" text-anchor="end">${v}</text>`).join("");
   const barsSvg = weeks.map((w, i) => {
     const x = pad + i * bw + 4, h = Math.max(0, y(0) - y(w.total));
     const lab = new Date(w.week).toLocaleDateString([], {day: "2-digit", month: "short"});
     return `<g data-tip="Week of ${lab}: ${w.total} MI (${w.p1} P1, ${w.p2} P2)"><rect x="${pad + i * bw}" y="10" width="${bw}" height="${H - 30}" fill="transparent"/>
-      ${w.total ? `<path d="M${x},${y(0)} v-${Math.max(0, h - 4)} q0,-4 4,-4 h${bw - 16} q4,0 4,4 v${Math.max(0, h - 4)} z" fill="#22d3ee"/>` : ""}
-      ${i % 2 === 0 ? `<text x="${x + (bw - 8) / 2}" y="${H - 6}" fill="#62748f" font-size="10" text-anchor="middle">${lab}</text>` : ""}</g>`;
+      ${w.total ? `<path d="M${x},${y(0)} v-${Math.max(0, h - 4)} q0,-4 4,-4 h${bw - 16} q4,0 4,4 v${Math.max(0, h - 4)} z" style="fill:var(--accent)"/>` : ""}
+      ${i % 2 === 0 ? `<text x="${x + (bw - 8) / 2}" y="${H - 6}" style="fill:var(--dim)" font-size="10" text-anchor="middle">${lab}</text>` : ""}</g>`;
   }).join("");
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Major incidents per week, last 12 weeks">${grid}${barsSvg}</svg><div class="tip"></div>
     <table class="sr"><tr><th>Week</th><th>MIs</th></tr>${weeks.map(w => `<tr><td>${w.week}</td><td>${w.total}</td></tr>`).join("")}</table></div>`;
@@ -623,7 +669,7 @@ function wsWarroom(w) {
   return `<div class="wr">
     <div class="card" style="overflow:auto"><h3>People (${w.war_room.members.filter(m => m.status === "joined").length}/${w.war_room.members.length})</h3>
       ${w.war_room.members.map(m => `<div class="member ${m.status}"><div class="av">${esc(m.name.split(" ").map(x => x[0]).join("").slice(0, 2))}</div><div><div>${esc(m.name)}</div><div class="small dim">${esc(m.team || "")}${m.status === "invited" ? " · invited" : ""}</div></div></div>`).join("")}
-      <div class="member"><div class="av" style="background:#0b2531;color:var(--accent)">AI</div><div><div>MI Commander + Scribe</div><div class="small dim">AI agents · always in</div></div></div>
+      <div class="member"><div class="av" style="background:var(--bub-agent);color:var(--accent)">AI</div><div><div>MI Commander + Scribe</div><div class="small dim">AI agents · always in</div></div></div>
       ${!joined && canDo("warroom_post") ? `<button class="primary" id="wr-join" style="margin-top:10px;width:100%">Join war room</button>` : ""}</div>
     <div class="card chat"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">War room · ${esc(i.number)}</h3><span class="spacer"></span><span class="small dim">Mirrored to Teams when the outgoing webhook is set</span></div>
       <div class="msgs" id="msgs">${w.war_room.messages.map(msgHtml).join("")}</div>
@@ -739,6 +785,130 @@ async function accessDrawer() {
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
+/* ---------------------------------------------------------------- profile: photo, theme, menu */
+let PROFILE = {theme: "dark"};
+const initials = n => (String(n || "?").replace(/[._@]/g, " ").split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0, 2).map(w => w[0].toUpperCase()).join("") || "?");
+const avatar = (cls = "") => PROFILE.photo_url ? `<span class="av ${cls}"><img src="${esc(PROFILE.photo_url)}" alt=""></span>` : `<span class="av ${cls}" aria-hidden="true">${esc(initials(PROFILE.display || ME.display || ME.name))}</span>`;
+const THEMES = [["dark", "Dark", "☾"], ["light", "Light", "☀"], ["system", "System", "◐"]];
+const sysLight = matchMedia("(prefers-color-scheme: light)");
+function applyTheme(t) {
+  const mode = t === "system" ? (sysLight.matches ? "light" : "dark") : t;
+  document.documentElement.dataset.theme = mode;
+  try { localStorage.setItem("mi.theme", t); } catch {}
+}
+sysLight.addEventListener?.("change", () => { if (PROFILE.theme === "system") applyTheme("system"); });
+async function setTheme(t) {
+  PROFILE.theme = t; applyTheme(t); paintMenu();
+  if (ROUTE.r === "profile") render(true);
+  try { PROFILE = await api("/api/profile", {method: "PUT", body: JSON.stringify({theme: t})}); } catch (e) { toast(`Theme not saved: ${esc(e.message)}`, "err"); }
+}
+async function loadProfile() {
+  try { PROFILE = await api("/api/profile"); } catch { PROFILE = {theme: "dark"}; }
+  applyTheme(PROFILE.theme || "dark"); paintMe();
+}
+function paintMe() {
+  $("#me-av").outerHTML = avatar().replace('class="av ', 'id="me-av" class="av ');
+  $("#me-name").textContent = (PROFILE.display || ME.display || ME.name || "").split(" ")[0];
+  $("#me").title = `${PROFILE.display || ME.display || ME.name} · ${PERM().label || ""}: profile and settings`;
+  paintMenu();
+}
+function paintMenu() {
+  const m = PROFILE.m365 || {}, d = $("#pdrop"); if (!d) return;
+  const back = encodeURIComponent(location.pathname + location.hash);
+  d.innerHTML = `<div class="phead">${avatar("lg")}<div class="small"><b style="font-size:14px">${esc(PROFILE.display || ME.display || ME.name)}</b><br>
+      <span class="muted">${esc(PROFILE.upn || ME.name)}</span><br><span class="muted">${esc(PERM().label || "")}${PROFILE.team ? " · " + esc(PROFILE.team) : ""}</span></div></div>
+    <hr>
+    <a class="mi-item" role="menuitem" href="#/profile"><span class="ic">⚙</span>Profile &amp; settings</a>
+    <button class="mi-item" role="menuitem" data-pm="access"><span class="ic">🛡</span>Your access and role</button>
+    ${ME.admin ? `<a class="mi-item" role="menuitem" href="#/admin"><span class="ic">⚒</span>Admin</a>` : ""}
+    <hr><div class="mi-label">Theme</div>
+    <div class="seg" role="group" aria-label="Theme">${THEMES.map(([k, l, i]) => `<button data-theme-pick="${k}" class="${PROFILE.theme === k ? "on" : ""}" aria-pressed="${PROFILE.theme === k}">${i} ${l}</button>`).join("")}</div>
+    <hr><div class="mi-label">Profile photo</div>
+    ${m.mode !== "off" ? `<button class="mi-item" role="menuitem" data-pm="sync"><span class="ic">⟳</span>${m.connected ? "Sync photo from Microsoft 365" : "Connect Microsoft 365 to sync photo"}</button>` : ""}
+    <button class="mi-item" role="menuitem" data-pm="upload"><span class="ic">⇪</span>Upload a photo…</button>
+    ${PROFILE.has_photo ? `<button class="mi-item" role="menuitem" data-pm="remove"><span class="ic">✕</span>Remove photo</button>` : ""}
+    <hr>${m.mode === "off" ? "" : m.connected ? `<div class="mi-item" style="cursor:default"><span class="ic" style="color:var(--ok)">●</span><span class="small">Microsoft 365: ${esc(m.upn || "connected")}</span></div>`
+      : `<a class="mi-item" role="menuitem" href="/auth/m365/connect?next=${back}"><span class="ic">⊞</span>Connect Microsoft 365</a>`}
+    <a class="mi-item" role="menuitem" href="/logout"><span class="ic">⏻</span>Sign out</a>`;
+}
+function toggleMenu(open) {
+  const d = $("#pdrop"), b = $("#me"), o = open ?? d.hidden;
+  d.hidden = !o; b.setAttribute("aria-expanded", o);
+  if (o) { paintMenu(); d.querySelector(".mi-item")?.focus(); }
+}
+async function syncPhoto() {
+  const m = PROFILE.m365 || {};
+  if (!m.connected) { location.href = `/auth/m365/connect?next=${encodeURIComponent(location.pathname + location.hash)}`; return; }
+  try { PROFILE = await post("/api/profile/photo/sync"); paintMe(); toast("Photo synced from Microsoft 365.", "ok"); if (ROUTE.r === "profile") render(true); }
+  catch (e) { toast(esc(e.message), "err", 8000); }
+}
+async function uploadPhoto(f) {
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) return toast("The photo is larger than 2 MB.", "err");
+  const fd = new FormData(); fd.append("file", f);
+  const r = await fetch("/api/profile/photo", {method: "POST", body: fd}); const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(esc(j.detail || "Upload failed"), "err");
+  PROFILE = j; paintMe(); toast("Photo updated.", "ok"); if (ROUTE.r === "profile") render(true);
+}
+async function removePhoto() {
+  if (!confirm("Remove your profile photo?")) return;
+  PROFILE = await api("/api/profile/photo", {method: "DELETE"}); paintMe(); if (ROUTE.r === "profile") render(true);
+}
+function initMenu() {
+  $("#me").onclick = e => { e.stopPropagation(); toggleMenu(); };
+  $("#pdrop").addEventListener("click", e => {
+    e.stopPropagation();
+    const t = e.target.closest("[data-theme-pick],[data-pm],a"); if (!t) return;
+    if (t.dataset.themePick) return setTheme(t.dataset.themePick);
+    toggleMenu(false);
+    ({access: accessDrawer, sync: syncPhoto, upload: () => $("#photo-file").click(), remove: removePhoto})[t.dataset.pm]?.();
+  });
+  $("#photo-file").onchange = e => { uploadPhoto(e.target.files[0]); e.target.value = ""; };
+  document.addEventListener("click", () => { if (!$("#pdrop").hidden) toggleMenu(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#pdrop").hidden) { toggleMenu(false); $("#me").focus(); } });
+}
+
+VIEWS.profile = async () => {
+  PROFILE = await api("/api/profile"); paintMe();
+  const m = PROFILE.m365 || {}, p = PERM(), back = encodeURIComponent("/#/profile");
+  const sw = {dark: "linear-gradient(135deg,#0a1020 50%,#101a2f 50%)", light: "linear-gradient(135deg,#f4f6fb 50%,#ffffff 50%)", system: "linear-gradient(135deg,#0a1020 50%,#f4f6fb 50%)"};
+  return `<div class="row" style="margin-bottom:14px"><h1 style="margin:0;font-size:22px">Profile &amp; settings</h1></div>
+  <div class="prof">
+    <div class="card"><h3>Profile</h3>
+      <div class="row" style="gap:16px;align-items:center">${avatar("xl")}<div><div style="font-size:18px;font-weight:700">${esc(PROFILE.display)}</div>
+        <div class="muted">${esc(PROFILE.upn || PROFILE.login)}</div><div class="small muted">${esc(PROFILE.role_label)}${PROFILE.team ? " · " + esc(PROFILE.team) : ""}${PROFILE.admin ? " · admin" : ""}</div>
+        <div class="small dim">Signed in with ${esc(PROFILE.auth === "local" ? "a local account" : "Microsoft Entra ID")}</div></div></div>
+      <h3 style="margin-top:18px">Photo</h3>
+      <div class="small muted" style="margin-bottom:8px">${PROFILE.has_photo ? `Current photo: ${PROFILE.photo_source === "m365" ? "synced from Microsoft 365" : "uploaded"}.` : "No photo yet: your initials are shown."} Shown in the header and to colleagues.</div>
+      <div class="row">${m.mode !== "off" ? `<button class="primary" id="pf-sync">${m.connected ? "Sync from Microsoft 365" : "Connect Microsoft 365 and sync"}</button>` : ""}
+        <button id="pf-up">Upload a photo…</button>${PROFILE.has_photo ? `<button class="bad" id="pf-rm">Remove</button>` : ""}</div>
+      <div class="small dim" style="margin-top:6px">PNG, JPEG, GIF or WebP, up to 2 MB. Syncing reads your Microsoft 365 photo with the User.Read permission (no admin consent).</div></div>
+    <div class="card"><h3>Appearance</h3>
+      <div class="thumbs" role="group" aria-label="Theme">${THEMES.map(([k, l]) => `<button data-theme-pick="${k}" class="${PROFILE.theme === k ? "on" : ""}" aria-pressed="${PROFILE.theme === k}"><span class="sw" style="background:${sw[k]}"></span>${l}</button>`).join("")}</div>
+      <div class="small dim" style="margin-top:8px">System follows your device's light or dark setting. Saved to your profile, so it follows you to other browsers.</div>
+      <h3 style="margin-top:18px">Microsoft 365 / Teams</h3>
+      ${m.mode === "off" ? '<div class="small dim">Teams integration is off.</div>' : m.connected
+        ? `<div class="small">Connected as <b>${esc(m.display || "")}</b> (${esc(m.upn || "")})</div><div class="small muted">Post to channels: ${m.can_send ? "yes" : "no"} · read channels: ${m.can_read ? "yes" : "no"} · transcripts: ${m.can_transcripts ? "yes" : "no"}</div>
+           <div class="row" style="margin-top:8px"><button class="ghost" id="pf-disc">Disconnect</button></div>`
+        : `<div class="small muted">Not connected: agents can't post to Teams on your behalf.</div>
+           <div class="row" style="margin-top:8px"><input type="text" id="pf-hint" placeholder="Work email (optional)" value="${esc(PROFILE.upn || "")}" style="flex:1"><a href="/auth/m365/connect?next=${back}" id="pf-conn"><button class="primary">Connect Microsoft 365</button></a></div>`}
+      <h3 style="margin-top:18px">Access</h3>
+      <div class="small"><b>${esc(p.label || "")}</b> · approves ${p.approve_max_tier ? `Tier 1–${p.approve_max_tier} (${esc((p.approve_domains || []).join(", "))})` : "nothing (read-only)"}</div>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="pf-acc">Show what each role can do</button><a href="/logout"><button class="ghost">Sign out</button></a></div></div>
+  </div>`;
+};
+AFTER.profile = () => {
+  const v = $("#view");
+  v.querySelectorAll("[data-theme-pick]").forEach(b => b.onclick = () => setTheme(b.dataset.themePick));
+  $("#pf-sync")?.addEventListener("click", syncPhoto);
+  $("#pf-up")?.addEventListener("click", () => $("#photo-file").click());
+  $("#pf-rm")?.addEventListener("click", removePhoto);
+  $("#pf-acc")?.addEventListener("click", accessDrawer);
+  $("#pf-disc")?.addEventListener("click", async () => { await post("/api/m365/disconnect"); render(true); });
+  $("#pf-conn")?.addEventListener("click", e => { const h = $("#pf-hint").value.trim(); if (h) { e.preventDefault(); location.href = `/auth/m365/connect?next=${encodeURIComponent("/#/profile")}&login_hint=${encodeURIComponent(h)}`; } });
+};
+
+
 /* ---------------------------------------------------------------- agents */
 /* ---------------------------------------------------------------- agents (everyone) */
 VIEWS.agents = async () => {
@@ -758,7 +928,7 @@ function agentDetail(a) {
   const tr = a.triggers || {};
   return `<div class="card"><div class="row"><span class="dot ${a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up"}"></span><h2 style="font-size:18px">${esc(a.name)}</h2>
       ${a.kind === "platform" ? '<span class="pill">platform</span>' : `<span class="pill">${esc(a.hosting === "external" ? "external, registered" : "LOB repo")}</span>`}
-      ${a.in_workflow ? '<span class="pill" style="border-color:#1f6f53">in the active workflow</span>' : '<span class="pill">not in the workflow</span>'}
+      ${a.in_workflow ? '<span class="pill" style="border-color:var(--ok-line)">in the active workflow</span>' : '<span class="pill">not in the workflow</span>'}
       <span class="spacer"></span>${a.health === "disabled" ? st("maintenance").replace("Maintenance", "Disabled") : a.health === "down" ? st("critical").replace("Critical", "Down") : a.status === "busy" ? `<span class="pill" style="border-color:var(--accent)">busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a></span>` : `<span class="pill">idle</span>`}</div>
     <p class="muted" style="margin:8px 0 4px">${esc(a.role)}</p>
     <h3 style="margin-top:14px">What it does</h3><ul style="margin:0 0 6px 18px;padding:0">${(a.functions || []).map(f => `<li>${esc(f)}</li>`).join("") || "<li class='dim'>—</li>"}</ul>
@@ -943,19 +1113,19 @@ async function intBanner() {
 
 /* ---------------------------------------------------------------- admin */
 const ADM_NAV = [
-  ["Connections", [["connections/servicenow", "ServiceNow", "servicenow"], ["connections/opsramp", "OpsRamp", "opsramp"], ["connections/solarwinds", "SolarWinds", "solarwinds"],
-    ["connections/teams", "Microsoft Teams", "m365"], ["connections/litellm", "LiteLLM (models)", "litellm"], ["connections/salesforce", "Salesforce + lab", "lab"], ["connections/general", "General"]]],
+  ["Connections", [["integrations", "Integrations", "*"]]],
   ["Monitoring", [["health", "Integration health"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Platform", [["network", "Network"], ["audit", "Audit log"]]]];
+  ["Platform", [["general", "General"], ["network", "Network"], ["audit", "Audit log"]]]];
+const INTEGRATIONS = ["servicenow", "teams", "opsramp", "solarwinds", "litellm", "salesforce"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `Mode <b>pdi</b> uses your instance with Basic auth (no OAuth app). Test checks network, TLS, proxy, credentials, the integration user's roles and time zone, the MIM plugin, custom fields and the Change API.`],
   opsramp: ["OpsRamp", ["opsramp"], "Alerts are pulled every 5 seconds (alerts/search). Real OpsRamp needs an API integration (client ID/secret)."],
   solarwinds: ["SolarWinds Orion", ["solarwinds"], "Network device health through the SWIS REST API (SWQL over Basic auth, port 17774). Used by the network agent, the Landscape page and health checks. Read-only Orion account is enough."],
   teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `Each MI gets its own war-room and exec channel (from ServiceNow fields, or set in the MI workspace). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b> (Connect Microsoft 365), with the same Entra app as sign-in. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
   litellm: ["LiteLLM (models)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
-  salesforce: ["Salesforce Trust + lab", ["lab"], ""],
+  salesforce: ["Salesforce", ["lab"], "Salesforce Trust status (real public API) and the Salesforce/CPI lab used by the demo."],
   general: ["General", [], ""],
 };
 const SRC = s => s.source === "cockpit" ? `saved in Cockpit${s.updated_by ? " by " + esc(s.updated_by) : ""} · <a data-reset="${esc(s.key)}">reset to .env</a>` : s.source === "env" ? "from .env" : "default";
@@ -1005,26 +1175,45 @@ async function adminTest(cid, root, out, send) {
 
 VIEWS.admin = async () => {
   if (!ME.admin) return `<div class="empty">Admin only. An admin can grant access in Admin → Users, or on the host: <span class="mono">mi admin grant-admin ${esc(ME.name)}</span></div>`;
-  const tab = ROUTE.tab || "connections", sub = ROUTE.sub || "servicenow";
+  const tab = ROUTE.tab || "integrations", sub = INTEGRATIONS.includes(ROUTE.sub) ? ROUTE.sub : "servicenow", pane = ROUTE.pane === "test" ? "test" : "config";
   const [cfg, hs] = await Promise.all([api("/api/admin/settings"), api("/api/admin/health")]);
   CACHE.adm = cfg; CACHE.admHealth = hs.connectors;
   const hmap = Object.fromEntries(hs.connectors.map(c => [c.connector, c]));
   const by = g => cfg.settings.filter(s => s.group === g);
-  const cur = tab === "connections" ? `connections/${sub}` : tab;
-  const dotFor = c => { const h = hmap[c]; if (!h) return ""; const col = {ok: "var(--ok)", warn: "var(--warn)", fail: "var(--crit)"}[h.status] || "#475569"; return `<span class="dot" style="background:${col}" title="${esc(h.status)}"></span>`; };
-  const side = `<nav class="side" aria-label="Admin">${ADM_NAV.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) => `<a href="#/admin/${k}" class="${k === cur ? "on" : ""}">${c ? dotFor(c) : ""}${l}</a>`).join("")}`).join("")}
+  const RANK = {fail: 3, warn: 2, ok: 1};
+  const worst = cids => cids.map(c => hmap[c]?.status).filter(Boolean).sort((x, y) => (RANK[y] || 0) - (RANK[x] || 0))[0];
+  const dotSt = st => st ? `<span class="dot" style="background:${{ok: "var(--ok)", warn: "var(--warn)", fail: "var(--crit)"}[st] || "var(--dim)"}" title="${esc(st)}"></span>` : "";
+  const dotFor = c => c === "*" ? dotSt(worst(INTEGRATIONS.flatMap(g => GROUPS[g][1]))) : dotSt(hmap[c]?.status);
+  const side = `<nav class="side" aria-label="Admin">${ADM_NAV.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) => `<a href="#/admin/${k}" class="${k === tab ? "on" : ""}">${c ? dotFor(c) : ""}${l}${k === "integrations" ? `<span class="c">${INTEGRATIONS.length}</span>` : ""}</a>`).join("")}`).join("")}
     <h4>Elsewhere</h4><a href="#/workflow">Workflow editor</a></nav>`;
   let body = "";
-  if (tab === "connections") {
-    const [title, cids, intro] = GROUPS[sub] || GROUPS.servicenow, g = GROUPS[sub] ? sub : "servicenow";
-    body = `<div class="card" data-group="${g}">
-      <div class="row"><h2>${title}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
-        ${cids.map(c => `<button data-test="${c}">Test ${cids.length > 1 ? esc((hmap[c]?.name || c).replace("Teams: ", "").replace("Microsoft Teams ", "")) : "connection"}</button>`).join("")}
-        ${g === "teams" ? `<button data-send="teams_warroom">Send test card (webhook)</button>` : ""}
+  const pubBase = (by("general").find(s => s.key === "public_base_url") || {}).value || "";
+  if (tab === "integrations") {
+    const [title, cids, intro] = GROUPS[sub], g = sub;
+    const tabs = `<div class="ptabs" role="tablist">${INTEGRATIONS.map(k => `<a role="tab" href="#/admin/integrations/${k}/${pane}" class="${k === sub ? "on" : ""}" aria-selected="${k === sub}">${dotSt(worst(GROUPS[k][1]))}${esc(GROUPS[k][0])}</a>`).join("")}</div>`;
+    const healthRow = c => { const h = hmap[c]; if (!h) return ""; return `<tr><td><b>${esc(h.name)}</b>${h.critical ? ' <span class="pill small">critical</span>' : ""}</td><td>${stPill(h.status)}${h.failures ? `<div class="small dim">${h.failures} failed in a row</div>` : ""}</td>
+      <td class="small">${tm(h.last_ts)}</td><td class="small">${h.latency_ms ?? "—"} ms</td><td><div class="hdots">${h.history.map(x => `<span class="${x.status}" title="${esc(x.status)} · ${tm(x.ts)} · ${x.ms} ms"></span>`).join("")}</div></td>
+      <td class="small" style="max-width:320px">${esc(h.message || "")}</td></tr>`; };
+    body = `${tabs}<div class="card" data-group="${g}">
+      <div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         <button class="primary" data-save="${g}">Save</button></div>
       ${intro ? `<p class="small muted">${intro}</p>` : ""}
-      ${g === "teams" ? `<p class="small muted">In a real tenant add to the Entra app registration: redirect URI <span class="mono">${esc((by("general").find(s => s.key === "public_base_url") || {}).value || "")}/auth/m365/callback</span>; delegated permissions User.Read, Team.ReadBasic.All, Channel.ReadBasic.All, ChannelMessage.Send, OnlineMeetings.Read (user consent), plus ChannelMessage.Read.All and OnlineMeetingTranscript.Read.All (admin consent) if reading is on. People connect from the MI workspace → Teams channels, or the header menu → Your access.</p>` : ""}
-      <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div><div class="out"></div></div>`;
+      <div class="tabs subtabs" role="tablist"><a role="tab" href="#" data-pane="config" class="${pane === "config" ? "on" : ""}">Configuration</a><a role="tab" href="#" data-pane="test" class="${pane === "test" ? "on" : ""}">Test &amp; health</a></div>
+      <div data-panel="config" ${pane === "config" ? "" : "hidden"}>
+        ${g === "teams" ? `<p class="small muted">In a real tenant add to the Entra app registration: redirect URI <span class="mono">${esc(pubBase)}/auth/m365/callback</span> (public client: no secret needed); delegated permissions User.Read, Team.ReadBasic.All, Channel.ReadBasic.All, ChannelMessage.Send, OnlineMeetings.Read (user consent), plus ChannelMessage.Read.All and OnlineMeetingTranscript.Read.All (admin consent) if reading is on. People connect from their profile menu or the MI workspace → Teams channels.</p>` : ""}
+        <div class="form" style="margin-top:10px">${by(g).map(field).join("") || '<div class="dim">Nothing to set.</div>'}</div>
+        <p class="small dim" style="margin-top:12px">Tests on the next tab use the values in this form, including changes you haven't saved yet.</p></div>
+      <div data-panel="test" ${pane === "test" ? "" : "hidden"}>
+        <div class="row" style="margin-top:4px">${cids.map(c => `<button class="primary" data-test="${c}">Test ${cids.length > 1 ? esc((hmap[c]?.name || c).replace("Teams: ", "").replace("Microsoft Teams ", "")) : "connection"}</button>`).join("")}
+          ${g === "teams" ? `<button data-send="teams_warroom">Send test card (webhook)</button>` : ""}<span class="spacer"></span><button class="ghost" id="hrun">Run all checks now</button></div>
+        <div class="out"></div>
+        <h3 style="margin-top:18px">Automatic health checks</h3>
+        <table><tr><th>Check</th><th>Status</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th></tr>${cids.map(healthRow).join("") || '<tr><td colspan="6" class="dim">No automatic check for this integration.</td></tr>'}</table></div>
+    </div>`;
+  } else if (tab === "general") {
+    body = `<div class="card" data-group="general"><div class="row"><h2>General</h2><span class="spacer"></span><button class="primary" data-save="general">Save</button></div>
+      <p class="small muted">Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings.</p>
+      <div class="form" style="margin-top:10px">${by("general").map(field).join("")}</div><div class="out"></div></div>`;
   } else if (tab === "network") {
     body = `<div class="card" data-group="network"><div class="row"><h2>Outbound network</h2><span class="spacer"></span><button data-test="servicenow">Test ServiceNow through it</button><button data-test="entra">Test Entra ID</button><button class="primary" data-save="network">Save</button></div>
       <p class="small muted">Use these when this host reaches the internet through a corporate proxy or TLS inspection. Postman on a laptop uses the laptop's proxy and certificate store; containers don't, so set them here. Internal service names are never proxied.</p>
@@ -1157,6 +1346,14 @@ AFTER.admin = () => {
     try { const r = await post(`/api/admin/agents/${b.dataset.akeys}/rotate-keys`); v.querySelector(`[data-aout="${b.dataset.akeys}"]`).innerHTML = `<div style="padding:0 10px 10px">${keysBox(r)}</div>`; } catch (e) { toast(esc(e.message), "err"); }
   });
   v.querySelectorAll("[data-adel]").forEach(b => b.onclick = async () => { if (!confirm(`Delete agent ${b.dataset.adel}?`)) return; try { await api(`/api/admin/agents/${b.dataset.adel}`, {method: "DELETE"}); render(true); } catch (e) { toast(esc(e.message), "err"); } });
+  v.querySelectorAll("[data-pane]").forEach(a => a.onclick = e => {      // switch tab without re-rendering: unsaved edits stay
+    e.preventDefault();
+    const card = a.closest("[data-group]"), pn = a.dataset.pane;
+    card.querySelectorAll("[data-pane]").forEach(x => { x.classList.toggle("on", x === a); x.setAttribute("aria-selected", x === a); });
+    card.querySelectorAll("[data-panel]").forEach(x => x.hidden = x.dataset.panel !== pn);
+    history.replaceState(null, "", `#/admin/integrations/${ROUTE.sub || "servicenow"}/${pn}`); ROUTE.pane = pn;
+    document.querySelectorAll(".ptabs a").forEach(x => x.href = x.href.replace(/\/(config|test)$/, "/" + pn));
+  });
   v.querySelectorAll("[data-save]").forEach(b => b.onclick = () => {
     const card = b.closest("[data-group]");
     const keys = CACHE.adm.settings.filter(s => s.group === b.dataset.save).map(s => s.key);
@@ -1209,8 +1406,7 @@ AFTER.admin = () => {
 /* ---------------------------------------------------------------- boot */
 (async () => {
   ME = await api("/api/me");
-  $("#me").textContent = `${ME.display || ME.name} · ${PERM().label}${ME.auth && ME.auth !== "local" ? " · Entra" : ""}`;
-  $("#me").onclick = accessDrawer;
+  initMenu(); await loadProfile();
   CACHE.myName = ME.display || ME.name;
   if (canDo("presenter")) {
     $("#presenter").style.display = "flex";

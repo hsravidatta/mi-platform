@@ -254,26 +254,53 @@ UPN, groups and app roles and see the person and role the mapping produces. Keep
 
 ## 9. Admin pages: what is where
 
-Admin has a **left-hand menu**; each integration has its own page with its settings, *Test connection* and live
-health underneath.
+Admin has a **left-hand menu**. All external products sit under one entry, **Integrations**: the right side shows
+one tab per product (ServiceNow · Microsoft Teams · OpsRamp · SolarWinds Orion · LiteLLM · Salesforce), each with a
+coloured health dot, and inside each product two tabs:
+
+- **Configuration**: the settings form and **Save**.
+- **Test & health**: **Test connection** (a step-by-step diagnosis using the values in the form, *including unsaved
+  edits*: switching tabs keeps them), *Send test card* for Teams, *Run all checks now*, and the product's automatic
+  health checks (status, last check, latency, last 30 checks). Links are bookmarkable:
+  `#/admin/integrations/<product>/config|test`.
 
 | Menu | Page | What you do there | Applies |
 |---|---|---|---|
-| Connections | ServiceNow | mode mock/pdi, URL, user, password, timeout | within ~10 s |
-| | OpsRamp | URL, client, secret | within ~10 s |
-| | **SolarWinds** | Orion URL, read-only user, password (docs/14 §2) | within ~10 s |
-| | **Microsoft Teams** | integration `live`/`emulator`/`off`, read messages/transcripts, ask at sign-in, ServiceNow field names, default channels, fallback Workflows URLs, outgoing token, name → login map, **Send test card** | within ~10 s |
-| | LiteLLM (models) | mode, URL, key, model aliases | within ~10 s |
-| | Salesforce + lab | Trust key, lab URLs | within ~10 s |
-| | General | public base URL, demo speed | within ~10 s |
-| Monitoring | Integration health | status of every integration, last 30 checks, latency, *Diagnose*, *Run all checks now*, interval, alerts | next check |
+| Connections | **Integrations** ▸ ServiceNow | mode mock/pdi, URL, user, password, timeout | within ~10 s |
+| | Integrations ▸ Microsoft Teams | integration `live`/`emulator`/`off`, read messages/transcripts, ask at sign-in, ServiceNow field names, default channels, fallback Workflows URLs, outgoing token, name → login map | within ~10 s |
+| | Integrations ▸ OpsRamp | URL, client, secret | within ~10 s |
+| | Integrations ▸ SolarWinds Orion | Orion URL, read-only user, password (docs/14 §2) | within ~10 s |
+| | Integrations ▸ LiteLLM | mode, URL, key, model aliases | within ~10 s |
+| | Integrations ▸ Salesforce | Trust key, lab URLs | within ~10 s |
+| Monitoring | Integration health | every integration on one page, *Diagnose*, interval, alerts | next check |
 | Access | Sign-in (SSO) | Entra ID on/off, tenant/client/secret, simulator, default role, mappings | immediately |
 | | Users | add, edit, admin flag, enable/disable, local password, delete | next click |
 | | Roles | tier, domains, capabilities (declare, pause, resolve, war room, demo, **workflow_admin**) | next click |
-| Agents | **Agent registry** | register (from the agent card), edit triggers/tools, test, rotate keys, enable/disable, delete (docs/14 §3) | next MI |
-| Platform | Network | proxy, no-proxy, TLS verification, extra CAs | within ~10 s |
+| Agents | Agent registry | register (from the agent card), edit triggers/tools, test, rotate keys, enable/disable, delete (docs/14 §3) | next MI |
+| Platform | General | public base URL, demo speed | within ~10 s |
+| | Network | proxy, no-proxy, TLS verification, extra CAs | within ~10 s |
 | | Audit log | settings, users, roles, agents, workflow versions, connection tests | — |
 | Elsewhere | Workflow editor | top nav ▸ **Workflow** (docs/14 §4) | next MI |
+
+### 9.1 Your profile menu (everyone)
+
+The avatar at the top right opens a menu for every signed-in person (not only admins):
+
+- **Profile & settings** (`#/profile`): photo, theme, Microsoft 365 connection, your access.
+- **Your access and role**: what your role can approve and do, and what every other role can.
+- **Theme**: Dark, Light or System (follows the device). Saved to your profile, so it follows you to other browsers,
+  and applied before the page draws (no flash).
+- **Profile photo**:
+  - **Sync photo from Microsoft 365** reads `GET /me/photo/$value` with your own delegated token. `User.Read` is
+    enough, so no admin consent is needed. If you are not connected yet, it starts *Connect Microsoft 365* first.
+    The first time you connect, your photo is synced automatically if you have none.
+  - **Upload a photo**: PNG, JPEG, GIF or WebP up to 2 MB. The file type is checked from its content; SVG is
+    refused.
+  - **Remove photo**: your initials are shown instead.
+- **Connect Microsoft 365** (or the account you are connected as) and **Sign out**.
+
+Photos and themes are stored in Postgres (`mi_profile`) and served at `/api/profile/photo/<login>` to signed-in
+people only.
 
 Notes:
 - Secrets are encrypted with a key derived from `SESSION_SECRET` (or `SETTINGS_KEY` if set). If you change that

@@ -33,8 +33,8 @@ def connect(request: Request, login_hint: str = "", next: str = "/"):
         return HTMLResponse(EMU.replace("%UPN%", html.escape(upn)).replace("%NEXT%", html.escape(next))
                             .replace("%READ%", "checked" if settings.m365_read_messages else "")
                             .replace("%TR%", "checked" if settings.m365_read_transcripts else ""))
-    if not (settings.entra_tenant_id and settings.entra_client_id and settings.entra_client_secret):
-        raise HTTPException(400, "Set the Entra ID app (tenant, client ID, secret) in Admin → Sign-in first")
+    if not (settings.entra_tenant_id and settings.entra_client_id):
+        raise HTTPException(400, "Set the Entra ID app (tenant ID and client ID) in Admin → Sign-in first")
     return RedirectResponse(m365.authorize_url(request.session, login_hint or u.get("upn") or "", next), 303)
 
 
@@ -54,6 +54,16 @@ MI's channels, and find bridge meetings.</p>
 <button>Accept</button></form></body></html>"""
 
 
+def _first_photo(login: str) -> None:
+    """On first connect, take the Microsoft 365 profile photo if the person has none yet (best effort)."""
+    from mi import profile
+    try:
+        if not profile.get(login)["has_photo"]:
+            profile.sync_from_m365(login)
+    except Exception:
+        pass
+
+
 @router.post("/auth/m365/emulator")
 def emulator_connect(request: Request, upn: str = Form(...), next: str = Form("/"), consent: list[str] = Form(default=[])):
     u = _user(request)
@@ -61,6 +71,7 @@ def emulator_connect(request: Request, upn: str = Form(...), next: str = Form("/
         raise HTTPException(404)
     tok = m365.emulator_token(upn.strip().lower(), consent)
     m365.store_tokens(u["name"], tok, "emulator")
+    _first_photo(u["name"])
     return RedirectResponse(next if next.startswith("/") else "/", 303)
 
 
@@ -75,6 +86,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
     try:
         tok = m365.exchange_code(code, pending["verifier"])
         m365.store_tokens(u["name"], tok, "connect")
+        _first_photo(u["name"])
     except Exception as exc:
         return RedirectResponse(f"/#/m365?err={html.escape(str(exc)[:200])}", 303)
     return RedirectResponse(pending["next"], 303)

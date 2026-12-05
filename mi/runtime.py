@@ -218,11 +218,12 @@ def check_password(pw: str, stored: str | None) -> bool:
 def init() -> None:
     db.q(SCHEMA_SQL)
     _import_access()
-    from mi import m365, workflowdef
+    from mi import m365, profile, workflowdef
     from mi.agents import registry as agent_registry
     agent_registry.init()
     workflowdef.init()
     m365.init()
+    profile.init()
 
 
 def _raw() -> dict[str, dict]:

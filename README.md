@@ -70,6 +70,9 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
   `status`, `summary <INC>`, `approve <ID>`, `reject <ID> <reason>`. See [`docs/14`](docs/14_Teams_Agents_and_Workflow.md).
 - **SolarWinds Orion** (SWIS REST): device, interface and alert health for the network agent, Landscape and health
   checks; emulator in the lab.
+- **Admin ▸ Integrations** groups every product (ServiceNow, Teams, OpsRamp, SolarWinds, LiteLLM, Salesforce) with
+  a tab per product and *Configuration* / *Test & health* tabs inside. A **profile menu** (avatar, top right) gives
+  everyone Profile & settings, Dark / Light / System theme, and a photo synced from Microsoft 365 or uploaded.
 - **Agent registry and workflow editor.** Register any A2A agent, hosted anywhere, with its triggers, tool
   allow-list and keys (Admin ▸ Agent registry). The **Workflow** page shows how agents are called; admins and
   `workflow_admin` roles edit it as new versions. Each MI shows its *Workflow run* trace.

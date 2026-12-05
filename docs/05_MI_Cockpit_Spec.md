@@ -26,7 +26,8 @@ inside the MI, not across the top of the app.
 | `#/workflow` | **Workflow** | The MI workflow left to right with active agents; version history; **Edit** for admins and `workflow_admin` (docs/14 §4) |
 | `#/history` | History & reports | Searchable resolved MIs (16 synthetic historical + live), duration, root cause, report link |
 | `#/governance` | Governance | Tool-call ledger (allowed/denied, tier) and outbound API calls (real paths) |
-| `#/admin/<tab>[/<sub>]` | **Admin** (admin flag only) | Left menu: Connections (one page each: ServiceNow, OpsRamp, SolarWinds, Microsoft Teams, LiteLLM, Salesforce, General), Integration health, Sign-in (SSO), Users, Roles, Agent registry, Network, Audit log. See docs/12 §9 |
+| `#/admin/<tab>[/<product>/<config\|test>]` | **Admin** (admin flag only) | Left menu: **Integrations** (one entry; on the right a tab per product: ServiceNow, Microsoft Teams, OpsRamp, SolarWinds, LiteLLM, Salesforce, each with *Configuration* and *Test & health* tabs), Integration health, Sign-in (SSO), Users, Roles, Agent registry, General, Network, Audit log. See docs/12 §9 |
+| `#/profile` | **Profile & settings** (everyone) | Photo (sync from Microsoft 365, upload, remove), theme (Dark / Light / System), Microsoft 365 connection, access. Also reachable from the **avatar menu** at the top right. See docs/12 §9.1 |
 | `/reports/<INC>` | RCA report | Printable post-incident report drafted by the RCA agent |
 | `/approvals/<ID>` | Approval deep link | One-click decision page used from Teams cards |
 
