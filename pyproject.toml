@@ -1,7 +1,7 @@
 [project]
 name = "mi-platform"
-version = "0.1.0"
-description = "AI-led Major Incident Management platform: walking skeleton (milestone 1)"
+version = "0.7.0"
+description = "AI-led Major Incident Management platform: prototype (blueprint v0.7)"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
@@ -17,6 +17,7 @@ dependencies = [
   "pyyaml>=6.0",
   "prometheus-client>=0.20",
   "itsdangerous>=2.2",
+  "pyjwt[crypto]>=2.8",
   "python-multipart>=0.0.9",
 ]
 

@@ -1,0 +1,138 @@
+"""Microsoft Entra ID sign-in for the MI Cockpit: OpenID Connect authorization code flow with PKCE.
+
+Needs an app registration in your tenant (an admin may have to create it): Web platform, redirect URI
+{PUBLIC_BASE_URL}/auth/entra/callback, a client secret, ID token with optional claims `groups` and/or App roles
+(MI.Manager, MI.AppEngineer, ...). Claims are mapped to a person and role by mi.access (config/access.yaml).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import logging
+import secrets
+from functools import lru_cache
+from urllib.parse import urlencode
+
+import httpx
+import jwt
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from mi import access, events
+from mi.config import settings
+
+log = logging.getLogger("mi.entra")
+router = APIRouter()
+
+
+def _authority() -> str:
+    return f"https://login.microsoftonline.com/{settings.entra_tenant_id}"
+
+
+def _redirect_uri() -> str:
+    return settings.public_base_url.rstrip("/") + "/auth/entra/callback"
+
+
+@lru_cache(maxsize=1)
+def _jwks() -> jwt.PyJWKClient:
+    return jwt.PyJWKClient(f"{_authority()}/discovery/v2.0/keys", cache_keys=True)
+
+
+def validate_id_token(token: str, nonce: str, signing_key=None) -> dict:
+    key = signing_key or _jwks().get_signing_key_from_jwt(token).key
+    claims = jwt.decode(token, key, algorithms=["RS256"], audience=settings.entra_client_id,
+                        issuer=f"{_authority()}/v2.0", options={"require": ["exp", "iat", "aud", "iss"]})
+    if claims.get("nonce") != nonce:
+        raise jwt.InvalidTokenError("nonce mismatch")
+    if claims.get("tid") and claims["tid"] != settings.entra_tenant_id:
+        raise jwt.InvalidTokenError("wrong tenant")
+    return claims
+
+
+def _sign_in(request: Request, ident: dict) -> None:
+    request.session["user"] = ident
+    events.emit(None, ident["display"], "sign_in",
+                f"{ident['display']} signed in with Entra ID as {ident['role_label']} ({ident.get('role_source')})",
+                actor_type="human")
+
+
+@router.get("/auth/entra/login")
+def entra_login(request: Request, next: str = "/"):
+    if not (settings.auth_entra_enabled and settings.entra_tenant_id and settings.entra_client_id):
+        raise HTTPException(404, "Entra ID sign-in is not configured (AUTH_ENTRA_ENABLED, ENTRA_TENANT_ID, ENTRA_CLIENT_ID)")
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+    request.session["entra"] = {"state": state, "nonce": nonce, "verifier": verifier,
+                                "next": next if next.startswith("/") else "/"}
+    q = {"client_id": settings.entra_client_id, "response_type": "code", "redirect_uri": _redirect_uri(),
+         "response_mode": "query", "scope": "openid profile email", "state": state, "nonce": nonce,
+         "code_challenge": challenge, "code_challenge_method": "S256"}
+    return RedirectResponse(f"{_authority()}/oauth2/v2.0/authorize?{urlencode(q)}", 303)
+
+
+@router.get("/auth/entra/callback")
+async def entra_callback(request: Request, code: str = "", state: str = "", error: str = "", error_description: str = ""):
+    pending = request.session.pop("entra", None)
+    if error:
+        return RedirectResponse(f"/login?err={html.escape(error_description or error)[:200]}", 303)
+    if not pending or not secrets.compare_digest(state, pending["state"]):
+        return RedirectResponse("/login?err=Sign-in+expired,+please+try+again", 303)
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.post(f"{_authority()}/oauth2/v2.0/token", data={
+            "client_id": settings.entra_client_id, "client_secret": settings.entra_client_secret,
+            "grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
+            "code_verifier": pending["verifier"], "scope": "openid profile email"})
+    if r.status_code != 200:
+        log.warning("Entra token exchange failed: %s %s", r.status_code, r.text[:300])
+        return RedirectResponse("/login?err=Entra+ID+token+exchange+failed", 303)
+    try:
+        claims = validate_id_token(r.json()["id_token"], pending["nonce"])
+    except Exception as exc:
+        log.warning("Entra ID token rejected: %s", exc)
+        return RedirectResponse("/login?err=Entra+ID+token+rejected", 303)
+    if "_claim_names" in claims and "groups" in claims["_claim_names"]:
+        log.warning("groups overage for %s: use App roles for role mapping", claims.get("preferred_username"))
+    ident = access.entra_identity(claims)
+    if not ident:
+        return RedirectResponse("/login?err=Your+Entra+account+has+no+MI+Cockpit+role", 303)
+    _sign_in(request, ident)
+    return RedirectResponse(pending["next"], 303)
+
+
+# ------------------------------------------------------------------ demo: show the mapping without a tenant
+SIM = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulated Entra sign-in</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1222;color:#e2e8f0;font:15px/1.5 system-ui}
+form{background:#111a2e;border:1px solid #1e293b;border-radius:12px;padding:24px;width:min(460px,92vw)}label{display:block;font-size:13px;margin:10px 0 4px}
+input{width:100%;box-sizing:border-box;padding:9px;border-radius:8px;border:1px solid #334155;background:#0b1222;color:#e2e8f0}
+button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:8px;background:#22d3ee;color:#04202a;font-weight:600}p{color:#94a3b8;font-size:13px}</style></head>
+<body><form method="post"><h2 style="margin:0">Simulated Entra ID sign-in</h2><p>Demo only (AUTH_ENTRA_SIMULATE=true). Builds the claims an Entra ID token would carry and runs them through the same mapping as a real sign-in.</p>
+<label>UPN (preferred_username)</label><input name="upn" value="ryan.mitchell@northwind.example">
+<label>Display name (for unlisted users)</label><input name="name" value="">
+<label>Groups claim (comma-separated)</label><input name="groups" value="" placeholder="SG-Application-Engineers">
+<label>App roles claim (comma-separated)</label><input name="roles" value="" placeholder="MI.InfraEngineer">
+<button>Sign in</button></form></body></html>"""
+
+
+@router.get("/auth/entra/simulate", response_class=HTMLResponse)
+def simulate_page():
+    if not settings.auth_entra_simulate:
+        raise HTTPException(404)
+    return SIM
+
+
+@router.post("/auth/entra/simulate")
+async def simulate(request: Request):
+    if not settings.auth_entra_simulate:
+        raise HTTPException(404)
+    f = await request.form()
+    split = lambda k: [x.strip() for x in str(f.get(k, "")).split(",") if x.strip()]  # noqa: E731
+    claims = {"preferred_username": str(f.get("upn", "")), "name": str(f.get("name", "")) or None,
+              "groups": split("groups"), "roles": split("roles")}
+    ident = access.entra_identity(claims)
+    if not ident:
+        return RedirectResponse("/login?err=No+MI+Cockpit+role+for+that+account", 303)
+    ident["auth"] = "entra (simulated)"
+    _sign_in(request, ident)
+    return RedirectResponse("/", 303)

@@ -1,0 +1,97 @@
+# 13 · Technology stack: what is used, and why
+
+**Version 0.7 · December 2026.** Two columns matter: **As built** is what the code in these repositories runs today;
+**Target** is what the blueprint (files 01, 09–11) adds on the way to production. Everything is open source unless
+marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 and your LiteLLM server.
+
+## 1. Front end (MI Cockpit)
+
+| Technology | Status | Purpose |
+|---|---|---|
+| **HTML5 + CSS + vanilla JavaScript (ES2020)**, single file `mi/api/static/index.html` | As built | The whole Cockpit (dashboard, MI workspaces, war room, landscape, agents, history, governance). No build step, no npm, so it runs anywhere the API runs |
+| Hash routing (`#/mi/INC…/warroom`) | As built | Deep links from Teams cards, ServiceNow work notes and e-mails straight into an MI or its war room |
+| **Server-Sent Events** (`EventSource` on `/stream`) | As built | Live push of every agent/human event and war-room message; auto-reconnect |
+| Inline SVG charts | As built | MI-per-week trend with hover tooltips and a screen-reader table (no chart library) |
+| Server-rendered HTML (Python f-strings) | As built | Sign-in page, approval deep-link page, printable RCA report (`/reports/<INC>`, print to PDF) |
+| Next.js + Auth.js, shadcn/ui | Target | Larger Cockpit with component library when the team grows (file 05 §4) |
+
+## 2. Back end and orchestration
+
+| Technology | Status | Purpose |
+|---|---|---|
+| **Python 3.12** | As built | One language for API, agents, workflows, emulators and lab |
+| **FastAPI** + **Uvicorn** | As built | MI API: Cockpit read models, approvals, war room, governed tool API for agents, Teams outgoing webhook, report pages, SSE |
+| Starlette `SessionMiddleware` + **itsdangerous** | As built | Signed session cookie after local or Entra ID sign-in |
+| **PyJWT[crypto]** | As built | Validates Microsoft Entra ID ID tokens (RS256 via the tenant's JWKS, audience, issuer, nonce) |
+| **Temporal OSS** (server via `temporal` CLI dev server; **temporalio** Python SDK) | As built | Durable workflows: one `MajorIncidentWorkflow` per MI, `ApprovalWorkflow` with escalation ladder, ITSM/OpsRamp pollers with watermarks; survives worker crashes (`make chaos-worker`) |
+| **LangGraph** | As built | Agent reasoning graphs: Commander triage, Runbook agent, each LOB agent (`gather → analyze → narrate`) |
+| **langchain-openai** → **your LiteLLM** server | As built (optional) | OpenAI-compatible calls by alias (`mi-fast`, `mi-reasoning`); modes rules / live / record / replay |
+| **NATS JetStream** (`nats-py`) | As built | Event bus between pollers and intake (`events.alerts`, `events.itsm`), durable consumers |
+| **httpx** | As built | All outbound HTTP (ServiceNow, OpsRamp, SAP/SFDC lab, A2A, Teams, Entra), logged to `mi_api_call` |
+| **psycopg 3** | As built | Postgres access |
+| **redis-py** | As built | Pub/sub fan-out to the Cockpit, correlation windows, dedup keys |
+| **PyYAML** | As built | Knowledge front matter, landscape, on-call roster, `config/access.yaml` |
+| **prometheus-client** | As built | `/metrics` on the lab services (monitor → OpsRamp alerts) |
+| **pytest** | As built | Unit tests: query parser, Scribe tagging, landscape catalogue, role matrix, Entra mapping and token validation, LOB rules |
+| OPA, ContextForge MCP gateway, OpenBao, Presidio | Target | Policy as code, MCP tool gateway, secrets, PII redaction (file 01 §3) |
+
+## 3. Data and state
+
+| Technology | Status | Purpose |
+|---|---|---|
+| **PostgreSQL 16 + pgvector** (image `pgvector/pgvector:pg16`) | As built | Event log, MIs, approvals, summaries (versioned), war-room members/messages, RCA reports, tool-call and API-call ledgers, emulator storage. pgvector is ready for long-term memory |
+| **Redis 8** | As built | Short-term state: live event channel, alert correlation, dedup |
+| Temporal persistence (SQLite file in dev server; Postgres in target) | As built / Target | Workflow history and timers |
+| **Markdown + YAML front matter in Git** (`knowledge/`) | As built | Runbooks, known errors (with five whys and preventive actions), PIRs, service docs, on-call roster, landscape |
+
+## 4. Agents (10)
+
+| Agent | Where | Built with | Purpose |
+|---|---|---|---|
+| MI Commander | `mi/agents/commander.py` | LangGraph | Single MI SPOC: triage, impact (CMDB), propose/declare, merge findings, drive remediation |
+| Runbook agent | `mi/agents/runbook.py` | LangGraph | Find runbook (scoped to the incident's CIs), run read-only diagnostics, propose tiered steps |
+| Summary agent | `mi/agents/summary.py` | Python + optional LLM wording | Versioned MI summary, exec text, war-room decisions and impact |
+| War-room Scribe | `mi/agents/scribe.py` | Rules + optional LLM tags | Tags SME messages (decision, action, impact, hypothesis, observation, question); answers `@mi` |
+| RCA agent | `mi/agents/rca.py` | Python + optional LLM narrative | Post-incident report, five whys, preventive actions, ServiceNow problem |
+| Executor | `mi/workflows/activities.py` | Deterministic code | Only writer: runs approved steps; checks approval ID and tier |
+| ERP / Network / Security / Cloud agents | separate repos `mi-agent-*` | LangGraph + FastAPI (A2A server) | LOB investigation over **A2A** (agent card + JSON-RPC `message/send`, API key); read-only tools via the governed tool API |
+
+## 5. Integrations (same API paths as the real products)
+
+| System | Interface | Status |
+|---|---|---|
+| ServiceNow | Table API (`/api/now/table/…`), Change API (`/api/sn_chg_rest/change/emergency`), Basic auth | Emulator as built; PDI by `.env` switch |
+| OpsRamp | OAuth2 client credentials, `alerts/search`, create alert | Emulator as built |
+| SAP S/4HANA | OData `API_SALES_ORDER_SRV` (CSRF), Basis SM50/SM12/SM37/ST22 equivalents | Lab emulator |
+| SAP Integration Suite (CPI) | `MessageProcessingLogs`, iFlow restart | Lab emulator |
+| Salesforce | REST (orders), Trust API (real, public) | Lab emulator + real Trust API |
+| Microsoft Teams | Workflows webhook (cards out), outgoing webhook with HMAC (`@MI` in) | As built, no admin |
+| Microsoft Entra ID | OpenID Connect authorization code + PKCE (`login.microsoftonline.com/{tenant}/v2.0`) | As built (needs an app registration) |
+| A2A | Agent card `/.well-known/agent-card.json`, JSON-RPC `message/send`, `X-API-Key` | As built between Commander and LOB agents |
+
+## 6. Platform, delivery and tooling
+
+| Technology | Status | Purpose |
+|---|---|---|
+| **Docker Engine + Compose v2** | As built | One `docker compose up` for 18 services; profiles (`mock-itsm`) |
+| **nginx 1.27** | As built | TLS reverse proxy (443, 80→443), SSE-safe proxying, security headers |
+| **OpenSSL** | As built | Self-signed certificate with SANs (`scripts/gen_cert.sh`) |
+| **GNU Make** + Bash scripts | As built | `install → bootstrap → preflight → up → demo`, `users`, `certs`, `native-up` |
+| **Git submodules** | As built | Four LOB agent repos pinned by the platform; each LOB owns its repo (CODEOWNERS) |
+| GitHub | As built | Hosting the five repositories |
+| Native mode (`scripts/dev_native.sh`) | As built | Same stack without Docker: system Postgres/Redis, `nats-server`, `temporal` CLI |
+| OpenTelemetry, Grafana, Jaeger, Loki, Langfuse | Target | Traces, dashboards, logs, LLM observability (file 01 §11) |
+| Toxiproxy, OpenFeature/flagd | Target | Chaos experiments and kill switches (file 11) |
+| Local models: Laya, Qwen3 embeddings/reranker (Hugging Face, pinned) | Target | Fast grounded decisions and retrieval on the host (file 10; `make models`) |
+
+## 7. Security controls in the build
+
+| Control | How |
+|---|---|
+| Sign-in | Local accounts (`COCKPIT_USERS`) or Entra ID (OIDC + PKCE); roles from `config/access.yaml` |
+| Authorisation | Role → approval tier + domain (application / infrastructure / network / security / MI), checked in the API and shown in the UI |
+| Agent least privilege | Per-agent tool allow-list; write tools executor-only; every call logged (`mi_tool_call`) |
+| Agent identity | `X-Agent-Key` per LOB agent; `X-API-Key` on A2A |
+| Teams webhook | HMAC-SHA256 verification of every inbound message |
+| Secrets | Generated into the git-ignored `.env`; no secrets in any repository |
+| Transport | nginx TLS; Cockpit port 8000 bound to localhost by default |

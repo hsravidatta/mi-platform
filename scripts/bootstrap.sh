@@ -15,15 +15,16 @@ if [ ! -f .env ]; then
   log "creating .env with generated secrets"
   cp .env.example .env
   pw=$(gen | cut -c1-12)
-  sed -i "s#<generated>:mim_manager#${pw}:mim_manager#; s#<generated>:lob_engineer#${pw}:lob_engineer#; s#<generated>:elt_viewer#${pw}:elt_viewer#" .env
+  sed -i "s#:<generated>:#:${pw}:#g" .env
   for k in SESSION_SECRET LAB_OPS_TOKEN A2A_API_KEY AGENT_KEY_ERP AGENT_KEY_NETWORK AGENT_KEY_SECURITY AGENT_KEY_CLOUD; do
     sed -i "s#^$k=<generated>#$k=$(gen)#" .env
   done
   . ./.env
   sed -i "s#^AGENT_KEYS=.*#AGENT_KEYS=agent-erp:${AGENT_KEY_ERP},agent-network:${AGENT_KEY_NETWORK},agent-security:${AGENT_KEY_SECURITY},agent-cloud:${AGENT_KEY_CLOUD}#" .env
-  log "MI Cockpit demo password for priya.nair / arjun.mehta / maria.rossi: ${pw}  (also in .env COCKPIT_USERS)"
+  log "MI Cockpit demo password for all demo users (priya.nair, ryan.mitchell, maxwell.okafor, wei.zhang, ...): ${pw}  (also in .env COCKPIT_USERS)"
 else
-  log ".env exists: left unchanged"
+  log ".env exists: adding any new users from config/access.yaml"
+  bash scripts/sync_users.sh
 fi
 log "self-signed TLS certificate for nginx"
 bash scripts/gen_cert.sh

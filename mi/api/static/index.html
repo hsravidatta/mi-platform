@@ -161,7 +161,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
       <select id="scn" aria-label="Demo scenario"><option value="S3">S3 · SAP month-end</option><option value="S1">S1 · Email</option><option value="S1+S3">S1 + S3 together</option></select>
       <button id="btn-start" class="primary">Start</button><button id="btn-reset" class="ghost">Reset</button>
     </div>
-    <span class="pill" id="me">…</span><a href="/logout" class="small">Sign out</a>
+    <button class="pill" id="me" title="Your access">…</button><a href="/logout" class="small">Sign out</a>
   </div>
   <div class="ticker" id="ticker" aria-live="polite"><span class="dim">Agent activity appears here as it happens.</span></div>
 </header>
@@ -194,6 +194,9 @@ const KIND_ICON = {state_change: "➜", finding: "🔎", diagnostic: "🧪", run
   approval_escalated: "⏰", action_executed: "⚙️", verify: "📈", resolved: "🏁", summary_updated: "📝", mi_proposed: "📣", mi_declared: "🚨", change_created: "📄",
   warroom_opened: "🛖", warroom_joined: "👋", warroom_capture: "📌", rca_drafted: "📄", awaiting_manual: "🧑‍🔧", investigation_open: "❔", manual_resolution: "✅", incident_linked: "🔗", triage: "🩺"};
 let ME = {}, ROUTE = {}, CACHE = {}, wsTimer = null;
+const PERM = () => ME.permissions || {can: [], approve_domains: [], approve_max_tier: 0};
+const canDo = a => PERM().can.includes(a);
+const canApprove = a => a.tier <= PERM().approve_max_tier && PERM().approve_domains.includes(a.domain || "application");
 
 /* ---------------------------------------------------------------- toasts + action tracker */
 function toast(html, kind = "", ms = 5000) {
@@ -294,20 +297,21 @@ function stepper(stage, ev = []) {
     `<div class="step ${k < i || stage === "RESOLVED" ? "done" : k === i ? "cur" : ""}" role="listitem"><div class="b">${k < i || stage === "RESOLVED" ? "✓" : k + 1}</div>${STAGE_LABEL[s]}${at[s] ? `<div class="dim">${tm(at[s])}</div>` : ""}</div>`).join("")}</div>`;
 }
 const mini = i => `<div class="mini" aria-label="stage ${i + 1} of 7">${STAGES.map((_, k) => `<span class="${k < i ? "d" : k === i ? "c" : ""}"></span>`).join("")}</div>`;
-function nowBox(n, compact) {
+function nowBox(n, compact, pend = []) {
   const human = n.state === "waiting_human";
+  const mine = human && (n.manual ? canDo("resolve") : pend.some(canApprove));
   return `<div class="now ${human ? "human" : ""}"><div class="ic">${human ? "✋" : n.state === "done" ? "🏁" : '<span class="spin"></span>'}</div>
-    <div><div class="h">${human ? "Needs you · " : n.state === "done" ? "" : "Agents working · "}${esc(n.headline)}</div>${compact ? "" : `<div class="d">${esc(n.detail || "")}</div>`}</div></div>`;
+    <div><div class="h">${human ? (mine ? "Needs you · " : "Waiting on people · ") : n.state === "done" ? "" : "Agents working · "}${esc(n.headline)}</div>${compact ? "" : `<div class="d">${esc(n.detail || "")}</div>`}</div></div>`;
 }
 function approvalCard(a, incident) {
-  const canDecide = (ME.role === "mim_manager") || (ME.role === "lob_engineer" && a.tier <= 2);
-  return `<div class="appr" id="ap-${esc(a.id)}"><div class="row"><b>${esc(a.title)}</b><span class="pill">Tier ${a.tier}</span><span class="mono dim">${esc(a.id)}</span>
+  const canDecide = canApprove(a);
+  return `<div class="appr" id="ap-${esc(a.id)}"><div class="row"><b>${esc(a.title)}</b><span class="pill">Tier ${a.tier}</span><span class="pill">${esc(a.domain || "")}</span><span class="mono dim">${esc(a.id)}</span>
     ${a.escalation_level ? `<span class="pill p2">escalated ×${a.escalation_level}</span>` : ""}<span class="spacer"></span><span class="dim small">waiting since ${tm(a.created_at)}</span></div>
     <dl><dt>Why</dt><dd>${esc(a.why || "")}</dd>${a.blast_radius ? `<dt>Blast radius</dt><dd>${esc(a.blast_radius)}</dd>` : ""}
     ${a.rollback ? `<dt>Rollback</dt><dd>${esc(a.rollback)}</dd>` : ""}${a.change_number ? `<dt>Change</dt><dd class="mono">${esc(a.change_number)} (emergency)</dd>` : ""}</dl>
     <div class="row">${canDecide ? `<button class="ok" data-decide="approve" data-id="${esc(a.id)}" data-inc="${esc(incident || a.incident)}">Approve</button>
     <button class="bad" data-decide="reject" data-id="${esc(a.id)}" data-inc="${esc(incident || a.incident)}">Reject</button>` :
-    `<span class="dim small">Your role (${esc(ME.role)}) can't decide Tier ${a.tier}.</span>`}
+    `<span class="small" style="color:var(--warn)">Your role (${esc(PERM().label)}) can't decide this. Who can: ${esc((a.who_can || []).join(", "))}.</span>`}
     <span class="dim small">Also possible from Teams (<span class="mono">approve ${esc(a.id)}</span>) or ServiceNow.</span></div></div>`;
 }
 document.addEventListener("click", async ev => {
@@ -347,7 +351,8 @@ VIEWS.dash = async () => {
   <div class="row" style="margin-bottom:14px"><h1>Major Incident command centre</h1><span class="spacer"></span><span class="dim small">AI agents run the incident; humans decide. Updated live.</span></div>
   <div class="kpis">
     ${kpi(k.active_mis, "Running major incidents", `${k.active_p1} × P1 · ${k.watching} P2 watched`, k.active_mis > 0)}
-    ${kpi(k.pending_approvals, "Waiting on a human", "approvals pending", k.pending_approvals > 0)}
+    ${(() => { const all = d.active.flatMap(m => m.pending), mine = all.filter(canApprove).length;
+      return kpi(mine, "Waiting on you", `${k.pending_approvals} approvals pending in total`, mine > 0); })()}
     ${kpi(`${k.agents_up}/${k.agents_total}`, "Agents healthy", `${k.agents_busy} busy right now`, k.agents_up < k.agents_total)}
     ${kpi(k.landscape_issues, "Landscape issues", `of ${k.landscape_total} systems monitored`, d.landscape.counts.critical > 0)}
     ${kpi(dur(k.mttr_median_min), "Median time to restore", `${k.mis_90d} MIs in 90 days`)}
@@ -357,7 +362,7 @@ VIEWS.dash = async () => {
     <div class="grid">
       <div class="card"><div class="row"><h3 style="margin:0">Running major incidents</h3><span class="spacer"></span><a href="#/mis" class="small">All incidents →</a></div>
         <div class="mis" style="margin-top:10px">${d.active.length ? d.active.map(miCard).join("") :
-          `<div class="empty">No major incident running. ${ME.role === "mim_manager" ? "Start a demo scenario from the top bar." : ""}</div>`}</div>
+          `<div class="empty">No major incident running. ${canDo("presenter") ? "Start a demo scenario from the top bar." : ""}</div>`}</div>
         ${d.watch.length ? `<div style="margin-top:12px" class="small muted">Watching: ${d.watch.map(w => `<a href="#/mi/${esc(w.number)}">${esc(w.number)}</a> ${prio(w.priority)} ${esc(w.title)}${w.parent ? ` (child of ${esc(w.parent)})` : ""}`).join(" · ")}</div>` : ""}
       </div>
       <div class="card"><div class="row"><h3 style="margin:0">Major incidents per week</h3><span class="spacer"></span><span class="dim small">last 12 weeks · hover for detail</span></div>${trendChart(d.trend)}</div>
@@ -389,9 +394,9 @@ function miCard(m) {
     <div class="t">${esc(m.title)}</div>
     <div class="chips">${(m.impacted_services || [m.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div>
     ${mini(m.stage_index)}
-    ${nowBox(m.now, true)}
+    ${nowBox(m.now, true, m.pending)}
     ${m.pending.length ? `<div class="row" onclick="event.stopPropagation()">${m.pending.map(p => `<span class="small">${esc(p.id)} · T${p.tier}</span>
-      ${(ME.role === "mim_manager" || p.tier <= 2) && ME.role !== "elt_viewer" ? `<button class="ok" data-decide="approve" data-id="${esc(p.id)}" data-inc="${esc(m.number)}">Approve</button>` : ""}`).join("")}
+      ${canApprove(p) ? `<button class="ok" data-decide="approve" data-id="${esc(p.id)}" data-inc="${esc(m.number)}">Approve</button>` : `<span class="small dim">needs ${esc((p.who_can || []).join(" / "))}</span>`}`).join("")}
       <a href="#/mi/${esc(m.number)}" class="small">details</a></div>` : ""}
     <div class="row small muted"><span>🛖 War room ${m.war_room.invited ? `${m.war_room.joined}/${m.war_room.invited} joined · ${m.war_room.messages} msgs` : "opens at declaration"}</span>
       <span>🔗 ${m.children} linked</span>${m.hypothesis ? `<span>💡 cause found${m.confidence ? ` (${Math.round(m.confidence * 100)}%)` : ""}</span>` : ""}</div>
@@ -461,12 +466,12 @@ VIEWS.mi = async () => {
       ${i.historical ? `<span class="pill">historical</span>` : `<span class="small muted">⏱ ${dur(i.elapsed_min)} ${i.resolved_at ? "total" : "elapsed"}</span>`}</div>
       <h1 style="margin-top:4px">${esc(i.title)}</h1>
       <div class="chips" style="margin-top:6px">${(i.impacted_services || [i.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div></div>
-    <div class="row">${ME.role === "mim_manager" && !i.historical && i.stage !== "RESOLVED" ? `
-      ${i.awaiting_manual ? `<button class="primary" id="btn-resolve">Mark resolved</button>` : ""}
-      <button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}
+    <div class="row">${!i.historical && i.stage !== "RESOLVED" ? `
+      ${i.awaiting_manual && canDo("resolve") ? `<button class="primary" id="btn-resolve">Mark resolved</button>` : ""}
+      ${canDo("pause") ? `<button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}` : ""}
       ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div>
   ${i.mode === "mi" ? `<div class="card" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
-  <div style="margin-top:12px">${nowBox(i.now)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
+  <div style="margin-top:12px">${nowBox(i.now, false, pending)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
   <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<a role="tab" href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>
   ${body(w)}`;
 };
@@ -573,10 +578,10 @@ function wsWarroom(w) {
     <div class="card" style="overflow:auto"><h3>People (${w.war_room.members.filter(m => m.status === "joined").length}/${w.war_room.members.length})</h3>
       ${w.war_room.members.map(m => `<div class="member ${m.status}"><div class="av">${esc(m.name.split(" ").map(x => x[0]).join("").slice(0, 2))}</div><div><div>${esc(m.name)}</div><div class="small dim">${esc(m.team || "")}${m.status === "invited" ? " · invited" : ""}</div></div></div>`).join("")}
       <div class="member"><div class="av" style="background:#0b2531;color:var(--accent)">AI</div><div><div>MI Commander + Scribe</div><div class="small dim">AI agents · always in</div></div></div>
-      ${!joined && ME.role !== "elt_viewer" ? `<button class="primary" id="wr-join" style="margin-top:10px;width:100%">Join war room</button>` : ""}</div>
+      ${!joined && canDo("warroom_post") ? `<button class="primary" id="wr-join" style="margin-top:10px;width:100%">Join war room</button>` : ""}</div>
     <div class="card chat"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">War room · ${esc(i.number)}</h3><span class="spacer"></span><span class="small dim">Mirrored to Teams when the outgoing webhook is set</span></div>
       <div class="msgs" id="msgs">${w.war_room.messages.map(msgHtml).join("")}</div>
-      ${ME.role !== "elt_viewer" && i.stage !== "RESOLVED" ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
+      ${canDo("warroom_post") && i.stage !== "RESOLVED" ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
       <div class="small dim" style="margin-top:4px">Enter to send · the Scribe tags decisions, actions, customer impact and hypotheses for the RCA and exec updates.</div>` : `<div class="small dim" style="margin-top:8px">${i.stage === "RESOLVED" ? "War room closed (read-only)." : "Read-only for your role."}</div>`}</div>
     <div class="card" style="overflow:auto"><h3>Captured for RCA &amp; comms</h3>
       ${[["decision", "Decisions"], ["action", "Actions"], ["customer_impact", "Customer impact"], ["hypothesis", "Hypotheses"]].map(([t, l]) => `<div style="margin-bottom:10px"><div class="small"><span class="tag ${t}">${l}</span> <span class="dim">${byTag(t).length}</span></div>
@@ -615,9 +620,10 @@ function onWarroom(e) {
 }
 
 /* ---------------------------------------------------------------- landscape */
-let LAND = {fam: "", env: "", status: "", q: ""};
+let LAND = {fam: "", env: "", status: "", q: "", mine: null};
 VIEWS.landscape = async () => {
   const d = await api("/api/landscape"); CACHE.land = d;
+  if (LAND.mine === null) LAND.mine = ["app_engineer", "infra_engineer"].includes(ME.role) && d.systems.some(s => s.owner === ME.team);
   return `<div class="row"><h1>Landscape</h1><span class="pill">${d.sap_total} SAP systems</span><span class="pill">${d.salesforce_total} Salesforce orgs</span><span class="pill">${d.total - d.sap_total - d.salesforce_total} integrations</span>
     <span class="spacer"></span><span class="small dim">Live (lab) for the order-to-cash chain · synthetic for the rest · refreshes every 15 s</span></div>
   <div class="kpis" style="margin-top:12px">${["critical", "warning", "maintenance", "unknown", "ok"].map(k => `<button class="kpi ${LAND.status === k ? "on" : ""}" style="text-align:left;${LAND.status === k ? "border-color:var(--accent)" : ""}" data-status="${k}">
@@ -625,11 +631,12 @@ VIEWS.landscape = async () => {
   <div class="row" style="margin-top:12px"><input id="lq" placeholder="Search SID, name, owner, CI…" value="${esc(LAND.q)}" style="width:260px" aria-label="Search">
     <select id="lf" aria-label="Family"><option value="">All families</option>${d.families.map(f => `<option ${LAND.fam === f.family ? "selected" : ""}>${esc(f.family)}</option>`).join("")}</select>
     <select id="le" aria-label="Environment"><option value="">All environments</option>${[...new Set(d.systems.map(s => s.env))].map(e => `<option ${LAND.env === e ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
-    ${LAND.status || LAND.fam || LAND.env || LAND.q ? `<button class="ghost" id="lclear">Clear filters</button>` : ""}</div>
+    ${d.systems.some(s => s.owner === ME.team) ? `<button class="chip ${LAND.mine ? "on" : ""}" id="lmine">My team's systems (${esc(ME.team)})</button>` : ""}
+    ${LAND.status || LAND.fam || LAND.env || LAND.q || LAND.mine ? `<button class="ghost" id="lclear">Clear filters</button>` : ""}</div>
   <div id="ltiles">${landTiles(d)}</div>`;
 };
 function landTiles(d) {
-  const f = s => (!LAND.fam || s.family === LAND.fam) && (!LAND.env || s.env === LAND.env) && (!LAND.status || s.status === LAND.status) &&
+  const f = s => (!LAND.mine || s.owner === ME.team) && (!LAND.fam || s.family === LAND.fam) && (!LAND.env || s.env === LAND.env) && (!LAND.status || s.status === LAND.status) &&
     (!LAND.q || `${s.id} ${s.name} ${s.owner} ${s.ci} ${s.product} ${s.region}`.toLowerCase().includes(LAND.q.toLowerCase()));
   const fams = {}; d.systems.filter(f).forEach(s => (fams[s.family] ||= []).push(s));
   const keys = Object.keys(fams).sort();
@@ -644,7 +651,8 @@ AFTER.landscape = () => {
   $("#lq")?.addEventListener("input", e => { LAND.q = e.target.value; re(); });
   $("#lf")?.addEventListener("change", e => { LAND.fam = e.target.value; render(true); });
   $("#le")?.addEventListener("change", e => { LAND.env = e.target.value; render(true); });
-  $("#lclear")?.addEventListener("click", () => { LAND = {fam: "", env: "", status: "", q: ""}; render(true); });
+  $("#lclear")?.addEventListener("click", () => { LAND = {fam: "", env: "", status: "", q: "", mine: false}; render(true); });
+  $("#lmine")?.addEventListener("click", () => { LAND.mine = !LAND.mine; render(true); });
   document.querySelectorAll("[data-status]").forEach(b => b.addEventListener("click", () => { LAND.status = LAND.status === b.dataset.status ? "" : b.dataset.status; render(true); }));
   $("#ltiles").addEventListener("click", e => { const t = e.target.closest("[data-sys]"); if (t) sysDrawer(t.dataset.sys); });
   $("#ltiles").addEventListener("keydown", e => { const t = e.target.closest("[data-sys]"); if (t && e.key === "Enter") sysDrawer(t.dataset.sys); });
@@ -664,6 +672,21 @@ function sysDrawer(id) {
   d.classList.add("open");
 }
 function closeDrawer() { $("#drawer").classList.remove("open"); }
+async function accessDrawer() {
+  const a = await api("/api/access"), p = PERM();
+  const CAN = {declare: "Declare / reject an MI", pause: "Pause and resume agents", resolve: "Mark a human-led MI resolved", warroom_post: "Post in war rooms", presenter: "Demo controls"};
+  $("#drawer").innerHTML = `<div class="row"><h2>Your access</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p style="margin:10px 0 4px"><b>${esc(ME.display || ME.name)}</b> · ${esc(ME.team || "")}</p>
+    <div class="small muted">Signed in with ${esc(ME.auth)}${ME.upn ? ` as ${esc(ME.upn)}` : ""}${ME.role_source ? ` · role from ${esc(ME.role_source)}` : ""}</div>
+    <div class="card" style="margin-top:12px"><b>${esc(p.label)}</b><div class="small muted">${esc(p.description)}</div>
+      <div class="small" style="margin-top:8px">Approves: ${p.approve_max_tier ? `Tier 1–${p.approve_max_tier} · ${esc(p.approve_domains.join(", "))}` : "nothing (read-only)"}</div>
+      <div class="small">Can: ${p.can.map(c => esc(CAN[c] || c)).join(" · ") || "view only"}</div></div>
+    <h3 class="muted small" style="margin-top:16px">ALL ROLES</h3>
+    <table class="small"><tr><th>Role</th><th>Approves</th><th>Also</th></tr>${Object.values(a.roles).map(r => `<tr><td><b>${esc(r.label)}</b></td>
+      <td>${r.approve_max_tier ? `≤ T${r.approve_max_tier}: ${esc(r.approve_domains.join(", "))}` : "—"}</td><td>${r.can.map(c => esc(CAN[c] || c)).join(", ") || "read-only"}</td></tr>`).join("")}</table>
+    <p class="small dim">Roles come from config/access.yaml: by user, or for Entra ID sign-ins by app role or group.</p>`;
+  $("#drawer").classList.add("open");
+}
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
 /* ---------------------------------------------------------------- agents */
@@ -713,10 +736,10 @@ VIEWS.governance = async () => {
 /* ---------------------------------------------------------------- boot */
 (async () => {
   ME = await api("/api/me");
-  const ROLE = {mim_manager: "MIM manager", lob_engineer: "LOB engineer", elt_viewer: "ELT viewer"};
-  $("#me").textContent = `${ME.name} · ${ROLE[ME.role] || ME.role}`;
+  $("#me").textContent = `${ME.display || ME.name} · ${PERM().label}${ME.auth && ME.auth !== "local" ? " · Entra" : ""}`;
+  $("#me").onclick = accessDrawer;
   CACHE.myName = ME.display || ME.name;
-  if (ME.role === "mim_manager") {
+  if (canDo("presenter")) {
     $("#presenter").style.display = "flex";
     $("#btn-start").onclick = async () => {
       const s = $("#scn").value; $("#btn-start").disabled = true;

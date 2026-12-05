@@ -1,0 +1,73 @@
+# MI Cockpit access: who people are, which role they have, and how Entra ID sign-ins map to them.
+# Passwords for LOCAL sign-in are NOT here: they live in .env (COCKPIT_USERS=login:password:role,...).
+# The role below wins over the role in COCKPIT_USERS. See docs/05 §2 and docs/12 §8.
+
+roles:
+  mim_manager:
+    label: MIM manager
+    description: Runs the major incident. Declares or rejects MIs, approves every tier, pauses agents, marks resolved.
+    approve: { max_tier: 3, domains: [mi, application, infrastructure, network, security] }
+    can: [declare, pause, resolve, warroom_post, presenter]
+  lob_engineer:
+    label: LOB on-call lead
+    description: Service owner on call for a line of business. Can accept an MI and approve Tier 2 steps in any domain.
+    approve: { max_tier: 2, domains: [mi, application, infrastructure, network, security] }
+    can: [warroom_post]
+  app_engineer:
+    label: Application engineer
+    description: SAP / Salesforce / integration engineer. Approves Tier 2 application steps (SAP, CPI, Salesforce).
+    approve: { max_tier: 2, domains: [application] }
+    can: [warroom_post]
+  infra_engineer:
+    label: Windows / Linux engineer
+    description: Server and OS engineer. Approves Tier 2 infrastructure steps (hosts, OS services, VMs).
+    approve: { max_tier: 2, domains: [infrastructure] }
+    can: [warroom_post]
+  elt_viewer:
+    label: Executive viewer
+    description: Read-only. Sees the dashboard, MI workspaces, summaries and reports. Cannot post or approve.
+    approve: { max_tier: 0, domains: [] }
+    can: []
+
+# Approval domain is taken from the remediation step's tool: sap.* / cpi.* / sfdc.* → application, etc.
+domains:
+  application: [sap., cpi., sfdc., app.]
+  infrastructure: [host., os., vm., win., linux., k8s.]
+  network: [net., dns., fw.]
+  security: [sec., edr.]
+
+# People. login = local Cockpit user; upn = Entra ID user principal name (preferred_username claim).
+users:
+  - { login: priya.nair,     upn: priya.nair@northwind.example,     name: Priya Nair,      team: Major Incident Mgmt, role: mim_manager }
+  - { login: ryan.mitchell,  upn: ryan.mitchell@northwind.example,  name: Ryan Mitchell,   team: Major Incident Mgmt, role: mim_manager }
+  - { login: maxwell.okafor, upn: maxwell.okafor@northwind.example, name: Maxwell Okafor,  team: Major Incident Mgmt, role: mim_manager }
+  - { login: arjun.mehta,    upn: arjun.mehta@northwind.example,    name: Arjun Mehta,     team: Network-Ops,         role: lob_engineer }
+  - { login: wei.zhang,      upn: wei.zhang@northwind.example,      name: Wei Zhang,       team: ERP-SAP-Basis,       role: app_engineer }
+  - { login: fatima.alsayed, upn: fatima.alsayed@northwind.example, name: Fatima Al-Sayed, team: CRM-Salesforce,      role: app_engineer }
+  - { login: diego.hernandez, upn: diego.hernandez@northwind.example, name: Diego Hernández, team: Linux-Platform,    role: infra_engineer }
+  - { login: aiko.tanaka,    upn: aiko.tanaka@northwind.example,    name: Aiko Tanaka,     team: Windows-Platform,    role: infra_engineer }
+  - { login: maria.rossi,    upn: maria.rossi@northwind.example,    name: Maria Rossi,     team: Finance (CFO office), role: elt_viewer }
+
+# Entra ID: people not listed above still get a role from their token, first match wins:
+#  1. app roles (roles claim): define these App roles in the app registration and assign people or groups
+#  2. security groups (groups claim): object IDs (or names, if you emit sAMAccountName) → role
+#  3. default_role
+entra:
+  app_roles:
+    MI.Manager: mim_manager
+    MI.LOBEngineer: lob_engineer
+    MI.AppEngineer: app_engineer
+    MI.InfraEngineer: infra_engineer
+    MI.Viewer: elt_viewer
+  groups:
+    # "00000000-0000-0000-0000-000000000001": mim_manager      # SG-MI-Managers
+    # "00000000-0000-0000-0000-000000000002": app_engineer     # SG-SAP-Application-Engineers
+    # "00000000-0000-0000-0000-000000000003": infra_engineer   # SG-Windows-Linux-Engineers
+    SG-MI-Managers: mim_manager
+    SG-LOB-OnCall-Leads: lob_engineer
+    SG-Application-Engineers: app_engineer
+    SG-Windows-Linux-Engineers: infra_engineer
+    SG-ELT: elt_viewer
+  default_role: elt_viewer
+  # when false, Entra users not in `users:` and matching no app role or group are refused instead of default_role
+  allow_unlisted: true

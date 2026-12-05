@@ -78,6 +78,12 @@ class Settings:
     cockpit_users: str = field(default_factory=lambda: _env(
         "COCKPIT_USERS", "priya.nair:demo123:mim_manager,arjun.mehta:demo123:lob_engineer,maria.rossi:demo123:elt_viewer"))
     auth_entra_enabled: bool = field(default_factory=lambda: _env("AUTH_ENTRA_ENABLED", "false").lower() == "true")
+    # Microsoft Entra ID (OpenID Connect, authorization code + PKCE). Redirect URI: {PUBLIC_BASE_URL}/auth/entra/callback
+    entra_tenant_id: str = field(default_factory=lambda: _env("ENTRA_TENANT_ID", ""))
+    entra_client_id: str = field(default_factory=lambda: _env("ENTRA_CLIENT_ID", ""))
+    entra_client_secret: str = field(default_factory=lambda: _env("ENTRA_CLIENT_SECRET", ""))
+    # demo only: a form that fakes an Entra token (UPN, groups, app roles) to show the role mapping without a tenant
+    auth_entra_simulate: bool = field(default_factory=lambda: _env("AUTH_ENTRA_SIMULATE", "false").lower() == "true")
 
     # Teams (no admin): Workflows webhook out, outgoing webhook in
     teams_url_warroom: str = field(default_factory=lambda: _env("TEAMS_WORKFLOW_URL_WARROOM", ""))

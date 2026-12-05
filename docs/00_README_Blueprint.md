@@ -1,6 +1,6 @@
 # 00 · AI-Led Major Incident Management Prototype: Blueprint Index
 
-**Version 0.6 · December 2026**
+**Version 0.7 · December 2026** · the code that implements it lives in this repository (`mi-platform`) and four LOB agent repositories (`mi-agent-erp`, `-network`, `-security`, `-cloud`)
 
 This set of documents is a **blueprint for generating the code and the application** of an AI-agent-led Major Incident Management (MIM) prototype. The AI agents act as the single IT MIM SPOC across the ERP, Security, Network and Cloud teams. The audience for the finished prototype is the executive leadership team (ELT), as a live demo and walkthrough.
 
@@ -18,6 +18,8 @@ This set of documents is a **blueprint for generating the code and the applicati
 | `09_Final_Architecture.md` | The **final architecture**: layers, all agents, data and control flows, production mapping; companion diagram page | Everyone |
 | `10_Models_and_AI_Stack.md` | Model tiers and aliases (Laya for fast grounded decisions; Claude Haiku/Sonnet/Opus 5.5 via your LiteLLM; Qwen3 embeddings/reranker), routing per agent, Laya fine-tuning and calibration, **git-pulled pinned model weights** | Engineers, architects |
 | `11_Resilience_Patterns.md` | Netflix/Uber-inspired stability: prioritised load shedding, adaptive concurrency, breakers, retry budgets, degradation ladder, automated chaos, canary/shadow, SLOs, dead man's switch | Engineers, SRE |
+| `12_Configuration_Guide.md` | **What to configure** for real systems: ServiceNow PDI, Teams channels + war room, agents, on-call roster, landscape, LiteLLM, sign-in (local + Entra ID) | Whoever deploys it |
+| `13_Technology_Stack.md` | **Every tool and technology** (front end, back end, data, agents, integrations, delivery, security), with purpose and as-built vs target | Everyone |
 | `07_Multi_Incident_and_A2A.md` | Managing **multiple concurrent P1/P2** incidents (sync, watch mode, Incident Coordinator, fairness) and **A2A without admin or client ID/secret** (API key, tunnels, Copilot Studio steps, admin-free showcase) | Architects, engineers |
 
 ## Key decisions
@@ -39,7 +41,21 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D15 | MI Cockpit sign-in: **Entra ID brokered by Keycloak** + local accounts (break-glass); Entra switchable by flag | 05 §2 |
 | D16 | Resilience is a feature: shedding, adaptive limits, breakers, outbox, kill switches, automated chaos, reduced-intelligence mode | 11 |
 | D17 | **Single Linux host** runs the entire prototype (cloud SaaS and your LiteLLM stay external) | 04 §1 |
+| D18 | **MI Cockpit as a command centre**: dashboard of running MIs + one workspace per MI (stage stepper lives inside the MI), live action tracker after every click | 05 §0 |
+| D19 | **War room per declared MI** in the Cockpit (and `@MI` from Teams); the **Scribe** agent tags decisions, actions, customer impact and hypotheses, which feed the Summary and RCA agents | 05 §0, 12 §2.4 |
+| D20 | **Roles by approval tier × domain** (MIM manager, LOB on-call lead, Application engineer, Windows/Linux engineer, Executive viewer) in `config/access.yaml`; the same file maps **Entra ID** users, app roles and groups | 05 §0.2–0.3, 12 §8 |
+| D21 | Prototype signs in to **Entra ID directly** (OIDC + PKCE); Keycloak brokering stays the target when other apps share the login | 05 §0.3 |
+| D22 | Cockpit built as **one vanilla-JS page** served by the API (no build chain) for the prototype; Next.js is the target | 13 §1 |
 | D8 | Separation of duties: no LLM agent executes changes; a deterministic **executor** runs approved runbooks after an OPA check and re-validation | 01 §9, 03 §7.7 |
+
+## As built (v0.7) vs blueprint
+| Area | Running today | Still blueprint (target) |
+|---|---|---|
+| Scenarios | S3 SAP + Salesforce (self-healing, end to end); S1 Email (human-led, war room, *Mark resolved*); S1+S3 together | Email and Internet labs with self-healing runbooks (S2) |
+| Agents | Commander, Runbook, Summary, Scribe, RCA, Executor + 4 LOB agents over A2A in their own repos | Comms agent, chat responder, memory consolidation, Laya decisions |
+| Cockpit | Dashboard, MI workspaces, war room, approvals, landscape (55 systems), agents, history, RCA reports, governance | Runbook-runs, knowledge viewer, insights, memory review, durable-jobs pages |
+| Identity | Local accounts + Entra ID (OIDC) with role mapping; 9 demo users across 5 roles | Keycloak broker, TOTP, OpenBao |
+| Platform | FastAPI, Temporal, LangGraph, NATS, Postgres, Redis, nginx TLS, Compose | OPA, MCP gateway, OTel stack, Langfuse, chaos tooling |
 
 ## How to generate the application with a coding agent
 1. Put these six files in `docs/` of an empty repository and give the coding agent access to the repo.

@@ -18,6 +18,14 @@ How the work splits between the agents that "write things":
 
 ---
 
+> **As built (v0.7):** the Summary agent (`mi/agents/summary.py`) writes a new version at declaration and at every
+> stage change, includes war-room decisions and customer-impact notes captured by the Scribe, and posts to Teams
+> and ServiceNow. The RCA agent (`mi/agents/rca.py`) runs automatically at resolution: five whys (from the matching
+> known error, otherwise a starter chain for the problem owner), contributing factors (recent changes, SME
+> hypotheses), ruled-out LOBs, what went well / to improve, approvals and waits, war-room contributions, timeline,
+> preventive actions; it raises a ServiceNow problem and links the printable report `/reports/<INC>`. The
+> preliminary → final RCA review flow below remains the target.
+
 ## Part A — Summary agent (`agent-summary`)
 
 ### A1. Purpose

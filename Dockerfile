@@ -6,7 +6,8 @@ COPY pyproject.toml ./
 COPY mi ./mi
 RUN pip install .
 COPY knowledge ./knowledge
+COPY config ./config
 COPY recordings ./recordings
-ENV KNOWLEDGE_DIR=/app/knowledge
+ENV KNOWLEDGE_DIR=/app/knowledge ACCESS_FILE=/app/config/access.yaml
 EXPOSE 8000
 CMD ["uvicorn", "mi.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

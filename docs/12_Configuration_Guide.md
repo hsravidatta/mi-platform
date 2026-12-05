@@ -18,7 +18,7 @@ the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it ne
 | 8 | Landscape (your SAP SIDs, Salesforce orgs, iFlows) | `knowledge/landscape/landscape.yaml` | No | Landscape page, dashboard health |
 | 9 | Agent endpoints and keys | `.env` (generated) + `docker-compose.yml` | No | LOB agents over A2A |
 | 10 | LiteLLM | `.env`: `LLM_MODE`, `LITELLM_*` | No | LLM wording (rules work without it) |
-| 11 | Cockpit users / Entra ID | `.env`: `COCKPIT_USERS`, `AUTH_ENTRA_ENABLED` | Entra: app registration needs an admin (milestone 3) | Sign-in |
+| 11 | People, roles, Entra ID mapping | `config/access.yaml`; `.env`: `COCKPIT_USERS`, `AUTH_ENTRA_ENABLED`, `ENTRA_*` | Entra: the app registration may need an admin | Sign-in and approvals |
 
 After any `.env` change: `docker compose up -d` (Compose recreates the services whose settings changed).
 
@@ -188,9 +188,47 @@ LITELLM_MODEL_REASONING=mi-reasoning
 Rules mode needs no model: numbers, tags and decisions always come from code. The LLM only rewrites wording and may
 add Scribe tags. For a repeatable demo run once with `record`, then use `replay`.
 
-## 8. Sign-in
+## 8. Sign-in, users and roles
 
-- Local accounts: `COCKPIT_USERS=user:password:role,...` with roles `mim_manager` (all approvals, presenter
-  controls), `lob_engineer` (Tier 2 approvals, war room) and `elt_viewer` (read-only).
-- Entra ID (milestone 3) needs an app registration in your tenant, which needs an admin; local sign-in stays as
-  the fallback.
+**People and roles live in `config/access.yaml`**; passwords for local sign-in live in `.env` (`COCKPIT_USERS`).
+
+| Role | Approves | Also |
+|---|---|---|
+| `mim_manager` (MIM manager) | Tier 1–3, all domains, MI declaration | pause/resume, mark resolved, war room, demo controls |
+| `lob_engineer` (LOB on-call lead) | Tier ≤ 2, all domains, MI declaration | war room |
+| `app_engineer` (Application engineer) | Tier ≤ 2, application (`sap.*`, `cpi.*`, `sfdc.*`) | war room |
+| `infra_engineer` (Windows/Linux engineer) | Tier ≤ 2, infrastructure (`host.*`, `os.*`, `vm.*`, `linux.*`, `win.*`) | war room |
+| `elt_viewer` (Executive viewer) | — | read-only |
+
+**Demo users** (same generated password; `make bootstrap` prints it): `priya.nair`, `ryan.mitchell`,
+`maxwell.okafor` (MIM managers), `arjun.mehta` (LOB lead), `wei.zhang`, `fatima.alsayed` (application engineers),
+`diego.hernandez`, `aiko.tanaka` (Windows/Linux engineers), `maria.rossi` (executive viewer).
+
+**Add a person:** add a line under `users:` in `config/access.yaml`, run `make users` (adds them to `.env` with the
+demo password, or `bash scripts/sync_users.sh <password>`), then restart the API (`docker compose up -d api`).
+Change a role: edit `access.yaml` only; it wins over the role in `COCKPIT_USERS`.
+
+**Microsoft Entra ID** (needs an app registration; in many tenants that needs an admin):
+1. *Entra admin center → App registrations → New registration*: name `MI Cockpit`, single tenant, redirect URI
+   (platform **Web**) `https://<PUBLIC_BASE_URL host>/auth/entra/callback`.
+2. *Certificates & secrets → New client secret*. Copy the value.
+3. Roles, pick one way:
+   - **App roles** (recommended): *App roles → Create* `MI.Manager`, `MI.LOBEngineer`, `MI.AppEngineer`,
+     `MI.InfraEngineer`, `MI.Viewer`; then *Enterprise applications → MI Cockpit → Users and groups* and assign
+     people or groups. They arrive in the `roles` claim.
+   - **Groups**: *Token configuration → Add groups claim* (security groups). Map the group object IDs under
+     `entra.groups` in `access.yaml`. Beyond 200 groups Entra sends an "overage" instead of the list; then use
+     app roles.
+4. `.env`:
+   ```ini
+   AUTH_ENTRA_ENABLED=true
+   ENTRA_TENANT_ID=<directory (tenant) ID>
+   ENTRA_CLIENT_ID=<application (client) ID>
+   ENTRA_CLIENT_SECRET=<secret value>
+   PUBLIC_BASE_URL=https://mi.yourhost.example      # must match the redirect URI
+   ```
+5. Restart the API. The login page shows **Sign in with Microsoft**. Mapping order: listed user (by UPN) → app role →
+   group → `default_role` (`elt_viewer`); set `allow_unlisted: false` to refuse unknown accounts.
+
+Without a tenant, set `AUTH_ENTRA_SIMULATE=true` to get **Simulate an Entra ID sign-in** on the login page: type a
+UPN, groups and app roles and see the person and role the mapping produces. Keep it off outside demos.

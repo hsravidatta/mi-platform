@@ -66,11 +66,15 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
 - **LLM optional.** `LLM_MODE=rules` runs with no model at all. `live` uses **your LiteLLM server**
   (OpenAI-compatible). `record` and `replay` give a deterministic demo.
 
+- **Roles and sign-in**: 9 demo users across 5 roles (approval tier × domain), local accounts plus Microsoft Entra ID
+  (OIDC + PKCE) mapped by UPN, app role or group; a simulator shows the mapping without a tenant.
+
 Not in this release (see [Roadmap](#roadmap)): an Email lab with self-healing (S1 is human-led), scenario S2
-Internet, Entra ID sign-in, local models (Laya, Qwen3) and the resilience extras from `docs/11`.
+Internet, local models (Laya, Qwen3) and the resilience extras from `docs/11`.
 
 **What to configure for real systems** (ServiceNow PDI, Teams channels and war room, agents, roster, landscape,
-LiteLLM): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Guide.md).
+LiteLLM, Entra ID): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Guide.md).
+**Tools and technologies used, and why:** [`docs/13_Technology_Stack.md`](docs/13_Technology_Stack.md).
 
 ## Deploy, step by step
 
@@ -94,8 +98,21 @@ newgrp docker         # or log out and back in, so your user can run docker
 ```bash
 make bootstrap
 ```
-This prints the **MI Cockpit password** for `priya.nair` (MIM manager), `arjun.mehta` (LOB engineer) and
-`maria.rossi` (ELT viewer). It is also in `.env` under `COCKPIT_USERS`. `.env` is git-ignored: never commit it.
+This prints the **MI Cockpit password**, shared by all demo users. It is also in `.env` under `COCKPIT_USERS`.
+`.env` is git-ignored: never commit it. Already bootstrapped before this version? Run `make users` to add the
+new demo users.
+
+| Login | Person | Role | Approves |
+|---|---|---|---|
+| `priya.nair`, `ryan.mitchell`, `maxwell.okafor` | Priya Nair, Ryan Mitchell, Maxwell Okafor | MIM manager | everything (Tier 1–3), declares MIs, pause, mark resolved, demo controls |
+| `arjun.mehta` | Arjun Mehta | LOB on-call lead | Tier ≤ 2, any domain, declares MIs |
+| `wei.zhang`, `fatima.alsayed` | Wei Zhang (SAP), Fatima Al-Sayed (Salesforce) | Application engineer | Tier ≤ 2 application steps (SAP, CPI, Salesforce) |
+| `diego.hernandez`, `aiko.tanaka` | Diego Hernández (Linux), Aiko Tanaka (Windows) | Windows / Linux engineer | Tier ≤ 2 infrastructure steps (hosts, OS, VMs) |
+| `maria.rossi` | Maria Rossi (CFO) | Executive viewer | nothing (read-only) |
+
+People and roles are in [`config/access.yaml`](config/access.yaml), which also maps **Entra ID** sign-ins (by UPN,
+app role or group) to the same roles. Details: [`docs/05` §0.2](docs/05_MI_Cockpit_Spec.md) and
+[`docs/12` §8](docs/12_Configuration_Guide.md).
 
 ### 4. Preflight
 ```bash
@@ -186,6 +203,7 @@ mi/
 knowledge/       runbooks, known errors, PIRs, service docs, on-call roster, landscape (55 systems)
 agents/          LOB agent repos (git submodules)
 docs/            blueprint and architecture
+config/          access.yaml: people, roles, approval domains, Entra ID mapping
 docker/nginx/     nginx.conf (TLS reverse proxy); certs/ is generated and git-ignored
 scripts/         install, bootstrap, preflight, gen_cert, demo, dev_native, models_pull
 ```
@@ -216,7 +234,7 @@ make test        # platform unit tests + each LOB repo's tests
 | **M1** | Walking skeleton: S3 end to end, A2A LOB repos, approvals, Cockpit, Teams no-admin |
 | **M1.1 (this)** | Command-centre Cockpit (dashboard, multi-MI workspaces, landscape, agents, history), war room + Scribe, RCA agent, S1 human-led scenario |
 | M2 | Email lab with self-healing and S2 Internet (WAN/DNS lab); PDI CMDB seed by sys_id; local models via `make models` |
-| M3 | Entra ID sign-in (Keycloak broker, no app registration needed in your tenant for the demo), Cockpit history and PIR pages |
+| M3 | Keycloak broker (shared login for more apps), TOTP for MIM managers, PIR review workflow |
 | M4 | Resilience from `docs/11`: circuit breakers, bulkheads, chaos drills, adaptive concurrency, game-day script |
 
 ## Safety rules built in

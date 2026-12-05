@@ -11,7 +11,7 @@ import time
 
 import httpx
 
-from mi import db, landscape, warroom
+from mi import access, db, landscape, warroom
 from mi.config import settings
 
 ACTIVE = "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')"
@@ -43,9 +43,9 @@ def now_next(inc: dict, pending: list[dict], last: dict | None, awaiting_manual:
     stage = inc["stage"]
     if pending:
         p = pending[0]
-        who = "MIM manager" if p["tier"] >= 3 else "MIM manager or LOB engineer"
+        who = " or ".join(p.get("who_can") or ["MIM manager"])
         return {"state": "waiting_human", "headline": f"Approve: {p['title']}",
-                "detail": f"{p['id']} · Tier {p['tier']} · {who} must approve or reject. The workflow is paused here "
+                "detail": f"{p['id']} · Tier {p['tier']} · {p.get('domain', '')} · {who} can approve or reject. The workflow is paused here "
                           f"(durably, in Temporal) and escalates if nobody answers."
                           + (f" Escalation level {p['escalation_level']}." if p["escalation_level"] else ""),
                 "approval": p["id"]}
@@ -78,8 +78,9 @@ async def _wf_state(number: str) -> dict:
 
 async def mi_card(inc: dict) -> dict:
     n = inc["number"]
-    pend = db.q("SELECT id, title, tier, escalation_level, created_at FROM mi_approval WHERE incident=%s AND status='pending' "
-                "ORDER BY created_at", (n,))
+    pend = [{**p, "domain": access.domain_of(p), "who_can": access.who_can_decide(p)} for p in db.q(
+        "SELECT id, title, tier, escalation_level, created_at, step FROM mi_approval WHERE incident=%s AND status='pending' "
+        "ORDER BY created_at", (n,))]
     last = db.q1("SELECT kind, actor, summary, ts FROM mi_event WHERE incident=%s ORDER BY id DESC LIMIT 1", (n,))
     st = await _wf_state(n)
     room = db.q1("SELECT count(*) FILTER (WHERE status='joined') AS joined, count(*) AS invited FROM mi_warroom_member "
@@ -226,7 +227,8 @@ async def workspace(number: str) -> dict | None:
         return None
     card = await mi_card(inc)
     ev = db.q("SELECT * FROM mi_event WHERE incident=%s ORDER BY id", (number,))
-    appr = db.q("SELECT * FROM mi_approval WHERE incident=%s ORDER BY created_at", (number,))
+    appr = [{**a, "domain": access.domain_of(a), "who_can": access.who_can_decide(a)}
+            for a in db.q("SELECT * FROM mi_approval WHERE incident=%s ORDER BY created_at", (number,))]
     summ = db.q1("SELECT body, version FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (number,))
     findings = [e for e in ev if e["kind"] in ("finding", "diagnostic", "runbook_match", "hypothesis")]
     executed = {(e["payload"] or {}).get("step") or e["summary"].split(" ")[0]: e for e in ev if e["kind"] == "action_executed"}

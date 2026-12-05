@@ -11,6 +11,8 @@ bootstrap:       ## step 2: fetch LOB agent repos, create .env with secrets
 	bash scripts/bootstrap.sh
 preflight:       ## step 3: check the host
 	bash scripts/preflight.sh
+users:           ## add new users from config/access.yaml to .env (same demo password)
+	bash scripts/sync_users.sh
 certs:           ## self-signed TLS cert for nginx (FORCE=1 to regenerate, NAMES="host ip" to add SANs)
 	bash scripts/gen_cert.sh $(if $(FORCE),--force) $(NAMES)
 	-docker compose ps -q nginx >/dev/null 2>&1 && docker compose exec -T nginx nginx -s reload 2>/dev/null || true
@@ -44,4 +46,4 @@ native-down:     ## stop the native run
 	bash scripts/dev_native.sh stop
 models:          ## milestone 2: pull pinned local models
 	bash scripts/models_pull.sh
-.PHONY: help install bootstrap preflight certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models
+.PHONY: help install bootstrap preflight users certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models

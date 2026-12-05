@@ -2,9 +2,41 @@
 
 | | |
 |---|---|
-| Version | 0.6 · December 2026 |
+| Version | 0.7 · December 2026 (§0 = as built; §1–§5 = target) |
 | Companion | The **MI Final Architecture** diagram page (published artifact; HTML source `MI_Final_Architecture.html`) |
 | Read with | All files 00–08; this file is the one-page consolidated view |
+
+## 0. As built (v0.7)
+
+```
+ OpsRamp emulator ──alerts/search──┐                          ┌── mi-agent-erp ┐
+ ServiceNow (emulator│PDI) ─Table API┤  pollers (Temporal)       ├── -network     │ A2A JSON-RPC
+                                   ├─► NATS JetStream ─► intake ─┤   -security    │ X-API-Key
+ SAP / Salesforce / CPI lab ──metrics → monitor → OpsRamp        └── -cloud ──────┘   │
+                                   │                                        governed tool API
+                                   ▼                                        (X-Agent-Key, allow-list, audit)
+            Temporal: MajorIncidentWorkflow (one per MI) · ApprovalWorkflow (escalation ladder)
+                 │ activities: triage · propose/declare · open war room · investigate (A2A) ·
+                 │ runbook diagnostics · merge · emergency change · execute (approved only) ·
+                 │ verify · resolve · summary vN · RCA report + problem
+                 ▼
+   Postgres (event log, MIs, approvals, summaries, war room, reports, ledgers) · Redis (live fan-out)
+                 │
+   MI API (FastAPI) ── SSE ──► MI Cockpit (dashboard · MI workspaces · war room · landscape · agents · history)
+        │  ▲                    ▲ nginx TLS :443
+        │  └─ Teams outgoing webhook (@MI, HMAC)   Entra ID (OIDC + PKCE) / local sign-in → config/access.yaml roles
+        └──► Teams Workflows webhooks (cards: declared, war room, exec summary, RCA)
+```
+
+| Agent | As built in | Writes | Human gate |
+|---|---|---|---|
+| MI Commander | `mi/agents/commander.py` + workflow | proposal, declaration, war room, work notes | declaration (MIM manager / LOB lead) |
+| Runbook agent | `mi/agents/runbook.py` | diagnostics, proposed steps | — (read-only) |
+| ERP, Network, Security, Cloud | `mi-agent-*` repos (A2A) | findings | — (read-only) |
+| Summary agent | `mi/agents/summary.py` | summary vN, exec card, work note | — |
+| War-room Scribe | `mi/agents/scribe.py` | tags, `@mi` answers | — |
+| RCA agent | `mi/agents/rca.py` | RCA report, ServiceNow problem | problem owner review |
+| Executor | `execute_step` activity | remediation actions | approved approval of the right tier and domain |
 
 ## 1. Layers (top to bottom)
 | # | Layer | Components | Purpose |

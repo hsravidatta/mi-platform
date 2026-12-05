@@ -2,9 +2,73 @@
 
 | | |
 |---|---|
-| Version | 0.6 · December 2026 (MI Cockpit; Entra ID + local sign-in; multi-incident portfolio; API activity log; SAP/Salesforce hero; resilience banner) |
+| Version | **0.7 · December 2026 (as built: §0)**. §1–§9 keep the 0.6 target design for the larger Next.js Cockpit |
 | Read with | `01` (architecture), `02` (technical flow), `03` (scenarios, lab, knowledge), `04` (build step B18) |
 | Audience | Build team (UI), demo presenter |
+
+---
+
+## 0. As built (v0.7): what the running Cockpit does today
+
+The running Cockpit is one page (`mi/api/static/index.html`, vanilla JS, live over SSE) served by the MI API. It
+implements the "command centre" model: **many MIs at once, each in its own workspace**, with the stage stepper
+inside the MI, not across the top of the app.
+
+### 0.1 Pages
+| Route | Page | What it shows |
+|---|---|---|
+| `#/` | **Dashboard** | KPIs (running MIs, **waiting on you**, agents healthy/busy, landscape issues, median time to restore, median detect → declare); a card per running MI (stage bar, *Needs you* / *Waiting on people* / *Agents working* banner, inline Approve, war-room and linked counts, hypothesis); agent fleet; landscape health by family; MI trend (12 weeks); recently resolved with reports |
+| `#/mis` | Incidents | All running MIs as cards + every incident the platform tracks (MI, watched P2, child) |
+| `#/mi/<INC>[/<tab>]` | **MI workspace** | Stage stepper with times; now/next banner; approval cards (why, blast radius, rollback, change, domain, who can decide); tabs: Overview · **War room** · Timeline (filters) · Investigation (LOB verdicts, runbook diagnostics) · Actions & approvals · Summary (versions, what changed) · RCA report |
+| `#/approvals` | Approvals | Pending approvals grouped by MI, with decide buttons only where your role allows; decided history |
+| `#/landscape` | **Landscape** | 42 SAP systems, 7 Salesforce orgs, 6 integrations: status counts, filters (family, environment, status, search, *my team's systems*), tiles outlined red when in a running MI, detail drawer (metrics, owner, CI, host) |
+| `#/agents` | **Agents** | 6 platform + 4 LOB agents: health (live A2A card probe / Temporal pollers), busy/idle and on which MI, owner, autonomy, protocol, version, tool calls and denials (24 h), last action |
+| `#/history` | History & reports | Searchable resolved MIs (16 synthetic historical + live), duration, root cause, report link |
+| `#/governance` | Governance | Tool-call ledger (allowed/denied, tier) and outbound API calls (real paths) |
+| `/reports/<INC>` | RCA report | Printable post-incident report drafted by the RCA agent |
+| `/approvals/<ID>` | Approval deep link | One-click decision page used from Teams cards |
+
+**Feedback after every action:** an action tracker toast follows the platform's response live (e.g. *approved →
+decision recorded → MI declared → war room opened → agents investigating*, or *approved R1 → executor ran R1 →
+next approval / verification*). New approvals, proposals, war-room decisions and RCA drafts raise toasts; a ticker
+under the header shows the last agent actions across all MIs.
+
+### 0.2 Roles and what each person sees and can do
+
+| Role (`config/access.yaml`) | Demo users | Approves | Can also | Sees |
+|---|---|---|---|---|
+| `mim_manager` · **MIM manager** | Priya Nair, **Ryan Mitchell**, **Maxwell Okafor** | Every tier (1–3), every domain, incl. MI declaration | Pause/resume agents, *Mark resolved* (human-led MIs), post in war rooms, demo controls (Start/Reset) | Everything |
+| `lob_engineer` · LOB on-call lead | Arjun Mehta (Network) | Tier ≤ 2, every domain, incl. MI declaration | Post in war rooms | Everything; Tier 3 cards say who can decide |
+| `app_engineer` · **Application engineer** | **Wei Zhang** (SAP), **Fatima Al-Sayed** (Salesforce) | Tier ≤ 2 **application** steps (`sap.*`, `cpi.*`, `sfdc.*`) | Post in war rooms | Everything; Landscape opens on *my team's systems*; declaration, Tier 3 and infra steps show "who can decide" |
+| `infra_engineer` · **Windows / Linux engineer** | **Diego Hernández** (Linux), **Aiko Tanaka** (Windows) | Tier ≤ 2 **infrastructure** steps (`host.*`, `os.*`, `vm.*`, `linux.*`, `win.*`) | Post in war rooms | Everything; application steps show "Waiting on people · who can decide" instead of "Needs you" |
+| `elt_viewer` · Executive viewer | Maria Rossi (CFO) | — | — | Everything read-only; no composer, no buttons |
+
+- The API enforces the same rules (HTTP 403 with "who can" in the message); the UI only hides what you can't do.
+- *Needs you* appears only when **you** can act; otherwise the banner reads *Waiting on people* and names the roles.
+- The header chip opens **Your access**: role, approval tiers and domains, sign-in method, and where the role came from.
+- War-room posts carry the person's name and team from `config/access.yaml` (local or Entra sign-in alike).
+
+### 0.3 Sign-in as built
+- **Local accounts:** `COCKPIT_USERS` in `.env` holds login and password; the person and role come from
+  `config/access.yaml` (its role wins). `make users` adds new people from `access.yaml` to `.env`.
+- **Microsoft Entra ID:** direct OpenID Connect (authorization code + PKCE) to
+  `login.microsoftonline.com/{tenant}/v2.0`, ID token validated against the tenant's keys. The token's
+  `preferred_username` is matched to `users[].upn`; unlisted people get a role from **app roles** (`MI.Manager`,
+  `MI.LOBEngineer`, `MI.AppEngineer`, `MI.InfraEngineer`, `MI.Viewer`), then **groups**, then `default_role`.
+  Keycloak brokering (§2 below) stays the target when more apps share the login.
+- **Demo without a tenant:** `AUTH_ENTRA_SIMULATE=true` adds *Simulate an Entra ID sign-in*: type a UPN, groups and
+  app roles and see which person and role the mapping gives.
+
+### 0.4 Demo walkthrough as built (two MIs, about 12 min)
+1. Presenter (any MIM manager) picks **S1 + S3 together** → Start. Two P1s appear on the dashboard: SAP (event-led)
+   and email (user-raised). Children and the Salesforce P2 link to the SAP MI.
+2. Approve both declarations on their cards; follow the tracker. Open the SAP **war room**: SMEs (synthetic) post,
+   the Scribe tags decisions and impact; ask `@mi approvals`.
+3. Sign in as **Wei Zhang** in a second browser: R1 (Tier 3) says *Waiting on people · MIM manager*; after the
+   MIM manager approves R1, Wei approves R2 (Tier 2 application). **Diego** sees R2 but can't approve it.
+4. SAP verifies and resolves; the **RCA report** opens with five whys, war-room notes and a ServiceNow problem.
+5. Email MI has no runbook: once the SMEs report the queue drained, the MIM manager clicks **Mark resolved**.
+6. Close on **Landscape** (42 SAP systems), **Agents** (10 agents, health and work done) and **History**.
 
 ---
 

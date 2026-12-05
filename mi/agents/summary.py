@@ -59,7 +59,9 @@ def build(number: str) -> dict:
                   if e["kind"] in ("mi_declared", "hypothesis", "approval_decided", "action_executed", "resolved")][-6:]
     understanding = ({"text": hyp["summary"], "confidence": (hyp["payload"] or {}).get("confidence"), "evidence": [f"evt:{hyp['id']}"]}
                      if hyp else {"text": "Under investigation", "confidence": None, "evidence": []})
-    headline = (f"{', '.join(s for s in services if s)}: {inc.get('title', '')} — {stage.lower()}"
+    title = inc.get("title", "") or ""
+    prefix = ", ".join(s for s in services if s and not title.startswith(s))
+    headline = (f"{prefix + ': ' if prefix else ''}{title} — {stage.lower()}"
                 + (f"; cause identified ({understanding['confidence']})" if hyp else ""))
     body = {
         "incident": number, "stage": stage, "priority": inc.get("priority"), "headline": headline,

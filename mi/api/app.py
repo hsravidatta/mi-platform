@@ -21,17 +21,19 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 from temporalio.client import Client
 
-from mi import db, events, landscape, warroom
+from mi import access, db, events, landscape, warroom
 from mi.api import cockpit as ck
 from mi.config import settings
 from mi.tools import registry
 
 app = FastAPI(title="MI platform API")
-app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax")
+app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", max_age=12 * 3600)
+from mi.api.entra import router as entra_router  # noqa: E402
+
+app.include_router(entra_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()
-CAN_APPROVE = {"mim_manager": 3, "lob_engineer": 2}
 
 
 async def temporal() -> Client:
@@ -49,6 +51,16 @@ def need_user(request: Request) -> dict:
     u = user(request)
     if not u:
         raise HTTPException(401, "login required")
+    if "display" not in u:                       # session from an older version: enrich once
+        u = {**access.by_login(u["name"]), "auth": u.get("auth", "local")}
+        request.session["user"] = u
+    return u
+
+
+def need(request: Request, action: str) -> dict:
+    u = need_user(request)
+    if not access.can(u["role"], action):
+        raise HTTPException(403, f"{u.get('role_label', u['role'])} cannot {action.replace('_', ' ')}")
     return u
 
 
@@ -70,25 +82,31 @@ button{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;backgr
 %ERR%<label for="u">Username</label><input id="u" name="username" autocomplete="username" required>
 <label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
 <input type="hidden" name="next" value="%NEXT%"><button type="submit">Sign in with a local account</button>
-<button class="ms" type="button" %MS%>Sign in with Microsoft (Entra ID)</button>
-<p style="margin-top:14px">Demo users are set in COCKPIT_USERS. Entra ID sign-in via Keycloak is enabled with AUTH_ENTRA_ENABLED (milestone 3).</p>
+%MS%%SIM%
+<p style="margin-top:14px">Local users: COCKPIT_USERS in .env. People and roles: config/access.yaml (also maps Entra ID users, groups and app roles).</p>
 </form></body></html>"""
 
 
 @app.get("/login", response_class=HTMLResponse)
 def login_page(next: str = "/", err: str = "") -> str:
-    ms = "" if settings.auth_entra_enabled else "disabled title='Enable AUTH_ENTRA_ENABLED (milestone 3)'"
+    nxt = html.escape(next)
+    ms = (f"<a href='/auth/entra/login?next={nxt}'><button class='ms' type='button'>Sign in with Microsoft (Entra ID)</button></a>"
+          if settings.auth_entra_enabled else
+          "<button class='ms' type='button' disabled title='Set AUTH_ENTRA_ENABLED, ENTRA_TENANT_ID, ENTRA_CLIENT_ID, ENTRA_CLIENT_SECRET'>"
+          "Sign in with Microsoft (Entra ID): not configured</button>")
+    sim = ("<a href='/auth/entra/simulate'><button class='ms' type='button'>Simulate an Entra ID sign-in (demo)</button></a>"
+           if settings.auth_entra_simulate else "")
     return (LOGIN.replace("%ERR%", f"<div class='err'>{html.escape(err)}</div>" if err else "")
-            .replace("%NEXT%", html.escape(next)).replace("%MS%", ms))
+            .replace("%NEXT%", html.escape(next)).replace("%MS%", ms).replace("%SIM%", sim))
 
 
 @app.post("/login")
 async def login(request: Request):
     form = await request.form()
-    users = settings.users()
     name, pw, nxt = str(form.get("username", "")), str(form.get("password", "")), str(form.get("next") or "/")
-    if name in users and hmac.compare_digest(users[name][0], pw):
-        request.session["user"] = {"name": name, "role": users[name][1], "auth": "local"}
+    ident = access.local_login(name, pw)
+    if ident:
+        request.session["user"] = ident
         return RedirectResponse(nxt if nxt.startswith("/") else "/", 303)
     return RedirectResponse(f"/login?err=Invalid+username+or+password&next={nxt}", 303)
 
@@ -109,8 +127,14 @@ def cockpit(request: Request):
 @app.get("/api/me")
 def me(request: Request) -> dict:
     u = need_user(request)
-    name, team = _display(u)
-    return {**u, "display": name, "team": team}
+    return {**u, "permissions": access.permissions(u["role"])}
+
+
+@app.get("/api/access")
+def api_access(request: Request) -> dict:
+    """Roles and what each can do (for the 'Your access' panel and docs)."""
+    need_user(request)
+    return {"roles": {k: access.permissions(k) for k in access.roles()}}
 
 
 # ------------------------------------------------------------------ incidents, timeline, summaries
@@ -138,9 +162,7 @@ def get_summary(number: str, request: Request) -> dict:
 
 @app.post("/api/incidents/{number}/command")
 async def command(number: str, request: Request, body: dict = Body(...)) -> dict:
-    u = need_user(request)
-    if u["role"] != "mim_manager":
-        raise HTTPException(403, "MIM manager only")
+    u = need(request, "pause")
     await (await temporal()).get_workflow_handle(f"mi-{number}").signal("command", {"command": body.get("command")})
     events.emit(number, u["name"], "override", f"Command '{body.get('command')}' by {u['name']}", actor_type="human")
     return {"ok": True}
@@ -191,23 +213,13 @@ def api_report(number: str, request: Request) -> dict:
 
 # ------------------------------------------------------------------ war room
 def _display(u: dict) -> tuple[str, str]:
-    """Cockpit login → war-room name/team (from the on-call roster when the login matches a person)."""
-    import yaml
-    r = yaml.safe_load(warroom.ROSTER.read_text())
-    people = list(r.get("always", [])) + [p for v in (r.get("lob") or {}).values() for p in v]
-    for p in people:
-        if p.get("login") and p["login"].lower() == u["name"].lower():
-            return p["name"], p["team"]
-    first = u["name"].split(".")[0].lower()
-    for p in people:
-        if p["name"].split()[0].lower() == first:
-            return p["name"], p["team"]
-    return u["name"], {"mim_manager": "Major Incident Mgmt", "lob_engineer": "LOB engineer"}.get(u["role"], "Observer")
+    """Signed-in identity → war-room name/team (config/access.yaml, for local and Entra sign-ins alike)."""
+    return u.get("display") or u["name"], u.get("team") or u.get("role_label") or ""
 
 
 @app.post("/api/mi/{number}/warroom")
 def warroom_post(number: str, request: Request, body: dict = Body(...)) -> dict:
-    u = need_user(request)
+    u = need(request, "warroom_post")
     text = (body.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "empty message")
@@ -219,7 +231,7 @@ def warroom_post(number: str, request: Request, body: dict = Body(...)) -> dict:
 
 @app.post("/api/mi/{number}/warroom/join")
 def warroom_join(number: str, request: Request) -> dict:
-    u = need_user(request)
+    u = need(request, "warroom_post")
     if not warroom.is_open(number):
         raise HTTPException(409, "the war room opens when the Major Incident is declared")
     name, team = _display(u)
@@ -229,9 +241,7 @@ def warroom_join(number: str, request: Request) -> dict:
 
 @app.post("/api/mi/{number}/resolve")
 async def manual_resolve(number: str, request: Request, body: dict = Body(default={})) -> dict:
-    u = need_user(request)
-    if u["role"] != "mim_manager":
-        raise HTTPException(403, "MIM manager only")
+    u = need(request, "resolve")
     await (await temporal()).get_workflow_handle(f"mi-{number}").signal(
         "command", {"command": "resolve", "note": (body.get("note") or "")[:500], "by": f"{u['name']} ({u['auth']})"})
     return {"ok": True}
@@ -240,8 +250,13 @@ async def manual_resolve(number: str, request: Request, body: dict = Body(defaul
 # ------------------------------------------------------------------ approvals
 @app.get("/api/approvals")
 def approvals(request: Request, status: str = "pending") -> list[dict]:
-    need_user(request)
-    return db.q("SELECT * FROM mi_approval WHERE status=%s ORDER BY created_at", (status,))
+    u = need_user(request)
+    return [annotate(a, u["role"]) for a in db.q("SELECT * FROM mi_approval WHERE status=%s ORDER BY created_at", (status,))]
+
+
+def annotate(a: dict, role: str) -> dict:
+    ok, why = access.can_decide(role, a)
+    return {**a, "domain": access.domain_of(a), "can_decide": ok, "why_not": why, "who_can": access.who_can_decide(a)}
 
 
 async def _decide(approval_id: str, decision: str, by: str, role: str, reason: str = "") -> dict:
@@ -250,8 +265,9 @@ async def _decide(approval_id: str, decision: str, by: str, role: str, reason: s
         raise HTTPException(404, "approval not found")
     if row["status"] != "pending":
         return {"ok": False, "status": row["status"], "decided_by": row["decided_by"]}
-    if CAN_APPROVE.get(role, 0) < row["tier"]:
-        raise HTTPException(403, f"role {role} cannot decide Tier {row['tier']} actions")
+    ok, why = access.can_decide(role, row)
+    if not ok:
+        raise HTTPException(403, f"{why}. Who can: {', '.join(access.who_can_decide(row))}")
     await (await temporal()).get_workflow_handle(row["workflow_id"]).signal(
         "decide", {"decision": decision, "by": by, "reason": reason})
     return {"ok": True}
@@ -262,7 +278,8 @@ async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> 
     u = need_user(request)
     if body.get("decision") not in ("approve", "reject"):
         raise HTTPException(400, "decision must be approve or reject")
-    return await _decide(approval_id, body["decision"], f"{u['name']} ({u['auth']})", u["role"], body.get("reason", ""))
+    return await _decide(approval_id, body["decision"], f"{u.get('display', u['name'])} ({u['auth']})", u["role"],
+                         body.get("reason", ""))
 
 
 @app.get("/approvals/{approval_id}", response_class=HTMLResponse)
@@ -342,9 +359,7 @@ def lab_status(request: Request) -> dict:
 
 @app.post("/api/demo/start")
 async def demo_start(request: Request, body: dict = Body(default={})) -> dict:
-    u = need_user(request)
-    if u["role"] != "mim_manager":
-        raise HTTPException(403, "presenter (mim_manager) only")
+    need(request, "presenter")
     from mi.scenario import SCENARIOS
     name = body.get("scenario", "S3")
     task = asyncio.create_task(SCENARIOS[name]())
@@ -355,9 +370,7 @@ async def demo_start(request: Request, body: dict = Body(default={})) -> dict:
 
 @app.post("/api/demo/reset")
 async def demo_reset(request: Request) -> dict:
-    u = need_user(request)
-    if u["role"] != "mim_manager":
-        raise HTTPException(403, "presenter (mim_manager) only")
+    need(request, "presenter")
     client = await temporal()
     async for wf in client.list_workflows("ExecutionStatus='Running'"):
         if wf.workflow_type in ("MajorIncidentWorkflow", "ApprovalWorkflow"):
@@ -403,7 +416,7 @@ async def teams_outgoing(request: Request, authorization: str = Header("")) -> d
         if not login:
             reply = f"{who} is not mapped to an approver (TEAMS_APPROVERS)."
         else:
-            role = settings.users().get(login, ("", "elt_viewer"))[1]
+            role = access.by_login(login)["role"]
             try:
                 res = await _decide(parts[1], cmd, f"{login} (Teams)", role, " ".join(parts[2:]))
                 reply = f"{parts[1]}: {cmd}d by {who}." if res.get("ok") else f"{parts[1]} already {res.get('status')}."
