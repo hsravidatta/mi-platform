@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MI Final Architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: technical reference, calm and exact. IDEA: an operations control-room schematic.
+   PICTURE: one layered system diagram, sources at top, lab at the bottom.
+   COLOUR and TYPE: slate-950 ground, semantic component colours; JetBrains Mono.
+   LAYOUT: header, diagram card (scrolls sideways on small screens), flow strip, three cards, footer. */
+:root{color-scheme:dark;--bg:#020617;--card:#0b1222;--line:#1e293b;--ink:#e2e8f0;--mute:#94a3b8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 'JetBrains Mono',ui-monospace,monospace;overflow-x:clip}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.wrap{max-width:1440px;margin:0 auto;padding:clamp(18px,3vw,40px) max(3vw,14px)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<style>
+header{display:flex;gap:14px;align-items:flex-start;margin-bottom:20px}
+.dot{width:10px;height:10px;border-radius:50%;background:#34d399;margin-top:12px;flex:none;box-shadow:0 0 0 0 rgba(52,211,153,.6);animation:p 2s infinite}
+@keyframes p{70%{box-shadow:0 0 0 10px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
+h1{font-size:clamp(20px,2.6vw,30px);line-height:1.15;margin:0;font-weight:700;text-wrap:balance}
+.sub{color:var(--mute);margin:6px 0 0;font-size:13px;max-width:110ch}
+</style>
+<header><span class="dot"></span><div>
+<h1>AI-led Major Incident Management: final architecture</h1>
+<p class="sub">Northwind Global prototype · blueprint v0.6 · one Linux host · LangGraph agents on Temporal, governed by an MCP gateway and OPA, with ServiceNow (PDI) as the record. Companies, people and data are synthetic.</p>
+</div></header>
+
+<style>
+.diagram{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;overflow-x:auto}
+.diagram svg{display:block;width:100%;min-width:1080px;height:auto}
+</style>
+<div class="diagram">
+<svg viewBox="0 0 1400 1040" role="img" aria-label="Layered architecture of the AI-led major incident management prototype" font-family="JetBrains Mono, monospace">
+<defs>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern>
+<marker id="ah" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker>
+<marker id="ahs" markerWidth="10" markerHeight="7" refX="1" refY="3.5" orient="auto"><polygon points="10 0, 0 3.5, 10 7" fill="#64748b"/></marker>
+</defs>
+<rect width="1400" height="1040" fill="#020617"/>
+<rect width="1400" height="1040" fill="url(#grid)"/>
+<path d="M123 106 L123 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M289 106 L289 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M455 106 L455 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M621 106 L621 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M787 106 L787 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M953 106 L953 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M1119 106 L1119 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M1285 106 L1285 140" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M123 140 L1285 140" fill="none" stroke="#64748b" stroke-width="1.2"/>
+<rect x="470" y="124" width="460" height="14" fill="#020617"/>
+<text x="700" y="134" fill="#64748b" font-size="8" text-anchor="middle">API pull (watermarks) · push (webhooks · HMAC · A2A) — no flat files</text>
+<path d="M372 140 L372 192" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M583 140 L583 192" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M759 140 L759 192" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M372 254 L372 274" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M583 254 L583 274" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M759 254 L759 274" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M928 276 L928 256" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M320 296 L320 330" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="330" y="318" fill="#64748b" font-size="7.5" text-anchor="start">signal-with-start</text>
+<path d="M500 412 L500 490" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<text x="510" y="446" fill="#64748b" font-size="8" text-anchor="start">activities · signals · queries</text>
+<path d="M1012 350 L1054 350" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<path d="M1012 464 L1054 464" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<path d="M1012 514 L1054 514" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M1012 570 L1054 570" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M1012 624 L1054 624" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)" marker-start="url(#ahs)"/>
+<path d="M171 690 L171 754" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="181" y="722" fill="#64748b" font-size="8" text-anchor="start">MCP · OAuth client credentials (Keycloak)</text>
+<path d="M296 788 L310 788" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ah)"/>
+<path d="M171 820 L171 830 L1141 830 L1141 822" fill="none" stroke="#fb7185" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#ah)"/>
+<text x="640" y="856" fill="#fb7185" font-size="7.5" text-anchor="middle">every tool call authorised by OPA (tier · approval · need-to-know)</text>
+<path d="M1025 728 L1025 144" fill="none" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#ah)"/>
+<text x="1030" y="716" fill="#64748b" font-size="7.5" text-anchor="start">↑ vendor APIs via MCP</text>
+<path d="M1000 822 L1000 878" fill="none" stroke="#fb7185" stroke-width="1.4" marker-end="url(#ah)"/>
+<text x="990" y="862" fill="#fb7185" font-size="7.5" text-anchor="end">approved runbooks</text>
+<rect x="30" y="20" width="1340" height="100" rx="12" fill="rgba(15,23,42,0.35)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="37" fill="#94a3b8" font-size="9" font-weight="600" letter-spacing="0.5">ENTERPRISE SYSTEMS · real vendor API paths (real or emulated)</text>
+<rect x="46" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="46" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="123.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">ServiceNow PDI</text>
+<text x="123.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Table · Change · Attachment</text>
+<rect x="165.2" y="50" width="30.8" height="12" rx="3" fill="#020617" stroke="#34d399" stroke-width="0.8"/>
+<text x="180.6" y="59" fill="#34d399" font-size="7" text-anchor="middle">REAL</text>
+<rect x="212" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="212" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="289.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">OpsRamp API</text>
+<text x="289.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">token · alerts/search</text>
+<rect x="310.4" y="50" width="51.6" height="12" rx="3" fill="#020617" stroke="#fbbf24" stroke-width="0.8"/>
+<text x="336.2" y="59" fill="#fbbf24" font-size="7" text-anchor="middle">EMULATED</text>
+<rect x="378" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="378" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="455.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">SAP S/4HANA</text>
+<text x="455.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">OData · Basis SM50/12/37</text>
+<rect x="476.4" y="50" width="51.6" height="12" rx="3" fill="#020617" stroke="#fbbf24" stroke-width="0.8"/>
+<text x="502.2" y="59" fill="#fbbf24" font-size="7" text-anchor="middle">EMULATED</text>
+<rect x="544" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="544" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="621.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">SAP Integration Suite</text>
+<text x="621.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">MessageProcessingLogs</text>
+<rect x="642.4" y="50" width="51.6" height="12" rx="3" fill="#020617" stroke="#fbbf24" stroke-width="0.8"/>
+<text x="668.2" y="59" fill="#fbbf24" font-size="7" text-anchor="middle">EMULATED</text>
+<rect x="710" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="710" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="787.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Salesforce</text>
+<text x="787.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">REST · Trust status API</text>
+<rect x="808.4" y="50" width="51.6" height="12" rx="3" fill="#020617" stroke="#fbbf24" stroke-width="0.8"/>
+<text x="834.2" y="59" fill="#fbbf24" font-size="7" text-anchor="middle">EMULATED</text>
+<rect x="876" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="876" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="953.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Outlook (Graph)</text>
+<text x="953.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">messages · sendMail</text>
+<rect x="974.4" y="50" width="51.6" height="12" rx="3" fill="#020617" stroke="#fbbf24" stroke-width="0.8"/>
+<text x="1000.2" y="59" fill="#fbbf24" font-size="7" text-anchor="middle">EMULATED</text>
+<rect x="1042" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="1042" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1119.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Microsoft Teams</text>
+<text x="1119.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Workflows · outgoing webhook</text>
+<rect x="1161.2" y="50" width="30.8" height="12" rx="3" fill="#020617" stroke="#34d399" stroke-width="0.8"/>
+<text x="1176.6" y="59" fill="#34d399" font-size="7" text-anchor="middle">REAL</text>
+<rect x="1208" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="1208" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1285.0" y="72.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Copilot Studio</text>
+<text x="1285.0" y="86.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">A2A client · API key</text>
+<rect x="1306.4" y="50" width="51.6" height="12" rx="3" fill="#020617" stroke="#94a3b8" stroke-width="0.8"/>
+<text x="1332.2" y="59" fill="#94a3b8" font-size="7" text-anchor="middle">OPTIONAL</text>
+<rect x="30" y="168" width="1340" height="96" rx="12" fill="rgba(15,23,42,0.35)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="185" fill="#22d3ee" font-size="9" font-weight="600" letter-spacing="0.5">EDGE &amp; INTAKE</text>
+<rect x="46" y="192" width="200" height="62" rx="6" fill="#0b1222"/>
+<rect x="46" y="192" width="200" height="62" rx="6" fill="rgba(8,51,68,0.55)" stroke="#22d3ee" stroke-width="1.5"/>
+<text x="146.0" y="219.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">MI Cockpit</text>
+<text x="146.0" y="233.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Entra ID or local · SSE</text>
+<rect x="262" y="192" width="220" height="62" rx="6" fill="#0b1222"/>
+<rect x="262" y="192" width="220" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="372.0" y="219.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">Traefik + MI API</text>
+<text x="372.0" y="233.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">REST · SSE · webhooks · HMAC</text>
+<rect x="498" y="192" width="170" height="62" rx="6" fill="#0b1222"/>
+<rect x="498" y="192" width="170" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="583.0" y="219.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">mi-a2a</text>
+<text x="583.0" y="233.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">agent card · JSON-RPC · key</text>
+<rect x="684" y="192" width="150" height="62" rx="6" fill="#0b1222"/>
+<rect x="684" y="192" width="150" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="759.0" y="219.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">API pollers</text>
+<text x="759.0" y="233.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">ITSM · OpsRamp · Mail · CPI</text>
+<rect x="850" y="192" width="156" height="62" rx="6" fill="#0b1222"/>
+<rect x="850" y="192" width="156" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="928.0" y="219.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">intake-router</text>
+<text x="928.0" y="233.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">dedup · signal-with-start</text>
+<rect x="1056" y="192" width="298" height="62" rx="6" fill="#0b1222"/>
+<rect x="1056" y="192" width="298" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1205.0" y="219.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">People</text>
+<text x="1205.0" y="233.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">MIM Manager · LOB engineers · ELT</text>
+<rect x="262" y="276" width="744" height="20" rx="4" fill="rgba(251,146,60,0.3)" stroke="#fb923c" stroke-width="1"/>
+<text x="634" y="290" fill="#fb923c" font-size="8" text-anchor="middle">NATS JetStream · ALERTS · ITSM · MAIL · CHAT · LAB</text>
+<rect x="30" y="306" width="980" height="118" rx="12" fill="rgba(15,23,42,0.35)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="323" fill="#fbbf24" font-size="9" font-weight="600" letter-spacing="0.5">DURABLE ORCHESTRATION · TEMPORAL OSS</text>
+<rect x="46" y="328" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="46" y="328" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="121.0" y="342.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Incident Coordinator</text>
+<text x="121.0" y="356.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">P1/P2 · link · merge</text>
+<rect x="206" y="328" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="206" y="328" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="281.0" y="342.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">MajorIncident</text>
+<text x="281.0" y="356.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">one per MI</text>
+<rect x="366" y="328" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="366" y="328" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="441.0" y="342.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">IncidentWatch</text>
+<text x="441.0" y="356.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">P2 watch → upgrade</text>
+<rect x="526" y="328" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="526" y="328" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="601.0" y="342.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Approval</text>
+<text x="601.0" y="356.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">SLA ladder · never auto T3</text>
+<rect x="686" y="328" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="686" y="328" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="761.0" y="342.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">CommsCadence</text>
+<text x="761.0" y="356.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">30 min P1</text>
+<rect x="846" y="328" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="846" y="328" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="921.0" y="342.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">SLAWatch</text>
+<text x="921.0" y="356.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">50/75/90%</text>
+<rect x="46" y="374" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="46" y="374" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="121.0" y="388.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">RCAWorkflow</text>
+<text x="121.0" y="402.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">prelim 24h → final 5d</text>
+<rect x="166.4" y="378" width="25.6" height="12" rx="3" fill="#020617" stroke="#a3e635" stroke-width="0.8"/>
+<text x="179.2" y="387" fill="#a3e635" font-size="7" text-anchor="middle">NEW</text>
+<rect x="206" y="374" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="206" y="374" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="281.0" y="388.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">PIR → ActionTracking</text>
+<text x="281.0" y="402.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">weeks</text>
+<rect x="366" y="374" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="366" y="374" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="441.0" y="388.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">MemoryConsolidation</text>
+<text x="441.0" y="402.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">nightly cron</text>
+<rect x="526" y="374" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="526" y="374" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="601.0" y="388.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">ITSMSync / Pollers</text>
+<text x="601.0" y="402.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">watermarks</text>
+<rect x="686" y="374" width="150" height="36" rx="6" fill="#0b1222"/>
+<rect x="686" y="374" width="150" height="36" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="761.0" y="388.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">PDI keep-alive</text>
+<text x="761.0" y="402.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">daily</text>
+<rect x="1040" y="306" width="330" height="384" rx="12" fill="rgba(15,23,42,0.35)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="1054" y="323" fill="#a78bfa" font-size="9" font-weight="600" letter-spacing="0.5">STATE · KNOWLEDGE · MODELS</text>
+<rect x="1056" y="328" width="298" height="44" rx="6" fill="#0b1222"/>
+<rect x="1056" y="328" width="298" height="44" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="346.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Redis 8 · short-term memory</text>
+<text x="1205.0" y="360.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">checkpoints · hot context · dedup</text>
+<rect x="1056" y="380" width="298" height="56" rx="6" fill="#0b1222"/>
+<rect x="1056" y="380" width="298" height="56" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="404.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">PostgreSQL 16 + pgvector</text>
+<text x="1205.0" y="418.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">records · event log · audit · Temporal</text>
+<text x="1205" y="430" fill="#c4b5fd" font-size="8" text-anchor="middle">LTM: episodic · semantic · procedural</text>
+<rect x="1056" y="444" width="298" height="40" rx="6" fill="#0b1222"/>
+<rect x="1056" y="444" width="298" height="40" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="460.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Knowledge repo (Markdown)</text>
+<text x="1205.0" y="474.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">runbooks · KEDB · PIRs · templates</text>
+<rect x="1056" y="492" width="298" height="44" rx="6" fill="#0b1222"/>
+<rect x="1056" y="492" width="298" height="44" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1205.0" y="510.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Your LiteLLM server</text>
+<text x="1205.0" y="524.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Claude Haiku · Sonnet · Opus 5.5</text>
+<rect x="1298.4" y="496" width="51.6" height="12" rx="3" fill="#020617" stroke="#94a3b8" stroke-width="0.8"/>
+<text x="1324.2" y="505" fill="#94a3b8" font-size="7" text-anchor="middle">EXTERNAL</text>
+<rect x="1056" y="544" width="298" height="52" rx="6" fill="#0b1222"/>
+<rect x="1056" y="544" width="298" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#a3e635" stroke-width="1.5"/>
+<text x="1205.0" y="566.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Local models (pinned HF)</text>
+<text x="1205.0" y="580.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Laya decisions · Qwen3 embed/rerank</text>
+<rect x="1324.4" y="548" width="25.6" height="12" rx="3" fill="#020617" stroke="#a3e635" stroke-width="0.8"/>
+<text x="1337.2" y="557" fill="#a3e635" font-size="7" text-anchor="middle">NEW</text>
+<rect x="1056" y="604" width="298" height="40" rx="6" fill="#0b1222"/>
+<rect x="1056" y="604" width="298" height="40" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="1205.0" y="620.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Guardrails</text>
+<text x="1205.0" y="634.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Presidio PII · grounding · schemas</text>
+<text x="1205" y="668" fill="#94a3b8" font-size="7.5" text-anchor="middle">escalation: Laya → mi-fast → mi-reasoning → human</text>
+<rect x="30" y="464" width="980" height="226" rx="12" fill="rgba(15,23,42,0.35)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="481" fill="#34d399" font-size="9" font-weight="600" letter-spacing="0.5">AGENTS · LANGGRAPH WORKERS · task queues mi-agents-p1 / p2</text>
+<rect x="46" y="490" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="46" y="490" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="121.0" y="512.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">MIM Commander</text>
+<text x="121.0" y="526.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">SPOC · triage · next step</text>
+<rect x="206" y="490" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="206" y="490" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="281.0" y="512.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">ERP agent</text>
+<text x="281.0" y="526.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">SAP · Salesforce · CPI</text>
+<rect x="366" y="490" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="366" y="490" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="441.0" y="512.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Security agent</text>
+<text x="441.0" y="526.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">rule-outs · containment</text>
+<rect x="526" y="490" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="526" y="490" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="601.0" y="512.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Network agent</text>
+<text x="601.0" y="526.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">DNS · proxy · WAN</text>
+<rect x="686" y="490" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="686" y="490" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="761.0" y="512.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Cloud agent</text>
+<text x="761.0" y="526.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">hosts · messaging</text>
+<rect x="846" y="490" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="846" y="490" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="921.0" y="512.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Runbook agent</text>
+<text x="921.0" y="526.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">diagnostics · select RB</text>
+<rect x="46" y="554" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="46" y="554" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#a3e635" stroke-width="1.5"/>
+<text x="121.0" y="576.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Summary agent</text>
+<text x="121.0" y="590.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">MI Summary vN</text>
+<rect x="166.4" y="558" width="25.6" height="12" rx="3" fill="#020617" stroke="#a3e635" stroke-width="0.8"/>
+<text x="179.2" y="567" fill="#a3e635" font-size="7" text-anchor="middle">NEW</text>
+<rect x="206" y="554" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="206" y="554" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="281.0" y="576.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Comms agent</text>
+<text x="281.0" y="590.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Teams · email cadence</text>
+<rect x="366" y="554" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="366" y="554" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#a3e635" stroke-width="1.5"/>
+<text x="441.0" y="576.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">RCA agent</text>
+<text x="441.0" y="590.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">5-whys · fishbone · CAPA</text>
+<rect x="486.4" y="558" width="25.6" height="12" rx="3" fill="#020617" stroke="#a3e635" stroke-width="0.8"/>
+<text x="499.2" y="567" fill="#a3e635" font-size="7" text-anchor="middle">NEW</text>
+<rect x="526" y="554" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="526" y="554" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="601.0" y="576.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Scribe / PIR agent</text>
+<text x="601.0" y="590.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">PIR from approved RCA</text>
+<rect x="686" y="554" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="686" y="554" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="761.0" y="576.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Chat responder</text>
+<text x="761.0" y="590.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Teams · Cockpit · A2A</text>
+<rect x="846" y="554" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="846" y="554" width="150" height="52" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="921.0" y="576.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Executor (no LLM)</text>
+<text x="921.0" y="590.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">ansible-runner · approved</text>
+<rect x="46" y="620" width="470" height="52" rx="6" fill="#0b1222"/>
+<rect x="46" y="620" width="470" height="52" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="281.0" y="642.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">llm_client</text>
+<text x="281.0" y="656.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">your LiteLLM · live / record / replay · per-agent keys</text>
+<rect x="530" y="620" width="306" height="52" rx="6" fill="#0b1222"/>
+<rect x="530" y="620" width="306" height="52" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="683.0" y="642.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">A2A client</text>
+<text x="683.0" y="656.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">→ sap-basis-agent (vendor-style)</text>
+<rect x="30" y="730" width="1340" height="110" rx="12" fill="rgba(15,23,42,0.35)" stroke="#fb7185" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="747" fill="#fb7185" font-size="9" font-weight="600" letter-spacing="0.5">GOVERNED TOOL PLANE</text>
+<rect x="46" y="756" width="250" height="64" rx="6" fill="#0b1222"/>
+<rect x="46" y="756" width="250" height="64" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="171.0" y="784.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">ContextForge MCP Gateway</text>
+<text x="171.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">virtual server per agent · audit</text>
+<rect x="312" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="312" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="362.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">servicenow</text>
+<text x="362.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Table API</text>
+<rect x="420" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="420" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="470.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">opsramp</text>
+<text x="470.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">alerts · metrics</text>
+<rect x="528" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="528" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="578.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">erp</text>
+<text x="578.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">SAP · SFDC · CPI</text>
+<rect x="636" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="636" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="686.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">mail</text>
+<text x="686.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Graph-shaped</text>
+<rect x="744" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="744" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="794.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">teams</text>
+<text x="794.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Workflows</text>
+<rect x="852" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="852" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="902.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">knowledge</text>
+<text x="902.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">pgvector · memory</text>
+<rect x="960" y="756" width="100" height="64" rx="6" fill="#0b1222"/>
+<rect x="960" y="756" width="100" height="64" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="1010.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">remediation</text>
+<text x="1010.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">diag · runbooks</text>
+<rect x="1076" y="756" width="130" height="64" rx="6" fill="#0b1222"/>
+<rect x="1076" y="756" width="130" height="64" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="1141.0" y="784.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">OPA</text>
+<text x="1141.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">policy as code</text>
+<rect x="1216" y="756" width="146" height="64" rx="6" fill="#0b1222"/>
+<rect x="1216" y="756" width="146" height="64" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="1289.0" y="784.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">Keycloak · OpenBao</text>
+<text x="1289.0" y="798.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Entra broker · local</text>
+<rect x="30" y="880" width="980" height="110" rx="12" fill="rgba(15,23,42,0.35)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="897" fill="#94a3b8" font-size="9" font-weight="600" letter-spacing="0.5">LAB · SAME LINUX HOST (compose profile lab)</text>
+<rect x="46" y="904" width="180" height="62" rx="6" fill="#0b1222"/>
+<rect x="46" y="904" width="180" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="136.0" y="931.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">Email</text>
+<text x="136.0" y="945.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">mail-relay · mailpit</text>
+<rect x="236" y="904" width="180" height="62" rx="6" fill="#0b1222"/>
+<rect x="236" y="904" width="180" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="326.0" y="931.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">Internet</text>
+<text x="326.0" y="945.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">CoreDNS · Squid · sim</text>
+<rect x="426" y="904" width="200" height="62" rx="6" fill="#0b1222"/>
+<rect x="426" y="904" width="200" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="526.0" y="931.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">SAP S/4HANA lab</text>
+<text x="526.0" y="945.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">s4 · db · ZBILL_MONTHEND</text>
+<rect x="636" y="904" width="160" height="62" rx="6" fill="#0b1222"/>
+<rect x="636" y="904" width="160" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="716.0" y="931.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">Salesforce + CPI</text>
+<text x="716.0" y="945.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">org · iFlow SFDC→S4</text>
+<rect x="806" y="904" width="190" height="62" rx="6" fill="#0b1222"/>
+<rect x="806" y="904" width="190" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="901.0" y="931.0" fill="#f8fafc" font-size="11" font-weight="600" text-anchor="middle">Monitoring</text>
+<text x="901.0" y="945.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Prometheus → Alertmanager</text>
+<text x="901" y="978" fill="#fbbf24" font-size="7.5" text-anchor="middle">→ am-bridge → OpsRamp create-alert API</text>
+<rect x="1040" y="880" width="330" height="110" rx="12" fill="rgba(15,23,42,0.35)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="1054" y="897" fill="#22d3ee" font-size="9" font-weight="600" letter-spacing="0.5">RESILIENCE · OBSERVABILITY · EVALS</text>
+<rect x="1056" y="902" width="298" height="26" rx="6" fill="#0b1222"/>
+<rect x="1056" y="902" width="298" height="26" rx="6" fill="rgba(8,51,68,0.55)" stroke="#22d3ee" stroke-width="1.5"/>
+<text x="1205.0" y="919.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">OTel → Grafana · Jaeger · Loki · Langfuse</text>
+<rect x="1056" y="932" width="298" height="26" rx="6" fill="#0b1222"/>
+<rect x="1056" y="932" width="298" height="26" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="1205.0" y="949.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Breakers · adaptive limits · shedding</text>
+<rect x="1056" y="962" width="298" height="24" rx="6" fill="#0b1222"/>
+<rect x="1056" y="962" width="298" height="24" rx="6" fill="rgba(8,51,68,0.55)" stroke="#22d3ee" stroke-width="1.5"/>
+<text x="1205.0" y="978.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Toxiproxy chaos · flagd kill switches</text>
+<rect x="46" y="1012" width="14" height="10" rx="2" fill="rgba(30,41,59,0.6)" stroke="#94a3b8"/>
+<text x="66" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">External / emulated system</text>
+<rect x="214" y="1012" width="14" height="10" rx="2" fill="rgba(8,51,68,0.55)" stroke="#22d3ee"/>
+<text x="234" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">UI · observability</text>
+<rect x="382" y="1012" width="14" height="10" rx="2" fill="rgba(6,78,59,0.45)" stroke="#34d399"/>
+<text x="402" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">Service · agent</text>
+<rect x="550" y="1012" width="14" height="10" rx="2" fill="rgba(6,78,59,0.45)" stroke="#a3e635"/>
+<text x="570" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">New: agents · models</text>
+<rect x="718" y="1012" width="14" height="10" rx="2" fill="rgba(120,53,15,0.4)" stroke="#fbbf24"/>
+<text x="738" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">Temporal workflow</text>
+<rect x="886" y="1012" width="14" height="10" rx="2" fill="rgba(76,29,149,0.45)" stroke="#a78bfa"/>
+<text x="906" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">State · memory · knowledge</text>
+<rect x="1054" y="1012" width="14" height="10" rx="2" fill="rgba(136,19,55,0.45)" stroke="#fb7185"/>
+<text x="1074" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">Security · governance</text>
+<rect x="1222" y="1012" width="14" height="10" rx="2" fill="rgba(251,146,60,0.3)" stroke="#fb923c"/>
+<text x="1242" y="1021" fill="#94a3b8" font-size="8" text-anchor="start">Event bus</text>
+</svg>
+</div>
+
+<style>
+.flow{margin:22px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
+.flow span{background:#0f172a;border:1px solid var(--line);border-radius:6px;padding:6px 10px;white-space:nowrap}
+.flow i{color:#475569;font-style:normal}
+.flow b{color:#a3e635;font-weight:600}
+h2{font-size:15px;margin:28px 0 10px;color:#f8fafc}
+</style>
+<h2>One P1, end to end</h2>
+<div class="flow">
+<span>P1 in ServiceNow / lab fault → OpsRamp API</span><i>→</i>
+<span>API pollers → NATS</span><i>→</i>
+<span>Coordinator: new MI, child or watch</span><i>→</i>
+<span>Triage → propose MI → human accepts</span><i>→</i>
+<span><b>Summary v1</b> → Comms cadence</span><i>→</i>
+<span>LOB + Runbook agents diagnose</span><i>→</i>
+<span>Tier-3 approval → Executor runbook</span><i>→</i>
+<span>Verify → resolve</span><i>→</i>
+<span><b>RCA</b> prelim → review → final</span><i>→</i>
+<span>PIR → problem tasks → memory</span>
+</div>
+
+<style>
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card h3{display:flex;gap:10px;align-items:center;margin:0 0 10px;font-size:13px;color:#f8fafc}
+.card h3 i{width:8px;height:8px;border-radius:50%;flex:none}
+.card ul{margin:0;padding:0;list-style:none;color:#cbd5e1;font-size:12px}
+.card li{padding:4px 0;border-top:1px solid #111a2e}
+.card li:first-child{border-top:0}
+.card em{color:var(--mute);font-style:normal}
+</style>
+<div class="cards">
+<div class="card"><h3><i style="background:#34d399"></i>Agents (12)</h3><ul>
+<li>MIM Commander: single SPOC, triage, next step</li>
+<li>ERP (SAP · Salesforce · CPI), Security, Network, Cloud</li>
+<li>Runbook agent: read-only diagnostics, selects the runbook</li>
+<li><b style="color:#a3e635">Summary agent</b>: versioned MI Summary (exec · full · handover · closure)</li>
+<li>Comms agent: phrases only the latest summary facts</li>
+<li><b style="color:#a3e635">RCA agent</b>: evidence timeline, 5-whys, fishbone, CAPA, human sign-off</li>
+<li>Scribe/PIR, Chat responder; <em>Executor is deterministic (no LLM)</em></li>
+</ul></div>
+<div class="card"><h3><i style="background:#fb7185"></i>Control and governance</h3><ul>
+<li>Tiers 0–3; Tier 3 needs approval + emergency CHG, never auto-approved</li>
+<li>Every tool call: ContextForge → OPA decision → audit ledger</li>
+<li>Only the Executor runs changes, after re-validation</li>
+<li>Sign-in: Microsoft Entra ID via Keycloak, or local accounts (break-glass)</li>
+<li>Approvals from MI Cockpit, Teams, MIM Workbench or A2A (one-time code)</li>
+<li>RCA and long-term memory written only after human review</li>
+<li>Presidio PII scrub; grounding check on every summary statement</li>
+</ul></div>
+<div class="card"><h3><i style="background:#22d3ee"></i>Models and resilience</h3><ul>
+<li>Laya (local, Apache 2.0): typed decisions in milliseconds, calibrated, with escalation</li>
+<li>Claude Haiku / Sonnet / Opus 5.5 by alias through your LiteLLM</li>
+<li>Qwen3 embeddings and reranker for grounding; weights pinned and git-pulled</li>
+<li>Prioritised load shedding and adaptive concurrency (Netflix, Uber patterns)</li>
+<li>Breakers, retry budgets, outbox, kill switches, automated chaos</li>
+<li>Reduced-intelligence mode: coordination continues if the LLM is down</li>
+</ul></div>
+<div class="card"><h3><i style="background:#fbbf24"></i>Prototype → production (2027)</h3><ul>
+<li>ServiceNow PDI → corporate instance <em>(same Table API)</em></li>
+<li>OpsRamp / SAP / Salesforce / CPI emulators → real tenants <em>(base URL + credentials)</em></li>
+<li>Teams webhooks → Teams bot with Graph</li>
+<li>Agent workers → AgentCore Runtime or EKS; Temporal stays</li>
+<li>ContextForge + OPA + Keycloak → AgentCore Gateway / Policy / Entra</li>
+<li>Redis / Postgres → ElastiCache / Aurora pgvector; NATS → EventBridge</li>
+</ul></div>
+</div>
+
+<style>
+footer{margin-top:22px;color:#64748b;font-size:11px;border-top:1px solid var(--line);padding-top:12px}
+</style>
+<footer>Blueprint files 00–11 · runs on one Linux host · scenarios: Email, Internet, SAP + Salesforce (hero) · real: ServiceNow PDI, Teams, Salesforce Trust API, your LiteLLM · emulated with real API paths: OpsRamp, SAP, SAP Integration Suite, Salesforce org, Graph mail</footer>
+</div>
+</body>
+</html>

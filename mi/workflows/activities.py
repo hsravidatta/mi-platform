@@ -1,0 +1,318 @@
+"""Temporal activities: all side effects (ServiceNow, Teams, agents, lab, DB) live here.
+Workflows stay deterministic and call these by name."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+from typing import Any
+
+import nats
+from temporalio import activity
+
+from mi import db, events
+from mi.agents import a2a_client, commander, runbook, summary
+from mi.clients import teams
+from mi.clients.opsramp import OpsRamp
+from mi.clients.servicenow import ServiceNow
+from mi.config import settings
+from mi.tools import registry
+
+log = logging.getLogger("mi.activities")
+
+
+def _sn() -> ServiceNow:
+    return ServiceNow()
+
+
+def _inc(number: str) -> dict:
+    return _sn().find_one("incident", f"number={number}") or {}
+
+
+def _upsert_incident(number: str, **fields: Any) -> None:
+    cols = ["number"] + list(fields)
+    vals = [number] + [db.j(v) if isinstance(v, (list, dict)) else v for v in fields.values()]
+    upd = ", ".join(f"{c}=EXCLUDED.{c}" for c in fields) + ", updated_at=now()"
+    db.q(f"INSERT INTO mi_incident ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
+         f"ON CONFLICT (number) DO UPDATE SET {upd}", tuple(vals))
+
+
+def _prio(value: Any) -> int:
+    s = str(value or "5").strip()
+    return int(s[0]) if s[:1].isdigit() else 5
+
+
+# ------------------------------------------------------------------ lifecycle
+@activity.defn(name="set_stage")
+def set_stage(number: str, stage: str, note: str = "") -> None:
+    db.q("UPDATE mi_incident SET stage=%s, updated_at=now() WHERE number=%s", (stage, number))
+    events.emit(number, "mi-commander", "state_change", f"Stage → {stage}" + (f": {note}" if note else ""),
+                payload={"stage": stage}, actor_type="system")
+
+
+@activity.defn(name="triage")
+def triage(number: str) -> dict:
+    inc = _inc(number)
+    _upsert_incident(number, sys_id=inc.get("sys_id"), title=inc.get("short_description"),
+                     priority=_prio(inc.get("priority")), mode="mi", service=inc.get("business_service"),
+                     ci=inc.get("cmdb_ci"), stage="QUALIFYING")
+    events.emit(number, "mi-commander", "state_change", "Stage → QUALIFYING: triage started", actor_type="system",
+                payload={"stage": "QUALIFYING"})
+    t = commander.triage(number)
+    _upsert_incident(number, impacted_cis=t["impacted_cis"], impacted_services=t["impacted_services"])
+    events.emit(number, "mi-commander", "triage", t["narrative"], evidence=t["evidence"],
+                payload={"lobs": t["lobs"], "impacted_services": t["impacted_services"], "alerts": len(t["alerts"]),
+                         "similar": t["similar"], "kb": t["kb"], "recommend_mi": t["recommend_mi"]})
+    _link_existing_children(number, t["impacted_cis"], t["impacted_services"])
+    return {k: t[k] for k in ("lobs", "recommend_mi", "impacted_cis", "impacted_services", "narrative", "evidence")} | {
+        "symptoms": " ".join([inc.get("short_description", "")] + [a["subject"] for a in t["alerts"][:6]])}
+
+
+def _link_existing_children(number: str, cis: list[str], services: list[str]) -> None:
+    sn = _sn()
+    for row in sn.query("incident", "active=true^parent_incidentISEMPTY", limit=200):
+        if row.get("number") == number or _prio(row.get("priority")) == 1:
+            continue
+        if row.get("cmdb_ci") in cis or row.get("business_service") in services:
+            link_child(number, row)
+
+
+def link_child(parent: str, row: dict) -> None:
+    sn = _sn()
+    sn.update("incident", row["sys_id"], {"parent_incident": parent,
+                                          "work_notes": f"[MI-AI] Linked as child of Major Incident {parent} (shared CI/service)."})
+    _upsert_incident(row["number"], sys_id=row["sys_id"], title=row.get("short_description"),
+                     priority=_prio(row.get("priority")), mode="child", parent=parent,
+                     service=row.get("business_service"), ci=row.get("cmdb_ci"), stage="CHILD")
+    events.emit(parent, "mi-coordinator", "child_linked",
+                f"{row['number']} (P{_prio(row.get('priority'))}) linked as child: {row.get('short_description')}",
+                evidence=[f"inc:{row['number']}"])
+
+
+@activity.defn(name="propose_mi")
+def propose_mi(number: str, narrative: str) -> None:
+    inc = _inc(number)
+    _sn().update("incident", inc["sys_id"], {"major_incident_state": "proposed",
+                                             "work_notes": f"[MI-AI] Proposed as Major Incident. {narrative}"})
+    events.emit(number, "mi-commander", "mi_proposed", "Proposed as Major Incident in ServiceNow (major_incident_state=proposed)")
+
+
+@activity.defn(name="declare_mi")
+def declare_mi(number: str, decided_by: str) -> None:
+    inc = _inc(number)
+    if str(inc.get("major_incident_state", "")).lower() != "accepted":
+        _sn().update("incident", inc["sys_id"], {"major_incident_state": "accepted"})
+    _sn().work_note("incident", inc["sys_id"], f"Major Incident declared (accepted by {decided_by}). War room opened.")
+    events.emit(number, "mi-commander", "mi_declared", f"Major Incident declared — accepted by {decided_by}")
+    row = db.q1("SELECT impacted_services FROM mi_incident WHERE number=%s", (number,)) or {}
+    teams.post(teams.card(f"🔴 Major Incident declared · {number}",
+                          [("Title", inc.get("short_description", "")),
+                           ("Services", ", ".join(row.get("impacted_services") or [])),
+                           ("Accepted by", decided_by)],
+                          actions=[("Open in MI Cockpit", f"{settings.public_base_url}/#inc={number}")]))
+
+
+@activity.defn(name="reject_mi")
+def reject_mi(number: str, decided_by: str) -> None:
+    inc = _inc(number)
+    _sn().update("incident", inc["sys_id"], {"major_incident_state": "rejected",
+                                             "work_notes": f"[MI-AI] Major Incident proposal rejected by {decided_by}."})
+    db.q("UPDATE mi_incident SET mode='watch', stage='REJECTED' WHERE number=%s", (number,))
+    events.emit(number, "mi-commander", "mi_rejected", f"Major Incident proposal rejected by {decided_by}")
+
+
+@activity.defn(name="summarize")
+def summarize(number: str, post_exec: bool = False) -> dict:
+    body = summary.save(number, summary.build(number))
+    events.emit(number, "agent-summary", "summary_updated",
+                f"Major Incident Summary v{body['version']}: {body['headline']}",
+                evidence=body["current_understanding"]["evidence"],
+                payload={"version": body["version"], "changed": body["changed_since_previous"]})
+    inc = _inc(number)
+    if inc:
+        _sn().work_note("incident", inc["sys_id"], f"MI Summary v{body['version']}: {body['exec']}")
+    if post_exec:
+        teams.post(teams.card(f"Exec update · {number} · v{body['version']}", text=body["exec"]), channel="exec")
+    return {"version": body["version"]}
+
+
+# ------------------------------------------------------------------ investigation
+@activity.defn(name="investigate_lob")
+def investigate_lob(lob: str, context: dict) -> dict:
+    number = context["number"]
+    try:
+        f = a2a_client.investigate(lob, context)
+    except Exception as exc:
+        f = {"lob": lob, "status": "inconclusive", "hypothesis": f"{lob} agent unavailable: {exc}", "confidence": 0.0,
+             "evidence": []}
+    events.emit(number, f"agent-{lob}", "finding", f"[{f['status'].replace('_', ' ')}] {f['hypothesis']}",
+                evidence=f.get("evidence", []), payload={"confidence": f.get("confidence"), "lob": lob, "via": "A2A"})
+    return f
+
+
+@activity.defn(name="run_runbook_agent")
+def run_runbook_agent(number: str, symptoms: str) -> dict:
+    r = runbook.run(number, symptoms)
+    for d in r.get("results", []):
+        events.emit(number, "agent-runbook", "diagnostic", f"{'✓' if d['positive'] else '·'} {d['name']}: {d['result']}",
+                    evidence=[f"{r['runbook_id']}:{d['id']}"], payload={"action": d["action"]})
+    events.emit(number, "agent-runbook", "runbook_match", r["diagnosis"], evidence=[r.get("runbook_id") or ""],
+                payload={"applies": r["applies"], "confidence": r["confidence"]})
+    return r
+
+
+@activity.defn(name="commander_merge")
+def commander_merge(number: str, findings: list[dict], rb: dict) -> dict:
+    m = commander.merge(findings, rb)
+    events.emit(number, "mi-commander", "hypothesis", m["hypothesis"], evidence=m["evidence"],
+                payload={"confidence": m["confidence"], "ruled_out": m["ruled_out"], "runbook": m["runbook"]})
+    return m
+
+
+# ------------------------------------------------------------------ approvals
+@activity.defn(name="create_approval")
+def create_approval(req: dict) -> None:
+    db.q("INSERT INTO mi_approval (id, incident, workflow_id, tier, title, why, blast_radius, rollback, change_number, step) "
+         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
+         (req["id"], req["incident"], req["workflow_id"], req["tier"], req["title"], req.get("why"),
+          req.get("blast_radius"), req.get("rollback"), req.get("change_number"), db.j(req.get("step") or {})))
+    events.emit(req["incident"], "mi-commander", "approval_requested",
+                f"Approval needed {req['id']} (Tier {req['tier']}): {req['title']}",
+                payload={"approval_id": req["id"], "tier": req["tier"], "change": req.get("change_number")})
+    link = f"{settings.public_base_url}/approvals/{req['id']}"
+    teams.post(teams.card(f"Approval needed · {req['id']} · Tier {req['tier']}",
+                          [("Incident", req["incident"]), ("Action", req["title"]), ("Why", req.get("why") or ""),
+                           ("Blast radius", req.get("blast_radius") or "—"), ("Rollback", req.get("rollback") or "—")]
+                          + ([("Change", req["change_number"])] if req.get("change_number") else []),
+                          actions=[("Approve", f"{link}?d=approve"), ("Reject", f"{link}?d=reject"),
+                                   ("Open in MI Cockpit", f"{settings.public_base_url}/#inc={req['incident']}")]))
+
+
+@activity.defn(name="escalate_approval")
+def escalate_approval(approval_id: str, level: int, to: str) -> None:
+    row = db.q1("UPDATE mi_approval SET escalation_level=%s WHERE id=%s RETURNING incident, title", (level, approval_id))
+    if row:
+        events.emit(row["incident"], "mi-commander", "approval_escalated",
+                    f"{approval_id} not decided in time → escalated to {to}", actor_type="system")
+        teams.post(teams.card(f"⏰ Escalation: {approval_id} still pending", text=f"{row['title']} — escalated to {to}"))
+
+
+@activity.defn(name="record_decision")
+def record_decision(approval_id: str, decision: dict) -> None:
+    row = db.q1("UPDATE mi_approval SET status=%s, decided_by=%s, reason=%s, decided_at=now() WHERE id=%s RETURNING incident",
+                ("approved" if decision["decision"] == "approve" else "rejected", decision.get("by"),
+                 decision.get("reason"), approval_id))
+    if row:
+        events.emit(row["incident"], decision.get("by", "human"), "approval_decided",
+                    f"{approval_id} {decision['decision']}d by {decision.get('by')}" +
+                    (f" ({decision.get('reason')})" if decision.get("reason") else ""), actor_type="human")
+
+
+# ------------------------------------------------------------------ remediation
+@activity.defn(name="create_emergency_change")
+def create_emergency_change(number: str, step: dict) -> str:
+    chg = _sn().emergency_change({"short_description": f"[{number}] {step['name']}",
+                                  "description": f"Emergency change raised by the MI platform for {number}: {step['name']} "
+                                                 f"(runbook action {step['action']}).",
+                                  "cmdb_ci": "sap-job-zbill-monthend", "justification": "Major Incident remediation"})
+    events.emit(number, "mi-commander", "change_created", f"Emergency change {chg.get('number')} raised for: {step['name']}",
+                evidence=[f"chg:{chg.get('number')}"])
+    return str(chg.get("number"))
+
+
+@activity.defn(name="execute_step")
+def execute_step(number: str, step: dict, approval_id: str | None) -> dict:
+    if step["tier"] >= 2:
+        row = db.q1("SELECT status FROM mi_approval WHERE id=%s", (approval_id,)) if approval_id else None
+        if not row or row["status"] != "approved":
+            events.emit(number, "svc-executor", "policy_denied", f"Refused {step['action']}: no approved action record",
+                        actor_type="system")
+            raise RuntimeError("execution refused: no approval")
+    params = dict(step.get("params") or {}, approval_id=approval_id)
+    out = registry.call("svc-executor", step["action"], params, incident=number)
+    events.emit(number, "svc-executor", "action_executed", f"{step['id']} {step['name']} → {json.dumps(out)[:160]}",
+                evidence=[f"approval:{approval_id}"] if approval_id else [], payload={"action": step["action"], "result": out})
+    return out
+
+
+_OPS = {">": lambda a, b: a > b, ">=": lambda a, b: a >= b, "<": lambda a, b: a < b, "<=": lambda a, b: a <= b,
+        "==": lambda a, b: a == b}
+
+
+@activity.defn(name="verify")
+def verify(number: str, runbook_id: str) -> dict:
+    from mi import knowledge
+    doc = knowledge.get(runbook_id) or {}
+    checks = []
+    for v in doc.get("verify", []):
+        out = registry.call("svc-executor", v["action"], {}, incident=number)
+        val = out.get(v["field"])
+        ok = val is not None and _OPS[v["op"]](val, v["value"])
+        checks.append({"name": v["name"], "value": val, "target": f"{v['op']} {v['value']}", "ok": ok})
+    passed = bool(checks) and all(c["ok"] for c in checks)
+    events.emit(number, "svc-executor", "verify", ("All checks passed: " if passed else "Waiting for recovery: ")
+                + "; ".join(f"{c['name']} {c['value']} ({'ok' if c['ok'] else c['target']})" for c in checks),
+                payload={"passed": passed, "checks": checks})
+    return {"passed": passed, "checks": checks}
+
+
+@activity.defn(name="resolve")
+def resolve(number: str, hypothesis: str) -> None:
+    sn = _sn()
+    inc = _inc(number)
+    sn.update("incident", inc["sys_id"], {"state": "6", "close_code": "Solved (Permanently)",
+                                          "close_notes": f"Resolved by MI platform. Cause: {hypothesis}",
+                                          "work_notes": "[MI-AI] Service restored and verified. Resolving incident and children."})
+    for child in db.q("SELECT number, sys_id FROM mi_incident WHERE parent=%s", (number,)):
+        sn.update("incident", child["sys_id"], {"state": "6", "close_code": "Solved (Permanently)",
+                                                "close_notes": f"Resolved with parent Major Incident {number}."})
+    db.q("UPDATE mi_incident SET stage='RESOLVED' WHERE number=%s OR parent=%s", (number, number))
+    events.emit(number, "mi-commander", "resolved", f"Incident resolved in ServiceNow; children closed. Cause: {hypothesis}")
+    teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis))
+
+
+@activity.defn(name="record_event")
+def record_event(number: str, actor: str, kind: str, text: str) -> None:
+    events.emit(number, actor, kind, text, actor_type="system")
+
+
+# ------------------------------------------------------------------ pollers (API pull, watermark kept in workflow)
+async def _publish(subject: str, items: list[dict]) -> None:
+    if not items:
+        return
+    nc = await nats.connect(settings.nats_url)
+    try:
+        js = nc.jetstream()
+        for it in items:
+            await js.publish(subject, json.dumps(it, default=str).encode())
+    finally:
+        await nc.close()
+
+
+@activity.defn(name="poll_itsm")
+async def poll_itsm(watermark: str) -> str:
+    sn = _sn()
+    rows, offset = [], 0
+    while True:
+        page = sn.query("incident", f"sys_updated_on>={watermark}^ORDERBYsys_updated_on", limit=100, offset=offset)
+        rows += page
+        if len(page) < 100:
+            break
+        offset += 100
+    await _publish("events.itsm", rows)
+    return max([watermark] + [str(r.get("sys_updated_on", "")) for r in rows])
+
+
+@activity.defn(name="poll_opsramp")
+async def poll_opsramp(watermark: str) -> str:
+    res = OpsRamp().search(f"startDate:{watermark}")["results"]
+    await _publish("events.alerts", res)
+    if not res:
+        return watermark
+    latest = max(r["updatedTime"] for r in res)
+    return dt.datetime.fromisoformat(latest).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")
+
+
+ALL = [set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
+       commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
+       verify, resolve, record_event, poll_itsm, poll_opsramp]

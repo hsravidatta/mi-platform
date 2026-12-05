@@ -1,0 +1,143 @@
+"""ServiceNow emulator: Table API + Change Management emergency endpoint (subset).
+
+Paths and payloads follow the real API so the same connector works against a PDI.
+Run: uvicorn mi.mocks.servicenow_app:app --port 8100
+"""
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+
+from mi import db
+from mi.mocks import snow_query
+
+app = FastAPI(title="ServiceNow emulator (Table API subset)")
+
+PREFIX = {"incident": "INC", "change_request": "CHG", "problem": "PRB", "problem_task": "PTASK", "kb_knowledge": "KB"}
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _next_number(table: str) -> str:
+    row = db.q1("INSERT INTO snow_counter (tbl, n) VALUES (%s, 10000) ON CONFLICT (tbl) "
+                "DO UPDATE SET n = snow_counter.n + 1 RETURNING n", (table,))
+    return f"{PREFIX[table]}{row['n']:07d}"
+
+
+def _rows(table: str) -> list[dict]:
+    return [r["data"] for r in db.q("SELECT data FROM snow_record WHERE tbl=%s", (table,))]
+
+
+def _save(table: str, rec: dict) -> None:
+    db.q("INSERT INTO snow_record (tbl, sys_id, data) VALUES (%s,%s,%s) "
+         "ON CONFLICT (tbl, sys_id) DO UPDATE SET data=EXCLUDED.data", (table, rec["sys_id"], db.j(rec)))
+
+
+def _journal(table: str, sys_id: str, element: str, value: str, user: str) -> None:
+    j = {"sys_id": uuid.uuid4().hex, "element_id": sys_id, "name": table, "element": element,
+         "value": value, "sys_created_on": _now(), "sys_created_by": user}
+    _save("sys_journal_field", j)
+
+
+def _apply_fields(table: str, rec: dict, data: dict, user: str) -> dict:
+    for k, v in data.items():
+        if k in ("work_notes", "comments"):
+            if v:
+                _journal(table, rec["sys_id"], k, str(v), user)
+            continue
+        rec[k] = v
+    if table == "incident" and ("impact" in data or "urgency" in data):
+        rec["priority"] = snow_query.priority(rec.get("impact"), rec.get("urgency"))
+    if table == "incident" and str(rec.get("state")) in ("6", "7"):
+        rec["active"] = "false"
+        rec.setdefault("resolved_at", _now())
+    rec["sys_updated_on"] = _now()
+    rec["sys_updated_by"] = user
+    return rec
+
+
+def _user(request: Request) -> str:
+    import base64
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("basic "):
+        try:
+            return base64.b64decode(auth[6:]).decode().split(":")[0]
+        except Exception:
+            pass
+    return "admin"
+
+
+def _fields(rec: dict, fields: str | None) -> dict:
+    if not fields:
+        return rec
+    keep = [f.strip() for f in fields.split(",")]
+    return {k: rec.get(k, "") for k in keep}
+
+
+@app.get("/api/now/table/{table}")
+def list_records(table: str, sysparm_query: str = "", sysparm_limit: int = 100, sysparm_offset: int = 0,
+                 sysparm_fields: str | None = None) -> dict[str, Any]:
+    rows = snow_query.apply(_rows(table), sysparm_query)
+    page = rows[sysparm_offset: sysparm_offset + sysparm_limit]
+    return {"result": [_fields(r, sysparm_fields) for r in page]}
+
+
+@app.get("/api/now/table/{table}/{sys_id}")
+def get_record(table: str, sys_id: str) -> dict:
+    row = db.q1("SELECT data FROM snow_record WHERE tbl=%s AND sys_id=%s", (table, sys_id))
+    if not row:
+        raise HTTPException(404, {"error": {"message": "No Record found"}})
+    return {"result": row["data"]}
+
+
+@app.post("/api/now/table/{table}", status_code=201)
+async def create_record(table: str, request: Request) -> dict:
+    data = await request.json()
+    user = _user(request)
+    rec: dict[str, Any] = {"sys_id": data.pop("sys_id", None) or uuid.uuid4().hex,
+                           "sys_created_on": data.pop("sys_created_on", None) or _now(), "sys_created_by": user}
+    if table in PREFIX:
+        rec["number"] = data.pop("number", None) or _next_number(table)
+    if table == "incident":
+        rec.update({"state": "1", "active": "true", "impact": "3", "urgency": "3", "major_incident_state": ""})
+    rec = _apply_fields(table, rec, data, user)
+    _save(table, rec)
+    return {"result": rec}
+
+
+@app.patch("/api/now/table/{table}/{sys_id}")
+@app.put("/api/now/table/{table}/{sys_id}")
+async def update_record(table: str, sys_id: str, request: Request) -> dict:
+    row = db.q1("SELECT data FROM snow_record WHERE tbl=%s AND sys_id=%s", (table, sys_id))
+    if not row:
+        raise HTTPException(404, {"error": {"message": "No Record found"}})
+    rec = _apply_fields(table, row["data"], await request.json(), _user(request))
+    _save(table, rec)
+    return {"result": rec}
+
+
+@app.post("/api/sn_chg_rest/change/emergency")
+async def emergency_change(request: Request) -> dict:
+    data = await request.json()
+    user = _user(request)
+    rec = {"sys_id": uuid.uuid4().hex, "number": _next_number("change_request"), "type": "emergency",
+           "state": "-1", "sys_created_on": _now(), "sys_created_by": user}
+    rec = _apply_fields("change_request", rec, data, user)
+    _save("change_request", rec)
+    # The real Change Management API returns {field: {value, display_value}}
+    return {"result": {k: {"value": v, "display_value": v} for k, v in rec.items()}}
+
+
+@app.get("/healthz")
+def health() -> dict:
+    return {"ok": True, "emulates": "ServiceNow Table API"}
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    db.init_schema()

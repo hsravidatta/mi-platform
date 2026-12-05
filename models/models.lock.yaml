@@ -1,0 +1,17 @@
+# Pinned local models (docs/10 §2.5). Pin each revision to a commit SHA before `make models`. Milestone 2.
+models:
+  - alias: mi-decide-base
+    repo: convaiinnovations/laya-typed-decisions
+    dir: laya-typed-decisions
+    revision: <pin-commit-sha>
+    license: Apache-2.0
+  - alias: mi-embed
+    repo: Qwen/Qwen3-Embedding-0.6B
+    dir: qwen3-embedding-0.6b
+    revision: <pin-commit-sha>
+    license: Apache-2.0
+  - alias: mi-rerank
+    repo: Qwen/Qwen3-Reranker-0.6B
+    dir: qwen3-reranker-0.6b
+    revision: <pin-commit-sha>
+    license: Apache-2.0

@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MI Cockpit</title>
+<style>
+:root{--bg:#0b1222;--panel:#111a2e;--line:#1e293b;--ink:#e2e8f0;--mute:#94a3b8;--agent:#34d399;--human:#22d3ee;--sys:#94a3b8;--warn:#fbbf24;--bad:#fb7185;--new:#a3e635}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);background:#0e1628;position:sticky;top:0;z-index:2}
+h1{font-size:17px;margin:0 12px 0 0}
+.steps{display:flex;flex-wrap:wrap;gap:4px}
+.steps span{font-size:11px;padding:3px 7px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
+.steps span.on{background:#14532d;border-color:var(--agent);color:#dcfce7}
+.steps span.done{color:#86efac;border-color:#166534}
+.sp{flex:1}
+button{font:inherit;border-radius:8px;border:1px solid var(--line);background:#1e293b;color:var(--ink);padding:7px 12px;cursor:pointer}
+button.pri{background:#22d3ee;color:#04202a;border:0;font-weight:600}
+button.ok{background:#34d399;color:#05261a;border:0;font-weight:600}
+button.no{background:#fb7185;color:#3b0a14;border:0;font-weight:600}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+main{display:grid;grid-template-columns:300px minmax(0,1fr) 380px;gap:14px;padding:14px 18px}
+@media(max-width:1100px){main{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.panel h2{font-size:13px;margin:0 0 8px;color:#f8fafc;display:flex;justify-content:space-between;align-items:center}
+.muted{color:var(--mute);font-size:12px}
+.inc{padding:8px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:4px}
+.inc:hover,.inc.sel{border-color:#334155;background:#0f1a30}
+.tag{font-size:10px;padding:1px 6px;border-radius:4px;border:1px solid;margin-right:4px;white-space:nowrap}
+.t-mi{color:var(--bad);border-color:var(--bad)}.t-child{color:var(--mute);border-color:#475569}.t-watch{color:var(--warn);border-color:var(--warn)}
+.kv{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:13px}.kv b{font-weight:600;text-align:right}
+.ev{display:grid;grid-template-columns:62px 1fr;gap:8px;padding:8px 0;border-top:1px solid #16213a}
+.ev:first-child{border-top:0}
+.ev time{color:var(--mute);font-size:11px;font-variant-numeric:tabular-nums}
+.who{font-size:11px;font-weight:600}
+.a-agent{color:var(--agent)}.a-human{color:var(--human)}.a-system{color:var(--sys)}
+.kind{font-size:10px;color:var(--mute);margin-left:6px;text-transform:lowercase}
+.chips{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
+.chip{font-size:10px;background:#0b1222;border:1px solid #334155;border-radius:4px;padding:1px 5px;color:#cbd5e1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-hypothesis .txt{color:#fde68a}.k-finding .txt{color:#d1fae5}.k-policy_denied .txt{color:var(--bad)}.k-resolved .txt{color:#86efac;font-weight:600}
+#timeline{max-height:calc(100vh - 150px);overflow:auto}
+.appr{border:1px solid #334155;border-radius:10px;padding:10px;margin-bottom:8px}
+.appr .t{font-weight:600}.appr .row{display:flex;gap:8px;margin-top:8px}
+.tier3{border-color:var(--bad)}
+.sum p{margin:4px 0}.sum .head{font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:11.5px}td{padding:3px 4px;border-top:1px solid #16213a;vertical-align:top}
+.deny{color:var(--bad)}.allow{color:var(--agent)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>MI Cockpit</h1>
+  <div class="steps" id="steps"></div>
+  <span class="sp"></span>
+  <span class="muted" id="who"></span>
+  <button class="pri" id="start" hidden>Start S3 (SAP + Salesforce)</button>
+  <button id="reset" hidden>Reset demo</button>
+  <a href="/logout" style="color:var(--mute);font-size:12px">Sign out</a>
+</header>
+<main>
+  <section>
+    <div class="panel"><h2>Incidents <span class="muted" id="count"></span></h2><div id="incidents" class="muted">No incidents yet. Start the scenario.</div></div>
+    <div class="panel"><h2>Lab health (same host)</h2><div class="kv" id="lab"></div></div>
+  </section>
+  <section>
+    <div class="panel"><h2><span id="tl-title">Timeline · all events</span><span class="muted">live</span></h2><div id="timeline"></div></div>
+  </section>
+  <section>
+    <div class="panel"><h2>Approvals <span class="muted" id="acount"></span></h2><div id="approvals" class="muted">None pending.</div></div>
+    <div class="panel sum"><h2>Major Incident Summary <span class="muted" id="sumv"></span></h2><div id="summary" class="muted">Select a major incident.</div></div>
+    <div class="panel"><h2>Governance · tool calls</h2><table id="tools"></table></div>
+    <div class="panel"><h2>API activity (real endpoint names)</h2><table id="apis"></table></div>
+  </section>
+</main>
+<script>
+{
+const STAGES=["DETECTED","QUALIFYING","DECLARED","INVESTIGATING","MITIGATING","MONITORING","RESOLVED"];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let me=null, sel=null, lastEvents=[];
+const $=id=>document.getElementById(id);
+async function j(url,opt){const r=await fetch(url,opt);if(r.status===401){location.href="/login";throw new Error("auth")}return r.json()}
+function fmt(ts){return new Date(ts).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})}
+
+function renderSteps(stage){
+  const i=STAGES.indexOf(stage);
+  $("steps").innerHTML=STAGES.map((s,k)=>`<span class="${k===i?"on":k<i?"done":""}">${s.toLowerCase()}</span>`).join("");
+}
+function evHtml(e){
+  const ev=(e.evidence||[]).slice(0,6).map(x=>`<span class="chip" title="${esc(x)}">${esc(x)}</span>`).join("");
+  const conf=e.payload&&e.payload.confidence!=null?` <span class="chip">confidence ${esc(e.payload.confidence)}</span>`:"";
+  return `<div class="ev k-${esc(e.kind)}"><time>${fmt(e.ts)}</time><div><span class="who a-${esc(e.actor_type)}">${esc(e.actor)}</span><span class="kind">${esc(e.kind)}${e.incident?" · "+esc(e.incident):""}</span>
+  <div class="txt">${esc(e.summary)}</div>${ev||conf?`<div class="chips">${ev}${conf}</div>`:""}</div></div>`;
+}
+function renderTimeline(){
+  const list=sel?lastEvents.filter(e=>e.incident===sel||(e.payload&&e.payload.parent===sel)):lastEvents;
+  $("timeline").innerHTML=list.slice(-400).map(evHtml).join("")||'<div class="muted">Waiting for events…</div>';
+  $("timeline").scrollTop=$("timeline").scrollHeight;
+}
+async function loadEvents(){
+  lastEvents=sel?await j(`/api/events?incident=${encodeURIComponent(sel)}`):await j("/api/events");
+  renderTimeline();
+}
+async function loadIncidents(){
+  const rows=await j("/api/incidents");
+  $("count").textContent=rows.length?rows.length:"";
+  if(!rows.length){$("incidents").innerHTML="No incidents yet. Start the scenario.";return}
+  if(!sel){const mi=rows.find(r=>r.mode==="mi");if(mi){sel=mi.number;$("tl-title").textContent="Timeline · "+sel;loadEvents()}}
+  $("incidents").innerHTML=rows.map(r=>`<div class="inc ${r.number===sel?"sel":""}" data-n="${esc(r.number)}">
+    <span class="tag t-${esc(r.mode)}">${r.mode==="mi"?"MI":esc(r.mode)}</span><b>${esc(r.number)}</b> <span class="muted">P${esc(r.priority)} · ${esc((r.stage||"").toLowerCase())}</span>
+    <div class="muted">${esc(r.title)}${r.parent?" · child of "+esc(r.parent):""}</div></div>`).join("");
+  const cur=rows.find(r=>r.number===sel);
+  if(cur&&cur.mode==="mi")renderSteps(cur.stage);
+}
+$("incidents").addEventListener("click",e=>{const d=e.target.closest(".inc");if(!d)return;sel=d.dataset.n;$("tl-title").textContent="Timeline · "+sel;loadEvents();loadIncidents();loadSummary()});
+
+async function loadApprovals(){
+  const rows=await j("/api/approvals");
+  $("acount").textContent=rows.length?rows.length+" pending":"";
+  $("approvals").innerHTML=rows.length?rows.map(a=>`<div class="appr ${a.tier>=3?"tier3":""}"><div class="t">${esc(a.id)} · Tier ${esc(a.tier)}</div>
+    <div>${esc(a.title)}</div><div class="muted">${esc(a.why||"")}</div>
+    ${a.change_number?`<div class="muted">Emergency change: ${esc(a.change_number)}</div>`:""}
+    ${a.escalation_level?`<div style="color:var(--warn);font-size:12px">Escalation level ${esc(a.escalation_level)}</div>`:""}
+    <div class="row"><button class="ok" data-a="${esc(a.id)}" data-d="approve">Approve</button><button class="no" data-a="${esc(a.id)}" data-d="reject">Reject</button></div></div>`).join(""):"None pending.";
+}
+$("approvals").addEventListener("click",async e=>{
+  const b=e.target.closest("button[data-a]");if(!b)return;b.disabled=true;
+  const r=await fetch(`/api/approvals/${encodeURIComponent(b.dataset.a)}/decision`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({decision:b.dataset.d})});
+  if(!r.ok){const t=await r.json();b.disabled=false;b.textContent=t.detail||"Not allowed"}else loadApprovals();
+});
+
+async function loadSummary(){
+  if(!sel){return}
+  const s=await j(`/api/incidents/${encodeURIComponent(sel)}/summary`);
+  if(!s.version){$("summary").innerHTML="No summary yet.";$("sumv").textContent="";return}
+  $("sumv").textContent="v"+s.version;
+  const imp=s.business_impact||{};
+  $("summary").innerHTML=`<p class="head">${esc(s.headline)}</p><p>${esc(s.exec)}</p>
+   <div class="kv"><span>Stage</span><b>${esc(s.stage)}</b><span>ETA</span><b>${esc(s.eta)}</b>
+   <span>Linked user incidents</span><b>${esc(imp.child_incidents??"—")}</b><span>Salesforce orders queued</span><b>${esc(imp.salesforce_orders_queued??"—")}</b>
+   <span>SAP order success</span><b>${imp.sap_order_success_pct!=null?esc(imp.sap_order_success_pct)+"%":"—"}</b></div>
+   <p class="muted">Understanding: ${esc(s.current_understanding&&s.current_understanding.text)}</p>
+   ${(s.changed_since_previous||[]).length?`<p class="muted">Changed since previous: ${esc(s.changed_since_previous.join("; "))}</p>`:""}`;
+}
+async function loadLab(){
+  try{const l=await j("/api/lab/status");const s=l.sap||{},f=l["salesforce+cpi"]||{};
+  const ok=s.odata_success_ratio_60s>=0.95;
+  $("lab").innerHTML=`<span><i class="dot" style="background:${ok?"#34d399":"#fb7185"}"></i>SAP order success (60 s)</span><b>${Math.round((s.odata_success_ratio_60s||0)*100)}%</b>
+   <span>Dialog WPs busy</span><b>${esc(s.dialog_wp_busy)}/20</b><span>VBAK locks</span><b>${esc(s.vbak_locks)}</b>
+   <span>ZBILL_MONTHEND</span><b>${esc(s.job&&s.job.status)} · ${esc(s.job&&s.job.parallel_tasks)} tasks</b>
+   <span>Salesforce orders not in SAP</span><b>${esc(f.unsynced_orders)}</b><span>CPI failures (60 s)</span><b>${esc(f.failed_messages_60s)}</b>`;}catch(e){}
+}
+async function loadGov(){
+  const t=await j("/api/governance/tool-calls");
+  $("tools").innerHTML=t.slice(0,12).map(r=>`<tr><td>${esc(r.agent)}</td><td>${esc(r.tool)}</td><td class="${r.allowed?"allow":"deny"}">${r.allowed?"allow":"deny"}</td></tr>`).join("");
+  const a=await j("/api/integrations/api-calls");
+  $("apis").innerHTML=a.slice(0,12).map(r=>`<tr><td>${esc(r.connector)}</td><td>${esc(r.method)} ${esc(r.path)}</td><td>${esc(r.status??"")}</td></tr>`).join("");
+}
+$("start").onclick=async()=>{$("start").disabled=true;await fetch("/api/demo/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scenario:"S3"})});setTimeout(()=>$("start").disabled=false,5000)};
+$("reset").onclick=async()=>{if(!confirmReset())return;await fetch("/api/demo/reset",{method:"POST"});sel=null;lastEvents=[];renderTimeline();refresh()};
+function confirmReset(){$("reset").textContent=$("reset").textContent==="Click again to reset"?"Reset demo":"Click again to reset";return $("reset").textContent==="Reset demo"}
+
+function refresh(){loadIncidents();loadApprovals();loadSummary();loadLab();loadGov()}
+(async()=>{
+  me=await j("/api/me");
+  $("who").textContent=`${me.name} · ${me.role} · ${me.auth}`;
+  if(me.role==="mim_manager"){$("start").hidden=false;$("reset").hidden=false}
+  renderSteps("");
+  await loadEvents();refresh();
+  const es=new EventSource("/stream");
+  es.onmessage=m=>{const e=JSON.parse(m.data);if(!sel||e.incident===sel||!e.incident){lastEvents.push(e);renderTimeline()}
+    if(["approval_requested","approval_decided","state_change","child_linked","summary_updated","intake","resolved"].includes(e.kind))refresh()};
+  setInterval(refresh,4000);
+})();
+}
+</script>
+</body>
+</html>

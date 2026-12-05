@@ -1,0 +1,315 @@
+"""MI API + MI Cockpit (lite).
+
+Sign-in: local accounts (COCKPIT_USERS). Microsoft Entra ID via Keycloak arrives in milestone 3 (docs/05 §2);
+the login page already shows the switch, driven by AUTH_ENTRA_ENABLED.
+Run: uvicorn mi.api.app:app --port 8000
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import html
+import json
+import re
+from pathlib import Path
+
+import redis.asyncio as aioredis
+from fastapi import Body, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from starlette.middleware.sessions import SessionMiddleware
+from temporalio.client import Client
+
+from mi import db, events
+from mi.config import settings
+from mi.tools import registry
+
+app = FastAPI(title="MI platform API")
+app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax")
+STATIC = Path(__file__).parent / "static"
+_temporal: Client | None = None
+_tasks: set[asyncio.Task] = set()
+CAN_APPROVE = {"mim_manager": 3, "lob_engineer": 2}
+
+
+async def temporal() -> Client:
+    global _temporal
+    if _temporal is None:
+        _temporal = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
+    return _temporal
+
+
+def user(request: Request) -> dict | None:
+    return request.session.get("user")
+
+
+def need_user(request: Request) -> dict:
+    u = user(request)
+    if not u:
+        raise HTTPException(401, "login required")
+    return u
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    db.init_schema()
+
+
+# ------------------------------------------------------------------ sign-in (local; Entra via Keycloak in M3)
+LOGIN = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MI Cockpit sign-in</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1222;color:#e2e8f0;font:15px/1.5 system-ui,sans-serif}
+form{background:#111a2e;border:1px solid #1e293b;border-radius:12px;padding:28px;width:min(360px,92vw)}
+h1{font-size:20px;margin:0 0 4px}p{color:#94a3b8;margin:0 0 18px;font-size:13px}
+label{display:block;font-size:13px;margin:10px 0 4px}input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#0b1222;color:#e2e8f0;font-size:16px}
+button{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;background:#22d3ee;color:#04202a;font-weight:600;font-size:15px;cursor:pointer}
+.ms{background:#1e293b;color:#e2e8f0;margin-top:10px}.ms[disabled]{opacity:.45;cursor:not-allowed}.err{color:#fb7185;font-size:13px}
+</style></head><body><form method="post" action="/login"><h1>MI Cockpit</h1><p>Northwind Global · AI-led Major Incident Management</p>
+%ERR%<label for="u">Username</label><input id="u" name="username" autocomplete="username" required>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<input type="hidden" name="next" value="%NEXT%"><button type="submit">Sign in with a local account</button>
+<button class="ms" type="button" %MS%>Sign in with Microsoft (Entra ID)</button>
+<p style="margin-top:14px">Demo users are set in COCKPIT_USERS. Entra ID sign-in via Keycloak is enabled with AUTH_ENTRA_ENABLED (milestone 3).</p>
+</form></body></html>"""
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(next: str = "/", err: str = "") -> str:
+    ms = "" if settings.auth_entra_enabled else "disabled title='Enable AUTH_ENTRA_ENABLED (milestone 3)'"
+    return (LOGIN.replace("%ERR%", f"<div class='err'>{html.escape(err)}</div>" if err else "")
+            .replace("%NEXT%", html.escape(next)).replace("%MS%", ms))
+
+
+@app.post("/login")
+async def login(request: Request):
+    form = await request.form()
+    users = settings.users()
+    name, pw, nxt = str(form.get("username", "")), str(form.get("password", "")), str(form.get("next") or "/")
+    if name in users and hmac.compare_digest(users[name][0], pw):
+        request.session["user"] = {"name": name, "role": users[name][1], "auth": "local"}
+        return RedirectResponse(nxt if nxt.startswith("/") else "/", 303)
+    return RedirectResponse(f"/login?err=Invalid+username+or+password&next={nxt}", 303)
+
+
+@app.get("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", 303)
+
+
+@app.get("/")
+def cockpit(request: Request):
+    if not user(request):
+        return RedirectResponse("/login", 303)
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/me")
+def me(request: Request) -> dict:
+    return need_user(request)
+
+
+# ------------------------------------------------------------------ incidents, timeline, summaries
+@app.get("/api/incidents")
+def incidents(request: Request) -> list[dict]:
+    need_user(request)
+    return db.q("SELECT number, title, priority, mode, parent, stage, service, impacted_services, created_at "
+                "FROM mi_incident ORDER BY (mode='mi') DESC, created_at DESC LIMIT 50")
+
+
+@app.get("/api/events")
+def all_events(request: Request, after: int = 0, incident: str | None = None) -> list[dict]:
+    need_user(request)
+    if incident:
+        return events.timeline(incident, after)
+    return db.q("SELECT * FROM mi_event WHERE id>%s ORDER BY id DESC LIMIT 300", (after,))[::-1]
+
+
+@app.get("/api/incidents/{number}/summary")
+def get_summary(number: str, request: Request) -> dict:
+    need_user(request)
+    row = db.q1("SELECT body FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (number,))
+    return row["body"] if row else {}
+
+
+@app.post("/api/incidents/{number}/command")
+async def command(number: str, request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    if u["role"] != "mim_manager":
+        raise HTTPException(403, "MIM manager only")
+    await (await temporal()).get_workflow_handle(f"mi-{number}").signal("command", {"command": body.get("command")})
+    events.emit(number, u["name"], "override", f"Command '{body.get('command')}' by {u['name']}", actor_type="human")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ approvals
+@app.get("/api/approvals")
+def approvals(request: Request, status: str = "pending") -> list[dict]:
+    need_user(request)
+    return db.q("SELECT * FROM mi_approval WHERE status=%s ORDER BY created_at", (status,))
+
+
+async def _decide(approval_id: str, decision: str, by: str, role: str, reason: str = "") -> dict:
+    row = db.q1("SELECT * FROM mi_approval WHERE id=%s", (approval_id,))
+    if not row:
+        raise HTTPException(404, "approval not found")
+    if row["status"] != "pending":
+        return {"ok": False, "status": row["status"], "decided_by": row["decided_by"]}
+    if CAN_APPROVE.get(role, 0) < row["tier"]:
+        raise HTTPException(403, f"role {role} cannot decide Tier {row['tier']} actions")
+    await (await temporal()).get_workflow_handle(row["workflow_id"]).signal(
+        "decide", {"decision": decision, "by": by, "reason": reason})
+    return {"ok": True}
+
+
+@app.post("/api/approvals/{approval_id}/decision")
+async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    if body.get("decision") not in ("approve", "reject"):
+        raise HTTPException(400, "decision must be approve or reject")
+    return await _decide(approval_id, body["decision"], f"{u['name']} ({u['auth']})", u["role"], body.get("reason", ""))
+
+
+@app.get("/approvals/{approval_id}", response_class=HTMLResponse)
+def approval_page(approval_id: str, request: Request, d: str = "approve"):
+    if not user(request):
+        return RedirectResponse(f"/login?next=/approvals/{approval_id}?d={d}", 303)
+    row = db.q1("SELECT * FROM mi_approval WHERE id=%s", (approval_id,))
+    if not row:
+        raise HTTPException(404, "approval not found")
+    e = html.escape
+    dec = "approve" if d == "approve" else "reject"
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Approval {e(approval_id)}</title><style>body{{background:#0b1222;color:#e2e8f0;font:15px/1.6 system-ui;display:grid;place-items:center;min-height:100vh;margin:0}}
+.c{{background:#111a2e;border:1px solid #1e293b;border-radius:12px;padding:24px;width:min(520px,92vw)}}dt{{color:#94a3b8;font-size:12px}}dd{{margin:0 0 10px}}
+button{{padding:11px 16px;border:0;border-radius:8px;font-weight:600;cursor:pointer;margin-right:8px;font-size:15px}}.a{{background:#34d399;color:#05261a}}.r{{background:#fb7185;color:#3b0a14}}</style></head>
+<body><div class="c"><h2 style="margin-top:0">{e(row['id'])} · Tier {row['tier']}</h2><dl>
+<dt>Incident</dt><dd>{e(row['incident'])}</dd><dt>Action</dt><dd>{e(row['title'])}</dd><dt>Why</dt><dd>{e(row['why'] or '')}</dd>
+<dt>Blast radius</dt><dd>{e(row['blast_radius'] or '—')}</dd><dt>Rollback</dt><dd>{e(row['rollback'] or '—')}</dd>
+<dt>Change</dt><dd>{e(row['change_number'] or '—')}</dd><dt>Status</dt><dd id="s">{e(row['status'])}</dd></dl>
+<button class="{'a' if dec == 'approve' else 'r'}" id="go">Confirm: {dec}</button><a href="/" style="color:#22d3ee">Open MI Cockpit</a>
+<script>document.getElementById('go').onclick=async()=>{{const r=await fetch('/api/approvals/{e(approval_id)}/decision',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{decision:'{dec}'}})}});
+const j=await r.json();document.getElementById('s').textContent=r.ok?(j.ok?'Decision recorded · workflow resumed':'Already '+j.status):(j.detail||'error');}}</script></div></body></html>"""
+
+
+# ------------------------------------------------------------------ live stream (SSE)
+@app.get("/stream")
+async def stream(request: Request):
+    need_user(request)
+
+    async def gen():
+        r = aioredis.from_url(settings.redis_url, decode_responses=True)
+        ps = r.pubsub()
+        await ps.subscribe(events.CHANNEL)
+        try:
+            yield "retry: 2000\n\n"
+            while not await request.is_disconnected():
+                msg = await ps.get_message(ignore_subscribe_messages=True, timeout=15)
+                yield f"data: {msg['data']}\n\n" if msg else ": keep-alive\n\n"
+        finally:
+            await ps.unsubscribe(events.CHANNEL)
+            await r.aclose()
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+# ------------------------------------------------------------------ governance + integrations
+@app.get("/api/governance/tool-calls")
+def tool_calls(request: Request) -> list[dict]:
+    need_user(request)
+    return db.q("SELECT * FROM mi_tool_call ORDER BY id DESC LIMIT 100")
+
+
+@app.get("/api/integrations/api-calls")
+def api_calls(request: Request) -> list[dict]:
+    need_user(request)
+    return db.q("SELECT * FROM mi_api_call ORDER BY id DESC LIMIT 100")
+
+
+# ------------------------------------------------------------------ demo controls (presenter)
+@app.get("/api/lab/status")
+def lab_status(request: Request) -> dict:
+    need_user(request)
+    from mi.lab import labctl
+    return labctl.status()
+
+
+@app.post("/api/demo/start")
+async def demo_start(request: Request, body: dict = Body(default={})) -> dict:
+    u = need_user(request)
+    if u["role"] != "mim_manager":
+        raise HTTPException(403, "presenter (mim_manager) only")
+    from mi.scenario import SCENARIOS
+    name = body.get("scenario", "S3")
+    task = asyncio.create_task(SCENARIOS[name]())
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return {"started": name}
+
+
+@app.post("/api/demo/reset")
+async def demo_reset(request: Request) -> dict:
+    u = need_user(request)
+    if u["role"] != "mim_manager":
+        raise HTTPException(403, "presenter (mim_manager) only")
+    client = await temporal()
+    async for wf in client.list_workflows("ExecutionStatus='Running'"):
+        if wf.workflow_type in ("MajorIncidentWorkflow", "ApprovalWorkflow"):
+            await client.get_workflow_handle(wf.id).terminate("demo reset")
+    from mi import cli
+    await asyncio.to_thread(cli.reset)
+    return {"reset": True}
+
+
+# ------------------------------------------------------------------ agent tool API (governed)
+@app.post("/tools/{tool}")
+def call_tool(tool: str, body: dict = Body(default={}), x_agent_key: str = Header("")) -> JSONResponse:
+    agent = next((a for a, k in settings.agent_keys.items() if hmac.compare_digest(k, x_agent_key)), None)
+    if not agent:
+        raise HTTPException(401, "unknown agent key")
+    try:
+        return JSONResponse(registry.call(agent, tool, body.get("args") or {}, incident=body.get("incident")))
+    except registry.ToolDenied as exc:
+        raise HTTPException(403, str(exc))
+
+
+# ------------------------------------------------------------------ Teams outgoing webhook (no admin)
+@app.post("/teams/outgoing")
+async def teams_outgoing(request: Request, authorization: str = Header("")) -> dict:
+    raw = await request.body()
+    if settings.teams_hmac:
+        expected = base64.b64encode(hmac.new(base64.b64decode(settings.teams_hmac), raw, hashlib.sha256).digest()).decode()
+        if not hmac.compare_digest(authorization.removeprefix("HMAC ").strip(), expected):
+            raise HTTPException(401, "bad HMAC")
+    msg = json.loads(raw)
+    text = re.sub(r"<at>.*?</at>", "", msg.get("text", "")).replace("&nbsp;", " ").strip()
+    who = (msg.get("from") or {}).get("name", "Teams user")
+    parts = text.split()
+    cmd = parts[0].lower() if parts else "help"
+    if cmd == "status":
+        rows = db.q("SELECT number, stage, title FROM mi_incident WHERE mode='mi' AND stage<>'RESOLVED' ORDER BY created_at")
+        reply = "\n".join(f"• {r['number']} — {r['stage']} — {r['title']}" for r in rows) or "No active major incidents."
+    elif cmd == "summary" and len(parts) > 1:
+        row = db.q1("SELECT body FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (parts[1],))
+        reply = row["body"]["exec"] if row else f"No summary for {parts[1]} yet."
+    elif cmd in ("approve", "reject") and len(parts) > 1:
+        login = settings.teams_approvers.get(who)
+        if not login:
+            reply = f"{who} is not mapped to an approver (TEAMS_APPROVERS)."
+        else:
+            role = settings.users().get(login, ("", "elt_viewer"))[1]
+            try:
+                res = await _decide(parts[1], cmd, f"{login} (Teams)", role, " ".join(parts[2:]))
+                reply = f"{parts[1]}: {cmd}d by {who}." if res.get("ok") else f"{parts[1]} already {res.get('status')}."
+            except HTTPException as exc:
+                reply = f"Not allowed: {exc.detail}"
+    else:
+        reply = "Commands: status · summary <INC> · approve <ID> · reject <ID> <reason>"
+    events.emit(None, who, "teams_message", f"Teams: {text[:120]}", actor_type="human")
+    return {"type": "message", "text": reply}
+
+
+@app.get("/healthz")
+def health() -> dict:
+    return {"ok": True}

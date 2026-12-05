@@ -1,0 +1,133 @@
+"""Postgres access (psycopg 3). One short connection per call: simple and robust for a prototype."""
+from __future__ import annotations
+
+import json
+from contextlib import contextmanager
+from typing import Any, Iterator
+
+import psycopg
+from psycopg.rows import dict_row
+
+from mi.config import settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS mi_event (
+  id BIGSERIAL PRIMARY KEY,
+  incident TEXT,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  actor_type TEXT NOT NULL,          -- agent | human | system
+  actor TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  evidence JSONB NOT NULL DEFAULT '[]',
+  payload JSONB NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS mi_event_incident ON mi_event (incident, id);
+
+CREATE TABLE IF NOT EXISTS mi_incident (
+  number TEXT PRIMARY KEY,
+  sys_id TEXT,
+  title TEXT,
+  priority INT,
+  mode TEXT NOT NULL DEFAULT 'mi',    -- mi | watch | child
+  parent TEXT,
+  stage TEXT NOT NULL DEFAULT 'DETECTED',
+  service TEXT,
+  ci TEXT,
+  impacted_cis JSONB NOT NULL DEFAULT '[]',
+  impacted_services JSONB NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS mi_approval (
+  id TEXT PRIMARY KEY,
+  incident TEXT NOT NULL,
+  workflow_id TEXT NOT NULL,
+  tier INT NOT NULL,
+  title TEXT NOT NULL,
+  why TEXT,
+  blast_radius TEXT,
+  rollback TEXT,
+  change_number TEXT,
+  step JSONB NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
+  decided_by TEXT,
+  reason TEXT,
+  escalation_level INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  decided_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS mi_summary (
+  incident TEXT NOT NULL,
+  version INT NOT NULL,
+  body JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (incident, version)
+);
+
+CREATE TABLE IF NOT EXISTS mi_tool_call (
+  id BIGSERIAL PRIMARY KEY,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  agent TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  tier INT NOT NULL,
+  allowed BOOLEAN NOT NULL,
+  reason TEXT,
+  latency_ms INT,
+  incident TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mi_api_call (
+  id BIGSERIAL PRIMARY KEY,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  connector TEXT NOT NULL,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INT,
+  latency_ms INT,
+  emulated BOOLEAN NOT NULL DEFAULT true
+);
+
+-- emulator storage (kept in the same database for the prototype)
+CREATE TABLE IF NOT EXISTS snow_record (
+  tbl TEXT NOT NULL,
+  sys_id TEXT NOT NULL,
+  data JSONB NOT NULL,
+  PRIMARY KEY (tbl, sys_id)
+);
+CREATE TABLE IF NOT EXISTS snow_counter (tbl TEXT PRIMARY KEY, n INT NOT NULL);
+CREATE TABLE IF NOT EXISTS opsramp_alert (
+  id TEXT PRIMARY KEY,
+  tenant TEXT NOT NULL,
+  data JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+"""
+
+
+@contextmanager
+def conn() -> Iterator[psycopg.Connection]:
+    with psycopg.connect(settings.pg_dsn, autocommit=True, row_factory=dict_row) as c:
+        yield c
+
+
+def init_schema() -> None:
+    with conn() as c:
+        c.execute(SCHEMA)
+
+
+def q(sql: str, params: tuple | dict | None = None) -> list[dict[str, Any]]:
+    with conn() as c:
+        cur = c.execute(sql, params)
+        return cur.fetchall() if cur.description else []
+
+
+def q1(sql: str, params: tuple | dict | None = None) -> dict[str, Any] | None:
+    rows = q(sql, params)
+    return rows[0] if rows else None
+
+
+def j(value: Any) -> str:
+    return json.dumps(value, default=str)

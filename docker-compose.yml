@@ -1,0 +1,138 @@
+# AI-led Major Incident Management: milestone 1 (walking skeleton). Everything on one Linux host.
+# Usage: make up   (see README for the step-by-step)
+name: mi
+
+x-core: &core
+  build: { context: ., dockerfile: Dockerfile }
+  image: mi-core:local
+  env_file: .env
+  restart: unless-stopped
+  environment:
+    PG_DSN: postgresql://mi:mi@postgres:5432/mi
+    REDIS_URL: redis://redis:6379/0
+    NATS_URL: nats://nats:4222
+    TEMPORAL_HOST: temporal:7233
+    OPSRAMP_BASE_URL: ${OPSRAMP_BASE_URL:-http://mock-opsramp:8200}
+    SNOW_INSTANCE_URL: ${SNOW_INSTANCE_URL:-http://mock-servicenow:8100}
+    LAB_SAP_URL: http://lab-sap:8300
+    LAB_SFDC_URL: http://lab-sfdc:8400
+    MI_API_URL: http://api:8000
+    AGENT_ERP_URL: http://agent-erp:8501
+    AGENT_NETWORK_URL: http://agent-network:8502
+    AGENT_SECURITY_URL: http://agent-security:8503
+    AGENT_CLOUD_URL: http://agent-cloud:8504
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+x-agent: &agent
+  env_file: .env
+  restart: unless-stopped
+  environment: &agentenv
+    MI_TOOLS_URL: http://api:8000
+
+services:
+  # ---------------------------------------------------------------- platform core
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: mi, POSTGRES_PASSWORD: mi, POSTGRES_DB: mi }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U mi"], interval: 5s, retries: 30 }
+    restart: unless-stopped
+  redis:
+    image: redis:8
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 30 }
+    restart: unless-stopped
+  nats:
+    image: nats:2.10-alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes: [natsdata:/data]
+    ports: ["127.0.0.1:4222:4222", "127.0.0.1:8222:8222"]
+    restart: unless-stopped
+  temporal:
+    build: { context: ., dockerfile: docker/temporal.Dockerfile }
+    image: mi-temporal:local
+    volumes: [temporaldata:/data]
+    ports: ["127.0.0.1:7233:7233", "8233:8233"]      # 8233 = Temporal UI
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- emulators (real vendor API paths)
+  mock-servicenow:
+    <<: *core
+    profiles: ["mock-itsm"]                            # off when ITSM_ADAPTER=pdi
+    command: ["uvicorn", "mi.mocks.servicenow_app:app", "--host", "0.0.0.0", "--port", "8100"]
+    ports: ["8100:8100"]
+  mock-opsramp:
+    <<: *core
+    command: ["uvicorn", "mi.mocks.opsramp_app:app", "--host", "0.0.0.0", "--port", "8200"]
+    ports: ["8200:8200"]
+
+  # ---------------------------------------------------------------- lab (same host)
+  lab-sap:
+    <<: *core
+    command: ["uvicorn", "mi.lab.sap_app:app", "--host", "0.0.0.0", "--port", "8300"]
+    ports: ["8300:8300"]
+  lab-sfdc:
+    <<: *core
+    command: ["uvicorn", "mi.lab.sfdc_app:app", "--host", "0.0.0.0", "--port", "8400"]
+    ports: ["8400:8400"]
+  lab-monitor:
+    <<: *core
+    command: ["python", "-m", "mi.lab.monitor"]
+
+  # ---------------------------------------------------------------- MI platform
+  api:
+    <<: *core
+    command: ["uvicorn", "mi.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["8000:8000"]                               # MI Cockpit
+  worker:
+    <<: *core
+    command: ["python", "-m", "mi.worker"]
+    deploy: { replicas: 2 }                            # stateless; kill one to show durability
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+  intake:
+    <<: *core
+    command: ["python", "-m", "mi.intake.router"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+      nats: { condition: service_started }
+  bootstrap:                                           # one-shot: schema, seed ServiceNow, start pollers
+    <<: *core
+    restart: "no"
+    command: ["sh", "-c", "mi init-db && mi seed && mi start-pollers"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      temporal: { condition: service_healthy }
+      api: { condition: service_started }
+
+  # ---------------------------------------------------------------- LOB agents (separate repos, git submodules)
+  agent-erp:
+    <<: *agent
+    build: ./agents/mi-agent-erp
+    environment: { <<: *agentenv, MI_AGENT_KEY: "${AGENT_KEY_ERP}", AGENT_PUBLIC_URL: "http://agent-erp:8501" }
+    ports: ["8501:8501"]
+  agent-network:
+    <<: *agent
+    build: ./agents/mi-agent-network
+    environment: { <<: *agentenv, MI_AGENT_KEY: "${AGENT_KEY_NETWORK}", AGENT_PUBLIC_URL: "http://agent-network:8502" }
+    ports: ["8502:8502"]
+  agent-security:
+    <<: *agent
+    build: ./agents/mi-agent-security
+    environment: { <<: *agentenv, MI_AGENT_KEY: "${AGENT_KEY_SECURITY}", AGENT_PUBLIC_URL: "http://agent-security:8503" }
+    ports: ["8503:8503"]
+  agent-cloud:
+    <<: *agent
+    build: ./agents/mi-agent-cloud
+    environment: { <<: *agentenv, MI_AGENT_KEY: "${AGENT_KEY_CLOUD}", AGENT_PUBLIC_URL: "http://agent-cloud:8504" }
+    ports: ["8504:8504"]
+
+volumes: { pgdata: {}, redisdata: {}, natsdata: {}, temporaldata: {} }

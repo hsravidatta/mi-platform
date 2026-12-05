@@ -1,0 +1,102 @@
+"""Settings from environment variables (see .env.example). No secrets in code."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default)
+
+
+def _pairs(raw: str) -> dict[str, str]:
+    """Parse 'a:b,c:d' into {'a': 'b', 'c': 'd'}."""
+    out: dict[str, str] = {}
+    for item in filter(None, (p.strip() for p in raw.split(","))):
+        k, _, v = item.partition(":")
+        out[k.strip()] = v.strip()
+    return out
+
+
+@dataclass
+class Settings:
+    # infrastructure
+    pg_dsn: str = field(default_factory=lambda: _env("PG_DSN", "postgresql://mi:mi@localhost:5432/mi"))
+    redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    nats_url: str = field(default_factory=lambda: _env("NATS_URL", "nats://localhost:4222"))
+    temporal_host: str = field(default_factory=lambda: _env("TEMPORAL_HOST", "localhost:7233"))
+    temporal_namespace: str = field(default_factory=lambda: _env("TEMPORAL_NAMESPACE", "default"))
+    task_queue: str = field(default_factory=lambda: _env("TASK_QUEUE", "mi"))
+
+    # demo behaviour
+    demo_speed: float = field(default_factory=lambda: float(_env("DEMO_SPEED", "30")))
+    llm_mode: str = field(default_factory=lambda: _env("LLM_MODE", "rules"))  # rules | live | record | replay
+
+    # ServiceNow (PDI or mock; same Table API)
+    snow_url: str = field(default_factory=lambda: _env("SNOW_INSTANCE_URL", "http://localhost:8100"))
+    snow_user: str = field(default_factory=lambda: _env("SNOW_USER", "admin"))
+    snow_password: str = field(default_factory=lambda: _env("SNOW_PASSWORD", "admin"))
+    itsm_adapter: str = field(default_factory=lambda: _env("ITSM_ADAPTER", "mock"))
+
+    # OpsRamp (emulator or real tenant; same v2 API)
+    opsramp_url: str = field(default_factory=lambda: _env("OPSRAMP_BASE_URL", "http://localhost:8200"))
+    opsramp_tenant: str = field(default_factory=lambda: _env("OPSRAMP_TENANT_ID", "northwind"))
+    opsramp_client_id: str = field(default_factory=lambda: _env("OPSRAMP_CLIENT_ID", "mi-demo-key"))
+    opsramp_client_secret: str = field(default_factory=lambda: _env("OPSRAMP_CLIENT_SECRET", "mi-demo-secret"))
+
+    # lab
+    lab_sap_url: str = field(default_factory=lambda: _env("LAB_SAP_URL", "http://localhost:8300"))
+    lab_sfdc_url: str = field(default_factory=lambda: _env("LAB_SFDC_URL", "http://localhost:8400"))
+    lab_token: str = field(default_factory=lambda: _env("LAB_OPS_TOKEN", "lab-dev-token"))
+    sfdc_trust_url: str = field(default_factory=lambda: _env("SFDC_TRUST_URL", "https://api.status.salesforce.com"))
+    sfdc_instance_key: str = field(default_factory=lambda: _env("SFDC_INSTANCE_KEY", ""))
+
+    # LLM via your LiteLLM server (OpenAI-compatible)
+    litellm_url: str = field(default_factory=lambda: _env("LITELLM_BASE_URL", ""))
+    litellm_key: str = field(default_factory=lambda: _env("LITELLM_API_KEY", ""))
+    model_fast: str = field(default_factory=lambda: _env("LITELLM_MODEL_FAST", "mi-fast"))
+    model_reasoning: str = field(default_factory=lambda: _env("LITELLM_MODEL_REASONING", "mi-reasoning"))
+    cassette_dir: str = field(default_factory=lambda: _env("LLM_CASSETTE_DIR", "recordings"))
+
+    # LOB agents (separate repos, A2A)
+    agent_urls: dict[str, str] = field(default_factory=lambda: {
+        "erp": _env("AGENT_ERP_URL", "http://localhost:8501"),
+        "network": _env("AGENT_NETWORK_URL", "http://localhost:8502"),
+        "security": _env("AGENT_SECURITY_URL", "http://localhost:8503"),
+        "cloud": _env("AGENT_CLOUD_URL", "http://localhost:8504"),
+    })
+    a2a_api_key: str = field(default_factory=lambda: _env("A2A_API_KEY", "a2a-dev-key"))
+    agent_keys: dict[str, str] = field(default_factory=lambda: _pairs(_env(
+        "AGENT_KEYS",
+        "agent-erp:erp-dev-key,agent-network:net-dev-key,agent-security:sec-dev-key,agent-cloud:cloud-dev-key",
+    )))
+
+    # API / Cockpit
+    public_base_url: str = field(default_factory=lambda: _env("PUBLIC_BASE_URL", "http://localhost:8000"))
+    api_url: str = field(default_factory=lambda: _env("MI_API_URL", "http://localhost:8000"))
+    session_secret: str = field(default_factory=lambda: _env("SESSION_SECRET", "change-me-session-secret"))
+    cockpit_users: str = field(default_factory=lambda: _env(
+        "COCKPIT_USERS", "priya.nair:demo123:mim_manager,arjun.mehta:demo123:lob_engineer,maria.rossi:demo123:elt_viewer"))
+    auth_entra_enabled: bool = field(default_factory=lambda: _env("AUTH_ENTRA_ENABLED", "false").lower() == "true")
+
+    # Teams (no admin): Workflows webhook out, outgoing webhook in
+    teams_url_warroom: str = field(default_factory=lambda: _env("TEAMS_WORKFLOW_URL_WARROOM", ""))
+    teams_url_exec: str = field(default_factory=lambda: _env("TEAMS_WORKFLOW_URL_EXEC", ""))
+    teams_hmac: str = field(default_factory=lambda: _env("TEAMS_OUTGOING_HMAC", ""))
+    teams_approvers: dict[str, str] = field(default_factory=lambda: _pairs(_env(
+        "TEAMS_APPROVERS", "Priya Nair:priya.nair")))
+
+    def users(self) -> dict[str, tuple[str, str]]:
+        out: dict[str, tuple[str, str]] = {}
+        for item in filter(None, (p.strip() for p in self.cockpit_users.split(","))):
+            parts = item.split(":")
+            if len(parts) == 3:
+                out[parts[0]] = (parts[1], parts[2])
+        return out
+
+    def demo_seconds(self, business_seconds: float) -> float:
+        """Convert business time (what the scenario says) to wall-clock seconds."""
+        return max(1.0, business_seconds / max(self.demo_speed, 1.0))
+
+
+settings = Settings()

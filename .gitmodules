@@ -1,0 +1,16 @@
+[submodule "agents/mi-agent-network"]
+	path = agents/mi-agent-network
+	url = ../mi-agent-network.git
+	branch = main
+[submodule "agents/mi-agent-security"]
+	path = agents/mi-agent-security
+	url = ../mi-agent-security.git
+	branch = main
+[submodule "agents/mi-agent-cloud"]
+	path = agents/mi-agent-cloud
+	url = ../mi-agent-cloud.git
+	branch = main
+[submodule "agents/mi-agent-erp"]
+	path = agents/mi-agent-erp
+	url = ../mi-agent-erp.git
+	branch = main

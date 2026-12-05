@@ -1,0 +1,12 @@
+# mi-core image: one image, many services (api, worker, intake, emulators, lab). Command set per service in compose.
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+COPY pyproject.toml ./
+COPY mi ./mi
+RUN pip install .
+COPY knowledge ./knowledge
+COPY recordings ./recordings
+ENV KNOWLEDGE_DIR=/app/knowledge
+EXPOSE 8000
+CMD ["uvicorn", "mi.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
