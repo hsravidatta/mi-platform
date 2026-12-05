@@ -108,6 +108,8 @@ DEFS: list[Def] = [
     Def("snow_user", "servicenow", "Integration user", "str", "snow_user", "SNOW_USER", "Basic auth user, e.g. mi.integration"),
     Def("snow_password", "servicenow", "Password", "secret", "snow_password", "SNOW_PASSWORD"),
     Def("snow_timeout", "servicenow", "Timeout (s)", "int", "snow_timeout", "SNOW_TIMEOUT", "per request", default=20),
+    Def("snow_close_code", "servicenow", "Resolution code", "str", "snow_close_code", "SNOW_CLOSE_CODE",
+        "used when the platform resolves an incident; blank = read from the instance (Solution provided on new releases)"),
     Def("snow_mi_query", "servicenow", "Which incidents are major incidents", "str", "snow_mi_query", "SNOW_MI_QUERY",
         "encoded query the MI intake agent sweeps every minute (and at start-up), on top of watching every change; "
         "default: active P1s and anything proposed/accepted in the MIM Workbench"),

@@ -288,19 +288,53 @@ def verify(number: str, runbook_id: str) -> dict:
     return {"passed": passed, "checks": checks}
 
 
+_CLOSE_CODE: dict = {}
+CLOSE_CODE_PREFERENCE = ["Solution provided", "Solved (Permanently)", "Resolved by change", "Solved (Work Around)",
+                         "Workaround provided", "Closed/Resolved by Caller"]
+
+
+def close_code() -> str:
+    """A resolution code this instance accepts. Newer ServiceNow releases use 'Solution provided', older ones
+    'Solved (Permanently)'; a code the instance doesn't know leaves close_code empty and the 'close info mandatory'
+    data policy then refuses the update. Set it in Admin → Integrations → ServiceNow, or it is read from sys_choice."""
+    if settings.snow_close_code:
+        return settings.snow_close_code
+    if "v" in _CLOSE_CODE:
+        return _CLOSE_CODE["v"]
+    val = "Solution provided"
+    try:
+        rows = _sn().query("sys_choice", "name=incident^element=close_code^inactive=false^language=en", limit=50,
+                           fields="label,value")
+        labels = [r.get("label") for r in rows if r.get("label")]
+        val = next((c for c in CLOSE_CODE_PREFERENCE if c in labels), labels[0] if labels else val)
+    except Exception as exc:                       # no read access to sys_choice: use the current default
+        log.info("close codes not readable (%s); using '%s'", exc, val)
+    _CLOSE_CODE["v"] = val
+    return val
+
+
 @activity.defn(name="resolve")
 def resolve(number: str, hypothesis: str) -> None:
     sn = _sn()
     inc = _inc(number)
-    sn.update("incident", inc["sys_id"], {"state": "6", "close_code": "Solved (Permanently)",
-                                          "close_notes": f"Resolved by MI platform. Cause: {hypothesis}",
-                                          "work_notes": "[MI-AI] Service restored and verified. Resolving incident and children."})
+    code = close_code()
+    if str(inc.get("state", "")).lower() not in ("6", "7", "resolved", "closed"):
+        sn.update("incident", inc["sys_id"], {"state": "6", "close_code": code,
+                                              "close_notes": f"Resolved by MI platform. Cause: {hypothesis}"[:3900],
+                                              "work_notes": "[MI-AI] Service restored and verified. Resolving incident and children."})
+    failed = []
     for child in db.q("SELECT number, sys_id FROM mi_incident WHERE parent=%s", (number,)):
-        sn.update("incident", child["sys_id"], {"state": "6", "close_code": "Solved (Permanently)",
-                                                "close_notes": f"Resolved with parent Major Incident {number}."})
+        try:
+            sn.update("incident", child["sys_id"], {"state": "6", "close_code": code,
+                                                    "close_notes": f"Resolved with parent Major Incident {number}."})
+        except Exception as exc:                   # one child must not keep the MI open
+            failed.append(f"{child['number']} ({exc})")
     db.q("UPDATE mi_incident SET stage='RESOLVED', resolved_at=now() WHERE number=%s OR parent=%s", (number, number))
     db.q("UPDATE mi_incident SET root_cause=%s WHERE number=%s", (hypothesis, number))
     events.emit(number, "mi-commander", "resolved", f"Incident resolved in ServiceNow; children closed. Cause: {hypothesis}")
+    if failed:
+        events.emit(number, "mi-commander", "child_close_failed", "Could not close child incident(s): " + "; ".join(failed)[:400],
+                    actor_type="system")
     teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), incident=number)
     teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), channel="exec", incident=number)
 

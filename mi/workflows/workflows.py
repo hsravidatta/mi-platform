@@ -65,6 +65,8 @@ class MajorIncidentWorkflow:
         self.wf: dict = {}
         self.manual: dict | None = None
         self.awaiting_manual = False
+        self.resolve_error: str | None = None
+        self.retry_resolve = False
 
     @workflow.signal
     def itsm_change(self, data: dict) -> None:
@@ -82,11 +84,38 @@ class MajorIncidentWorkflow:
             self.paused = False
         elif cmd.get("command") == "resolve":      # human-led remediation finished (no runbook matched)
             self.manual = cmd
+        elif cmd.get("command") == "retry_resolve":
+            self.retry_resolve = True
 
     @workflow.query
     def state(self) -> dict:
         return {"stage": self.stage, "alerts": self.alerts, "paused": self.paused,
-                "waiting_for_manual_resolution": self.awaiting_manual, "workflow_version": self.wf.get("version")}
+                "waiting_for_manual_resolution": self.awaiting_manual, "workflow_version": self.wf.get("version"),
+                "resolve_error": self.resolve_error}
+
+    async def _resolve(self, number: str, cause: str) -> None:
+        """Resolve in ServiceNow. A failure (data policy, ACL, instance asleep) no longer ends the workflow: it is shown
+        in the Cockpit and retried every 2 minutes or at once when someone presses Retry."""
+        if not workflow.patched("resolve-retry-v1"):
+            await workflow.execute_activity("resolve", args=[number, cause], **SHORT)
+            return
+        while True:
+            try:
+                await workflow.execute_activity("resolve", args=[number, cause], **SHORT)
+                self.resolve_error = None
+                return
+            except ActivityError as exc:
+                msg = str(getattr(exc, "cause", None) or exc)[:300]
+                self.resolve_error = msg
+                await workflow.execute_activity("record_event", args=[
+                    number, "mi-commander", "resolve_failed",
+                    f"Could not resolve in ServiceNow: {msg}. Retrying every 2 minutes; fix the cause or press Retry."],
+                    **SHORT)
+                self.retry_resolve = False
+                try:
+                    await workflow.wait_condition(lambda: self.retry_resolve, timeout=timedelta(minutes=2))
+                except asyncio.TimeoutError:
+                    pass
 
     async def _stage(self, number: str, stage: str, note: str = "") -> None:
         self.stage = stage
@@ -198,7 +227,8 @@ class MajorIncidentWorkflow:
                 f"Marked resolved by {(self.manual or {}).get('by', 'MIM manager')}: {note or 'service restored'}", "human"], **SHORT)
             await self._stage(number, "MONITORING")
             await workflow.execute_activity("summarize", args=[number, False], **LONG)
-            await workflow.sleep(_scaled(5 * 60, speed))
+            if not workflow.patched("manual-resolve-now-v1"):   # a human confirmed recovery: resolve at once
+                await workflow.sleep(_scaled(5 * 60, speed))
 
         # 5. verify recovery, monitor, resolve
         if merged["remediation"] and merged["runbook"]:
@@ -211,7 +241,7 @@ class MajorIncidentWorkflow:
             if on("summary"):
                 await workflow.execute_activity("summarize", args=[number, False], **LONG)
             await workflow.sleep(_scaled(int(conf("monitor", "monitor_minutes", 10)) * 60, speed))
-        await workflow.execute_activity("resolve", args=[number, cause], **SHORT)
+        await self._resolve(number, cause)
         await self._stage(number, "RESOLVED")
         if on("summary"):
             await workflow.execute_activity("summarize", args=[number, True], **LONG)

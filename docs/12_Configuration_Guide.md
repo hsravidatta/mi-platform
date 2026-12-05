@@ -109,6 +109,11 @@ Integrations ▸ ServiceNow ▸ Test & health, or on the MI intake agent's page)
 `docker compose exec api mi start-pollers`. Why bootstrap didn't do it: `docker compose logs bootstrap` (before
 0.9.2, a failed `mi seed`, for example a missing `u_external_id` field on the PDI, stopped it before the pollers).
 
+**Resolution code.** When the platform resolves an incident it sets `close_code`. Newer ServiceNow releases use
+*Solution provided*, older ones *Solved (Permanently)*; a code the instance doesn't know leaves the field empty and
+the *close info mandatory* data policy then refuses the update. The platform reads the valid codes from `sys_choice`;
+if the integration user can't read that table, set **Resolution code** under Admin ▸ Integrations ▸ ServiceNow.
+
 If your company uses another rule for "major" (an assignment group, a category, a custom flag), change the query,
 for example `active=true^u_major=true`. Test it in ServiceNow's incident list first: an unknown field in an
 encoded query can match every incident.

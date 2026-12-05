@@ -63,6 +63,7 @@ class Settings:
     snow_mi_query: str = field(default_factory=lambda: _env(
         "SNOW_MI_QUERY", "active=true^major_incident_state=proposed^ORmajor_incident_state=accepted"
                          "^NQactive=true^priority=1"))
+    snow_close_code: str = field(default_factory=lambda: _env("SNOW_CLOSE_CODE", ""))
     solarwinds_url: str = field(default_factory=lambda: _env("SOLARWINDS_URL", "http://localhost:8700"))
     solarwinds_user: str = field(default_factory=lambda: _env("SOLARWINDS_USER", "mi-readonly"))
     solarwinds_password: str = field(default_factory=lambda: _env("SOLARWINDS_PASSWORD", "demo"))

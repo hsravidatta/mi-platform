@@ -92,6 +92,7 @@ def now_next(inc: dict, pending: list[dict], last: dict | None, awaiting_manual:
 
 
 async def _wf_state(number: str) -> dict:
+    """Live workflow state (one MI only: the workspace). Lists never query Temporal: they read the database."""
     try:
         from mi.api.app import temporal
         h = (await temporal()).get_workflow_handle(f"mi-{number}")
@@ -100,29 +101,66 @@ async def _wf_state(number: str) -> dict:
         return {}
 
 
+def _latest(numbers: list[str], kinds: tuple[str, ...]) -> dict[str, dict]:
+    if not numbers:
+        return {}
+    return {r["incident"]: r for r in db.q(
+        "SELECT DISTINCT ON (incident) incident, kind, actor, summary, ts, payload FROM mi_event "
+        "WHERE incident = ANY(%s) AND kind = ANY(%s) ORDER BY incident, id DESC", (numbers, list(kinds)))}
+
+
+def cards_for(rows: list[dict]) -> list[dict]:
+    """Card data for many MIs with a fixed number of queries (not per MI), so 25+ MIs stay fast.
+    awaiting_manual / paused / resolve_error come from events, not from Temporal queries."""
+    nums = [r["number"] for r in rows]
+    if not nums:
+        return []
+    pend: dict[str, list] = {}
+    for p in db.q("SELECT incident, id, title, tier, escalation_level, created_at, step FROM mi_approval "
+                  "WHERE status='pending' AND incident = ANY(%s) ORDER BY created_at", (nums,)):
+        pend.setdefault(p["incident"], []).append({**p, "domain": access.domain_of(p), "who_can": access.who_can_decide(p)})
+    last = {r["incident"]: r for r in db.q(
+        "SELECT DISTINCT ON (incident) incident, kind, actor, summary, ts FROM mi_event WHERE incident = ANY(%s) "
+        "ORDER BY incident, id DESC", (nums,))}
+    manual = _latest(nums, ("awaiting_manual", "manual_resolution", "resolved"))
+    rfail = _latest(nums, ("resolve_failed", "resolved"))
+    paused = _latest(nums, ("override",))
+    hyp = _latest(nums, ("hypothesis",))
+    room = {r["incident"]: r for r in db.q(
+        "SELECT incident, count(*) FILTER (WHERE status='joined') AS joined, count(*) AS invited FROM mi_warroom_member "
+        "WHERE incident = ANY(%s) GROUP BY incident", (nums,))}
+    msgs = {r["incident"]: r["n"] for r in db.q(
+        "SELECT incident, count(*) AS n FROM mi_warroom_msg WHERE incident = ANY(%s) AND source<>'agent' GROUP BY incident", (nums,))}
+    kids = {r["parent"]: r["n"] for r in db.q(
+        "SELECT parent, count(*) AS n FROM mi_incident WHERE parent = ANY(%s) GROUP BY parent", (nums,))}
+    out = []
+    for inc in rows:
+        n = inc["number"]
+        p, lst = pend.get(n, []), last.get(n)
+        awaiting = (manual.get(n) or {}).get("kind") == "awaiting_manual" and inc["stage"] != "RESOLVED"
+        rf = rfail.get(n)
+        resolve_error = rf["summary"] if rf and rf["kind"] == "resolve_failed" and inc["stage"] != "RESOLVED" else None
+        is_paused = bool(paused.get(n) and "'pause'" in paused[n]["summary"])
+        h = hyp.get(n) or ({"summary": inc["root_cause"], "payload": {}} if inc.get("root_cause") else None)
+        now = now_next(inc, p, lst, awaiting)
+        if resolve_error and not p:
+            now = {"state": "waiting_human", "headline": "Couldn't resolve in ServiceNow", "detail": resolve_error,
+                   "resolve_error": True}
+        out.append({**{k: inc.get(k) for k in ("number", "title", "priority", "stage", "service", "impacted_services",
+                                               "created_at", "declared_at", "resolved_at", "owner", "owner_name", "owned_at")},
+                    "elapsed_min": _mins(inc["created_at"], inc.get("resolved_at") or _now()),
+                    "pending": p, "last": lst, "now": now, "awaiting_manual": awaiting, "paused": is_paused,
+                    "resolve_error": resolve_error,
+                    "war_room": {"joined": (room.get(n) or {}).get("joined", 0), "invited": (room.get(n) or {}).get("invited", 0),
+                                 "messages": msgs.get(n, 0)},
+                    "children": kids.get(n, 0), "hypothesis": h["summary"] if h else None,
+                    "confidence": (h.get("payload") or {}).get("confidence") if h else None,
+                    "stage_index": STAGES.index(inc["stage"]) if inc["stage"] in STAGES else 0})
+    return out
+
+
 async def mi_card(inc: dict) -> dict:
-    n = inc["number"]
-    pend = [{**p, "domain": access.domain_of(p), "who_can": access.who_can_decide(p)} for p in db.q(
-        "SELECT id, title, tier, escalation_level, created_at, step FROM mi_approval WHERE incident=%s AND status='pending' "
-        "ORDER BY created_at", (n,))]
-    last = db.q1("SELECT kind, actor, summary, ts FROM mi_event WHERE incident=%s ORDER BY id DESC LIMIT 1", (n,))
-    st = await _wf_state(n)
-    room = db.q1("SELECT count(*) FILTER (WHERE status='joined') AS joined, count(*) AS invited FROM mi_warroom_member "
-                 "WHERE incident=%s", (n,))
-    msgs = db.q1("SELECT count(*) AS n FROM mi_warroom_msg WHERE incident=%s AND source<>'agent'", (n,))["n"]
-    kids = db.q1("SELECT count(*) AS n FROM mi_incident WHERE parent=%s", (n,))["n"]
-    hyp = db.q1("SELECT summary, payload FROM mi_event WHERE incident=%s AND kind='hypothesis' ORDER BY id DESC LIMIT 1", (n,))
-    if not hyp and inc.get("root_cause"):
-        hyp = {"summary": inc["root_cause"], "payload": {}}
-    return {**{k: inc[k] for k in ("number", "title", "priority", "stage", "service", "impacted_services", "created_at",
-                                   "declared_at", "resolved_at")},
-            "elapsed_min": _mins(inc["created_at"], inc.get("resolved_at") or _now()),
-            "pending": pend, "last": last, "now": now_next(inc, pend, last, st.get("waiting_for_manual_resolution", False)),
-            "awaiting_manual": st.get("waiting_for_manual_resolution", False), "paused": st.get("paused", False),
-            "war_room": {**room, "messages": msgs}, "children": kids,
-            "hypothesis": hyp["summary"] if hyp else None,
-            "confidence": (hyp["payload"] or {}).get("confidence") if hyp else None,
-            "stage_index": STAGES.index(inc["stage"]) if inc["stage"] in STAGES else 0}
+    return (await asyncio.to_thread(cards_for, [inc]))[0]
 
 
 # ------------------------------------------------------------------ agent fleet
@@ -185,18 +223,21 @@ async def agents() -> dict:
         return _fleet_cache["v"]
     from mi import workflowdef
     from mi.agents import registry as agent_registry
-    regs = agent_registry.agents()
-    wf = workflowdef.active()
+    regs, wf = await asyncio.to_thread(lambda: (agent_registry.agents(), workflowdef.active()))
     probes = await asyncio.gather(*[_probe(a["id"], a["url"].rstrip("/")) for a in regs], _pollers())
     pollers = probes[-1]
-    stats = {r["actor"]: r for r in db.q(
-        "SELECT actor, count(*) FILTER (WHERE ts > now() - interval '24 hours') AS events_24h, max(ts) AS last_ts, "
-        "(array_agg(incident ORDER BY id DESC) FILTER (WHERE incident IS NOT NULL))[1] AS last_incident, "
-        "(array_agg(summary ORDER BY id DESC))[1] AS last_summary FROM mi_event WHERE actor_type<>'human' GROUP BY actor")}
-    tools = {r["agent"]: r for r in db.q(
-        "SELECT agent, count(*) AS calls_24h, count(*) FILTER (WHERE NOT allowed) AS denied_24h, "
-        "round(avg(latency_ms)) AS avg_ms, max(ts) AS last_ts FROM mi_tool_call WHERE ts > now() - interval '24 hours' GROUP BY agent")}
-    active = {r["number"] for r in db.q(f"SELECT number FROM mi_incident WHERE {ACTIVE}")}
+    def _stats():
+        st = {r["actor"]: r for r in db.q(
+            "SELECT actor, count(*) FILTER (WHERE ts > now() - interval '24 hours') AS events_24h, max(ts) AS last_ts, "
+            "(array_agg(incident ORDER BY id DESC) FILTER (WHERE incident IS NOT NULL))[1] AS last_incident, "
+            "(array_agg(summary ORDER BY id DESC))[1] AS last_summary FROM mi_event "
+            "WHERE actor_type<>'human' AND ts > now() - interval '7 days' GROUP BY actor")}
+        tl = {r["agent"]: r for r in db.q(
+            "SELECT agent, count(*) AS calls_24h, count(*) FILTER (WHERE NOT allowed) AS denied_24h, "
+            "round(avg(latency_ms)) AS avg_ms, max(ts) AS last_ts FROM mi_tool_call WHERE ts > now() - interval '24 hours' GROUP BY agent")}
+        ac = {r["number"] for r in db.q(f"SELECT number FROM mi_incident WHERE {ACTIVE}")}
+        return st, tl, ac
+    stats, tools, active = await asyncio.to_thread(_stats)
 
     def activity(aid: str) -> dict:
         s, t = stats.get(aid, {}), tools.get(aid, {})
@@ -240,9 +281,27 @@ async def agents() -> dict:
 
 
 # ------------------------------------------------------------------ dashboard
+_dash_cache: dict = {"t": 0.0, "v": None}
+_dash_lock = asyncio.Lock()
+
+
 async def dashboard() -> dict:
+    """Shared by every viewer and cached for 3 s: a burst of events or many open browsers costs one computation."""
+    if _dash_cache["v"] is not None and time.time() - _dash_cache["t"] < 3:
+        return _dash_cache["v"]
+    async with _dash_lock:
+        if _dash_cache["v"] is not None and time.time() - _dash_cache["t"] < 3:
+            return _dash_cache["v"]
+        ag = await agents()
+        ls = await asyncio.to_thread(landscape.snapshot)
+        v = await asyncio.to_thread(_dashboard_db, ag, ls)
+        _dash_cache.update(t=time.time(), v=v)
+        return v
+
+
+def _dashboard_db(ag: dict, ls: dict) -> dict:
     active = db.q(f"SELECT * FROM mi_incident WHERE {ACTIVE} ORDER BY priority, created_at")
-    cards = await asyncio.gather(*[mi_card(i) for i in active])
+    cards = cards_for(active)
     watch = db.q("SELECT number, title, priority, stage, parent FROM mi_incident WHERE mode IN ('watch') AND NOT historical "
                  "AND stage NOT IN ('RESOLVED','REJECTED') ORDER BY created_at DESC LIMIT 10")
     resolved = db.q("SELECT number, title, priority, impacted_services, service, created_at, declared_at, resolved_at, "
@@ -261,8 +320,6 @@ async def dashboard() -> dict:
         weeks.append({"week": a.isoformat(), "p1": sum(1 for r in rows if r["priority"] == 1),
                       "p2": sum(1 for r in rows if r["priority"] == 2), "total": len(rows)})
     pend = db.q1("SELECT count(*) AS n FROM mi_approval WHERE status='pending'")["n"]
-    ag = await agents()
-    ls = await asyncio.to_thread(landscape.snapshot)
     auto = db.q1("SELECT count(*) AS n FROM mi_report r JOIN mi_incident i ON i.number=r.incident WHERE NOT i.historical")["n"]
     return {
         "kpis": {"active_mis": len(active), "active_p1": sum(1 for a in active if a["priority"] == 1),
@@ -282,11 +339,28 @@ async def dashboard() -> dict:
 
 
 # ------------------------------------------------------------------ MI workspace
+async def _wf_status(number: str) -> str | None:
+    """RUNNING / COMPLETED / FAILED / TERMINATED / ... of the MI workflow, or None if there is none."""
+    try:
+        from mi.api.app import temporal
+        d = await asyncio.wait_for((await temporal()).get_workflow_handle(f"mi-{number}").describe(), 3)
+        return d.status.name if d.status else None
+    except Exception:
+        return None
+
+
 async def workspace(number: str) -> dict | None:
-    inc = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,))
+    inc = await asyncio.to_thread(db.q1, "SELECT * FROM mi_incident WHERE number=%s", (number,))
     if not inc:
         return None
-    card = await mi_card(inc)
+    card, wf_status = await asyncio.gather(mi_card(inc), _wf_status(number))
+    card["workflow_status"] = wf_status
+    card["workflow_stopped"] = bool(inc["mode"] == "mi" and inc["stage"] not in ("RESOLVED", "REJECTED", "WATCH")
+                                    and wf_status not in (None, "RUNNING", "CONTINUED_AS_NEW"))
+    return await asyncio.to_thread(_workspace_db, number, inc, card)
+
+
+def _workspace_db(number: str, inc: dict, card: dict) -> dict:
     ev = db.q("SELECT * FROM mi_event WHERE incident=%s ORDER BY id", (number,))
     appr = [{**a, "domain": access.domain_of(a), "who_can": access.who_can_decide(a)}
             for a in db.q("SELECT * FROM mi_approval WHERE incident=%s ORDER BY created_at", (number,))]

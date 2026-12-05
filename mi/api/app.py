@@ -7,6 +7,7 @@ Run: uvicorn mi.api.app:app --port 8000
 from __future__ import annotations
 
 import asyncio
+import logging
 import base64
 import hashlib
 import hmac
@@ -26,6 +27,7 @@ from mi.api import cockpit as ck
 from mi.config import settings
 from mi.tools import registry
 
+log = logging.getLogger("mi.api")
 app = FastAPI(title="MI platform API")
 app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", max_age=12 * 3600)
 from mi.api.admin import router as admin_router  # noqa: E402
@@ -192,6 +194,17 @@ async def command(number: str, request: Request, body: dict = Body(...)) -> dict
 
 
 # ------------------------------------------------------------------ Cockpit read models
+@app.get("/api/badges")
+async def api_badges(request: Request) -> dict:
+    """Header badges: three counts, cheap enough for every live event."""
+    need_user(request)
+    r = await asyncio.to_thread(db.q1,
+        f"SELECT count(*) FILTER (WHERE {ck.ACTIVE}) AS active_mis, "
+        "(SELECT count(*) FROM mi_approval WHERE status='pending') AS pending_approvals FROM mi_incident")
+    d = ck._dash_cache.get("v")
+    return {**r, "landscape_critical": d["landscape"]["counts"]["critical"] if d else 0}
+
+
 @app.get("/api/dashboard")
 async def api_dashboard(request: Request) -> dict:
     need_user(request)
@@ -262,12 +275,146 @@ def warroom_join(number: str, request: Request) -> dict:
     return {"ok": True, "name": name}
 
 
+async def _wf_running(number: str) -> bool:
+    try:
+        d = await (await temporal()).get_workflow_handle(f"mi-{number}").describe()
+        return bool(d.status and d.status.name == "RUNNING")
+    except Exception:
+        return False
+
+
+async def _resolve_directly(number: str, note: str, by: str) -> None:
+    """The MI workflow is not running (it failed or was terminated): resolve here, the same way the workflow would."""
+    from mi.workflows import activities
+    row = await asyncio.to_thread(db.q1, "SELECT root_cause FROM mi_incident WHERE number=%s", (number,))
+    cause = note or (row or {}).get("root_cause") or "service restored"
+    events.emit(number, by, "manual_resolution", f"Marked resolved by {by}: {note or 'service restored'} "
+                "(MI workflow was not running; resolved directly)", actor_type="human")
+    try:
+        await asyncio.to_thread(activities.resolve, number, cause)
+    except Exception as exc:
+        events.emit(number, "mi-commander", "resolve_failed", f"Could not resolve in ServiceNow: {exc}", actor_type="system")
+        raise HTTPException(502, f"Could not resolve in ServiceNow: {exc}") from exc
+    try:
+        await asyncio.to_thread(activities.rca_report, number)
+    except Exception as exc:
+        log.warning("RCA after direct resolve failed for %s: %s", number, exc)
+
+
 @app.post("/api/mi/{number}/resolve")
 async def manual_resolve(number: str, request: Request, body: dict = Body(default={})) -> dict:
     u = need(request, "resolve")
-    await (await temporal()).get_workflow_handle(f"mi-{number}").signal(
-        "command", {"command": "resolve", "note": (body.get("note") or "")[:500], "by": f"{u['name']} ({u['auth']})"})
-    return {"ok": True}
+    note, by = (body.get("note") or "")[:500], f"{u['name']} ({u['auth']})"
+    if await _wf_running(number):
+        await (await temporal()).get_workflow_handle(f"mi-{number}").signal(
+            "command", {"command": "resolve", "note": note, "by": by})
+        return {"ok": True, "via": "workflow"}
+    await _resolve_directly(number, note, u["name"])
+    return {"ok": True, "via": "direct"}
+
+
+@app.post("/api/mi/{number}/retry-resolve")
+async def retry_resolve(number: str, request: Request) -> dict:
+    u = need(request, "resolve")
+    if await _wf_running(number):
+        await (await temporal()).get_workflow_handle(f"mi-{number}").signal("command", {"command": "retry_resolve"})
+        events.emit(number, u["name"], "override", f"Retry resolve requested by {u['name']}", actor_type="human")
+        return {"ok": True, "via": "workflow"}
+    await _resolve_directly(number, "", u["name"])
+    return {"ok": True, "via": "direct"}
+
+
+# ------------------------------------------------------------------ ownership + incident views
+@app.post("/api/mi/{number}/owner")
+def set_owner(number: str, request: Request, body: dict = Body(...)) -> dict:
+    """take: the caller owns it · release: nobody · assign: give it to someone (MIM managers / admins)."""
+    u = need_user(request)
+    action = body.get("action")
+    row = db.q1("SELECT owner FROM mi_incident WHERE number=%s", (number,))
+    if not row:
+        raise HTTPException(404, "no such incident")
+    lead = access.can(u["role"], "declare") or access.is_admin(u)
+    if action == "take":
+        if not (access.can(u["role"], "warroom_post") or lead):
+            raise HTTPException(403, "your role can't own incidents")
+        login, name = u["name"], u.get("display", u["name"])
+    elif action == "release":
+        if row["owner"] != u["name"] and not lead:
+            raise HTTPException(403, "only the owner or a MIM manager can release it")
+        login, name = None, None
+    elif action == "assign":
+        if not lead:
+            raise HTTPException(403, "only MIM managers and admins can assign incidents")
+        login = str(body.get("login") or "")
+        p = access._person(login=login)
+        if not p or p.get("enabled") is False:
+            raise HTTPException(400, "unknown or disabled user")
+        name = p.get("name") or login
+    else:
+        raise HTTPException(400, "action must be take, release or assign")
+    db.q("UPDATE mi_incident SET owner=%s, owner_name=%s, owned_at=CASE WHEN %s::text IS NULL THEN NULL ELSE now() END "
+         "WHERE number=%s", (login, name, login, number))
+    events.emit(number, u.get("display", u["name"]), "owner_changed",
+                f"{name} owns this MI (set by {u.get('display', u['name'])})" if login else f"Ownership released by {u.get('display', u['name'])}",
+                actor_type="human")
+    try:
+        inc = db.q1("SELECT sys_id FROM mi_incident WHERE number=%s", (number,))
+        if inc and inc["sys_id"]:
+            from mi.clients.servicenow import ServiceNow
+            ServiceNow().work_note("incident", inc["sys_id"], f"MI owner in the MI Cockpit: {name or 'none'}")
+    except Exception as exc:
+        log.info("owner work note failed: %s", exc)
+    return {"ok": True, "owner": login, "owner_name": name}
+
+
+@app.get("/api/people")
+def people(request: Request) -> list[dict]:
+    """Who an MI can be assigned to (enabled people whose role can post in war rooms)."""
+    need_user(request)
+    rows = db.q("SELECT login, name, role, team FROM mi_user WHERE enabled ORDER BY name")
+    return [r for r in rows if access.can(r["role"], "warroom_post")]
+
+
+VIEWS_SQL = {
+    "all": "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')",
+    "mine": "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED') AND owner=%(me)s",
+    "unassigned": "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED') AND owner IS NULL",
+    "decision": "mode='mi' AND NOT historical AND number IN (SELECT incident FROM mi_approval WHERE status='pending')",
+    "watch": "mode='watch' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')",
+    "children": "mode='child' AND NOT historical AND stage<>'RESOLVED'",
+    "resolved": "mode='mi' AND stage IN ('RESOLVED','REJECTED') AND resolved_at > now() - interval '30 days'",
+}
+
+
+@app.get("/api/mis")
+async def mi_list(request: Request, view: str = "all", q: str = "", stage: str = "", priority: int = 0,
+                  page: int = 1, size: int = 50) -> dict:
+    """Paged, searchable MI list for the Incidents page, plus the count of every view (one query each)."""
+    u = need_user(request)
+    view = view if view in VIEWS_SQL else "all"
+    size = max(10, min(size, 100))
+    params: dict = {"me": u["name"], "q": f"%{q.strip()}%", "stage": stage, "prio": priority,
+                    "lim": size, "off": (max(page, 1) - 1) * size}
+    extra = ""
+    if q.strip():
+        extra += (" AND (number ILIKE %(q)s OR title ILIKE %(q)s OR coalesce(service,'') ILIKE %(q)s OR coalesce(ci,'') ILIKE %(q)s "
+                  "OR coalesce(owner_name,'') ILIKE %(q)s OR impacted_services::text ILIKE %(q)s)")
+    if stage:
+        extra += " AND stage=%(stage)s"
+    if priority:
+        extra += " AND priority=%(prio)s"
+
+    def run():
+        counts = db.q1("SELECT " + ", ".join(f"count(*) FILTER (WHERE {w}) AS {k}" for k, w in VIEWS_SQL.items())
+                       + " FROM mi_incident", params)
+        total = db.q1(f"SELECT count(*) AS n FROM mi_incident WHERE {VIEWS_SQL[view]}{extra}", params)["n"]
+        order = "resolved_at DESC" if view == "resolved" else "priority, created_at"
+        rows = db.q(f"SELECT * FROM mi_incident WHERE {VIEWS_SQL[view]}{extra} ORDER BY {order} LIMIT %(lim)s OFFSET %(off)s", params)
+        cards = ck.cards_for(rows) if view in ("all", "mine", "unassigned", "decision", "resolved") else [
+            {k: r.get(k) for k in ("number", "title", "priority", "stage", "service", "parent", "created_at", "owner", "owner_name")}
+            for r in rows]
+        return {"view": view, "counts": counts, "total": total, "page": max(page, 1), "size": size, "rows": cards}
+    return await asyncio.to_thread(run)
 
 
 # ------------------------------------------------------------------ approvals

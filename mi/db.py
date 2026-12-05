@@ -1,7 +1,9 @@
-"""Postgres access (psycopg 3). One short connection per call: simple and robust for a prototype."""
+"""Postgres access (psycopg 3) through a small per-process connection pool."""
 from __future__ import annotations
 
 import json
+import os
+import threading
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -140,11 +142,46 @@ ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS declared_at TIMESTAMPTZ;
 ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
 ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS root_cause TEXT;
 ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS historical BOOLEAN NOT NULL DEFAULT false;
+-- who owns the MI in the Cockpit (MIM manager or engineer); drives "My MIs"
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS owner TEXT;
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS owner_name TEXT;
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS owned_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS mi_incident_mode_stage ON mi_incident (mode, stage);
+CREATE INDEX IF NOT EXISTS mi_incident_owner ON mi_incident (owner) WHERE owner IS NOT NULL;
+CREATE INDEX IF NOT EXISTS mi_event_incident_kind ON mi_event (incident, kind, id);
+CREATE INDEX IF NOT EXISTS mi_approval_status ON mi_approval (status, incident);
 """
+
+
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def _get_pool():
+    """One small connection pool per process (psycopg_pool); without it, one connection per call as before."""
+    global _pool
+    if _pool is None:
+        with _pool_lock:
+            if _pool is None:
+                try:
+                    from psycopg_pool import ConnectionPool
+                    _pool = ConnectionPool(settings.pg_dsn, min_size=1, max_size=int(os.environ.get("PG_POOL_MAX", "16")),
+                                           kwargs={"autocommit": True, "row_factory": dict_row}, open=True,
+                                           check=ConnectionPool.check_connection)
+                    import atexit
+                    atexit.register(_pool.close, timeout=1)
+                except ImportError:
+                    _pool = False
+    return _pool
 
 
 @contextmanager
 def conn() -> Iterator[psycopg.Connection]:
+    pool = _get_pool()
+    if pool:
+        with pool.connection() as c:
+            yield c
+        return
     with psycopg.connect(settings.pg_dsn, autocommit=True, row_factory=dict_row) as c:
         yield c
 
