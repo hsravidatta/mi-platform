@@ -21,6 +21,7 @@ from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from starlette.middleware.sessions import SessionMiddleware
 from temporalio.client import Client
+from temporalio.service import RPCError
 
 from mi import access, db, events, landscape, warroom
 from mi.api import cockpit as ck
@@ -544,7 +545,10 @@ async def demo_reset(request: Request) -> dict:
     client = await temporal()
     async for wf in client.list_workflows("ExecutionStatus='Running'"):
         if wf.workflow_type in ("MajorIncidentWorkflow", "ApprovalWorkflow"):
-            await client.get_workflow_handle(wf.id).terminate("demo reset")
+            try:            # terminating an MI also ends its approval child: that one is then already completed
+                await client.get_workflow_handle(wf.id).terminate("demo reset")
+            except RPCError:
+                pass
     from mi import cli
     await asyncio.to_thread(cli.reset)
     return {"reset": True}
