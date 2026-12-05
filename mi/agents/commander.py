@@ -125,7 +125,8 @@ def merge(findings: list[dict], runbook: dict) -> dict:
     conf = max([best["confidence"]] if best else [0.0])
     if runbook.get("applies"):
         conf = min(0.97, max(conf, runbook.get("confidence", 0)) + 0.05)
-    hypothesis = (best["hypothesis"] if best else runbook.get("diagnosis", "Root cause not yet identified"))
+    hypothesis = (best["hypothesis"] if best else runbook["diagnosis"] if runbook.get("applies")
+                  else "Root cause not yet identified: no LOB agent found a cause and no runbook matched")
     evidence = (best.get("evidence", []) if best else []) + runbook.get("evidence", [])
     return {"hypothesis": hypothesis, "confidence": round(conf, 2), "evidence": evidence[:10],
             "ruled_out": [{"lob": f["lob"], "why": f["hypothesis"]} for f in ruled_out],

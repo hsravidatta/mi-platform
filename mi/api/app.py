@@ -21,7 +21,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 from temporalio.client import Client
 
-from mi import db, events
+from mi import db, events, landscape, warroom
+from mi.api import cockpit as ck
 from mi.config import settings
 from mi.tools import registry
 
@@ -107,15 +108,17 @@ def cockpit(request: Request):
 
 @app.get("/api/me")
 def me(request: Request) -> dict:
-    return need_user(request)
+    u = need_user(request)
+    name, team = _display(u)
+    return {**u, "display": name, "team": team}
 
 
 # ------------------------------------------------------------------ incidents, timeline, summaries
 @app.get("/api/incidents")
 def incidents(request: Request) -> list[dict]:
     need_user(request)
-    return db.q("SELECT number, title, priority, mode, parent, stage, service, impacted_services, created_at "
-                "FROM mi_incident ORDER BY (mode='mi') DESC, created_at DESC LIMIT 50")
+    return db.q("SELECT number, title, priority, mode, parent, stage, service, impacted_services, created_at, historical "
+                "FROM mi_incident WHERE NOT historical ORDER BY (mode='mi') DESC, created_at DESC LIMIT 100")
 
 
 @app.get("/api/events")
@@ -140,6 +143,97 @@ async def command(number: str, request: Request, body: dict = Body(...)) -> dict
         raise HTTPException(403, "MIM manager only")
     await (await temporal()).get_workflow_handle(f"mi-{number}").signal("command", {"command": body.get("command")})
     events.emit(number, u["name"], "override", f"Command '{body.get('command')}' by {u['name']}", actor_type="human")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Cockpit read models
+@app.get("/api/dashboard")
+async def api_dashboard(request: Request) -> dict:
+    need_user(request)
+    return await ck.dashboard()
+
+
+@app.get("/api/agents")
+async def api_agents(request: Request) -> dict:
+    need_user(request)
+    return await ck.agents()
+
+
+@app.get("/api/landscape")
+def api_landscape(request: Request) -> dict:
+    need_user(request)
+    return landscape.snapshot()
+
+
+@app.get("/api/mi/{number}")
+async def api_workspace(number: str, request: Request) -> dict:
+    need_user(request)
+    w = await ck.workspace(number)
+    if not w:
+        raise HTTPException(404, "incident not found")
+    return w
+
+
+@app.get("/api/history")
+def api_history(request: Request, q: str = "") -> list[dict]:
+    need_user(request)
+    return ck.history(q)
+
+
+@app.get("/api/reports/{number}")
+def api_report(number: str, request: Request) -> dict:
+    need_user(request)
+    row = db.q1("SELECT body FROM mi_report WHERE incident=%s", (number,))
+    if not row:
+        raise HTTPException(404, "no report yet")
+    return row["body"]
+
+
+# ------------------------------------------------------------------ war room
+def _display(u: dict) -> tuple[str, str]:
+    """Cockpit login → war-room name/team (from the on-call roster when the login matches a person)."""
+    import yaml
+    r = yaml.safe_load(warroom.ROSTER.read_text())
+    people = list(r.get("always", [])) + [p for v in (r.get("lob") or {}).values() for p in v]
+    for p in people:
+        if p.get("login") and p["login"].lower() == u["name"].lower():
+            return p["name"], p["team"]
+    first = u["name"].split(".")[0].lower()
+    for p in people:
+        if p["name"].split()[0].lower() == first:
+            return p["name"], p["team"]
+    return u["name"], {"mim_manager": "Major Incident Mgmt", "lob_engineer": "LOB engineer"}.get(u["role"], "Observer")
+
+
+@app.post("/api/mi/{number}/warroom")
+def warroom_post(number: str, request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "empty message")
+    if not warroom.is_open(number):
+        raise HTTPException(409, "the war room opens when the Major Incident is declared")
+    name, team = _display(u)
+    return warroom.post(number, name, "cockpit", text[:2000], team)
+
+
+@app.post("/api/mi/{number}/warroom/join")
+def warroom_join(number: str, request: Request) -> dict:
+    u = need_user(request)
+    if not warroom.is_open(number):
+        raise HTTPException(409, "the war room opens when the Major Incident is declared")
+    name, team = _display(u)
+    warroom.join(number, name, team)
+    return {"ok": True, "name": name}
+
+
+@app.post("/api/mi/{number}/resolve")
+async def manual_resolve(number: str, request: Request, body: dict = Body(default={})) -> dict:
+    u = need_user(request)
+    if u["role"] != "mim_manager":
+        raise HTTPException(403, "MIM manager only")
+    await (await temporal()).get_workflow_handle(f"mi-{number}").signal(
+        "command", {"command": "resolve", "note": (body.get("note") or "")[:500], "by": f"{u['name']} ({u['auth']})"})
     return {"ok": True}
 
 
@@ -191,6 +285,17 @@ button{{padding:11px 16px;border:0;border-radius:8px;font-weight:600;cursor:poin
 <button class="{'a' if dec == 'approve' else 'r'}" id="go">Confirm: {dec}</button><a href="/" style="color:#22d3ee">Open MI Cockpit</a>
 <script>document.getElementById('go').onclick=async()=>{{const r=await fetch('/api/approvals/{e(approval_id)}/decision',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{decision:'{dec}'}})}});
 const j=await r.json();document.getElementById('s').textContent=r.ok?(j.ok?'Decision recorded · workflow resumed':'Already '+j.status):(j.detail||'error');}}</script></div></body></html>"""
+
+
+@app.get("/reports/{number}", response_class=HTMLResponse)
+def report_page(number: str, request: Request):
+    if not user(request):
+        return RedirectResponse(f"/login?next=/reports/{number}", 303)
+    row = db.q1("SELECT body FROM mi_report WHERE incident=%s", (number,))
+    if not row:
+        raise HTTPException(404, "no report yet")
+    from mi.api.report_html import render
+    return render(row["body"])
 
 
 # ------------------------------------------------------------------ live stream (SSE)
@@ -305,7 +410,17 @@ async def teams_outgoing(request: Request, authorization: str = Header("")) -> d
             except HTTPException as exc:
                 reply = f"Not allowed: {exc.detail}"
     else:
-        reply = "Commands: status · summary <INC> · approve <ID> · reject <ID> <reason>"
+        # anything else said to @MI in the channel goes into the war room of the MI it names (or the only active one)
+        m = re.search(r"INC\d{7}", text)
+        active = [r["number"] for r in db.q(f"SELECT number FROM mi_incident WHERE {ck.ACTIVE}")]
+        target = m.group(0) if m else (active[0] if len(active) == 1 else None)
+        if target and warroom.is_open(target):
+            row = warroom.post(target, who, "teams", text[:2000], "Teams")
+            tags = ", ".join(t.replace("_", " ") for t in row["tags"]) or "noted"
+            reply = f"Captured in the {target} war room ({tags})."
+        else:
+            reply = ("Which MI? Mention the incident number (e.g. INC0010000). "
+                     "Commands: status · summary <INC> · approve <ID> · reject <ID> <reason>")
     events.emit(None, who, "teams_message", f"Teams: {text[:120]}", actor_type="human")
     return {"type": "message", "text": reply}
 

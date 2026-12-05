@@ -50,9 +50,17 @@ def _interpret(action: str, out: Any) -> tuple[bool, str]:
 
 
 def find(s: RB) -> RB:
+    """Best keyword match, accepted only if the runbook covers one of this incident's impacted CIs: a runbook for
+    another system must never be run (or proposed) for this incident, even when that other system is also down."""
+    from mi import db
     hits = registry.call(AGENT, "kb.search", {"q": s["symptoms"], "type": "runbook"}, incident=s["number"])["results"]
-    rid = hits[0]["id"] if hits else None
-    return {"runbook_id": rid, "doc": knowledge.get(rid) if rid else {}}
+    row = db.q1("SELECT impacted_cis, ci FROM mi_incident WHERE number=%s", (s["number"],)) or {}
+    scope = set(row.get("impacted_cis") or []) | ({row["ci"]} if row.get("ci") else set())
+    for h in hits:
+        doc = knowledge.get(h["id"]) or {}
+        if not doc.get("cis") or not scope or scope & set(doc["cis"]):
+            return {"runbook_id": h["id"], "doc": doc}
+    return {"runbook_id": None, "doc": {}}
 
 
 def diagnose(s: RB) -> RB:

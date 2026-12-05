@@ -104,6 +104,8 @@ POLICY: dict[str, list[str]] = {
     "agent-commander": READ,
     "agent-runbook": READ,
     "agent-summary": READ,
+    "agent-rca": READ,
+    "agent-scribe": READ,
     "agent-erp": [t for t in READ if t.split(".")[0] in ("sap", "sfdc", "cpi", "sn", "opsramp", "kb")],
     "agent-network": ["opsramp.alerts", "sn.incident.get", "sn.change.recent", "sn.cmdb.relationships", "kb.search"],
     "agent-security": ["opsramp.alerts", "sn.incident.get", "kb.search"],

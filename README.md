@@ -43,16 +43,34 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
   ServiceNow, its children are closed, and the summary is versioned (v1 to v4).
 - **Several P1/P2s at once.** Each P1 gets its own Temporal workflow `mi-<INC>`. P2s are watched, and related
   incidents are linked as children.
-- **MI Cockpit** at `:8000`: local sign-in (3 roles), live timeline (SSE), stage stepper, approvals with deep
-  links, summary, lab health, tool-call governance ledger and API-activity log. The Entra ID button is present but
-  disabled until milestone 3.
+- **MI Cockpit**: local sign-in (3 roles), live everywhere (SSE).
+  - **Dashboard:** running MIs side by side (each with its own stage, "needs you / agents working" banner and inline
+    approve), KPIs (waiting on humans, agents healthy, landscape issues, median time to restore, detect → declare),
+    agent fleet, landscape health, MI trend and recently resolved MIs with reports.
+  - **MI workspace** per incident: stage stepper with timestamps, approvals with why / blast radius / rollback /
+    change, and tabs for overview, war room, timeline, investigation (LOB findings + runbook diagnostics),
+    actions, versioned summary and RCA report. Every click shows a live tracker of what the platform did next.
+  - **War room** per declared MI: on-call SMEs invited from the roster, chat in the Cockpit or via `@MI` in Teams,
+    agent events mirrored in, the Scribe agent tags decisions / actions / customer impact / hypotheses, `@mi` answers.
+  - **Landscape:** 42 SAP systems, 7 Salesforce orgs and 6 integrations, by family, environment and status
+    (the order-to-cash chain is live from the lab, the rest synthetic). Systems in a running MI are outlined.
+  - **Agents:** all 10 agents with live health (A2A card probe / Temporal pollers), busy/idle, owner, autonomy,
+    tool calls and last action.
+  - **History & reports:** searchable MI history and printable RCA reports.
+- **RCA agent**: at resolution it drafts the post-incident report (five whys from the known error, contributing
+  factors, SME notes from the war room, approvals, timeline, preventive actions) and raises a ServiceNow problem.
+- **Scenario S1 (Email)** runs alongside S3 to show two P1s at once. No runbook matches, so engineers fix it in
+  the war room and the MIM manager clicks *Mark resolved*.
 - **Teams without admin.** Adaptive Cards go to a *Workflows* webhook URL that you create in your own channel.
   An *outgoing webhook* (HMAC) accepts `status`, `summary <INC>`, `approve <ID>` and `reject <ID> <reason>`.
 - **LLM optional.** `LLM_MODE=rules` runs with no model at all. `live` uses **your LiteLLM server**
   (OpenAI-compatible). `record` and `replay` give a deterministic demo.
 
-Not in this release (see [Roadmap](#roadmap)): scenarios S1 Email and S2 Internet, the RCA agent, Entra ID sign-in,
-local models (Laya, Qwen3) and the resilience extras from `docs/11`.
+Not in this release (see [Roadmap](#roadmap)): an Email lab with self-healing (S1 is human-led), scenario S2
+Internet, Entra ID sign-in, local models (Laya, Qwen3) and the resilience extras from `docs/11`.
+
+**What to configure for real systems** (ServiceNow PDI, Teams channels and war room, agents, roster, landscape,
+LiteLLM): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Guide.md).
 
 ## Deploy, step by step
 
@@ -96,12 +114,17 @@ make status
 - SAP lab: http://localhost:8300/lab/status · Salesforce/CPI lab: http://localhost:8400/lab/status
 
 ### 6. Run the demo
-Sign in to the Cockpit at https://<this-host> as `priya.nair` and press **Start S3**, or run `make demo`. Then:
-1. Watch alerts become a P1, children get linked, and the declaration approval appear (about 1 minute).
-2. Approve **INC…-declare** in the Cockpit, by Teams `approve <ID>`, or by setting *Major incident state =
-   Accepted* on the P1 in ServiceNow (the PDI Workbench path).
-3. Watch the LOB A2A findings, runbook diagnostics and summary v2 arrive. Approve **R1** (Tier 3), then **R2–R4**.
-4. Verification passes. The workflow reaches **RESOLVED** and summary v4 is posted.
+Sign in to the Cockpit at https://<this-host> as `priya.nair`, pick **S1 + S3 together** in the top bar and press
+**Start** (or `make demo` for S3 only). Then:
+1. Dashboard: alerts become a P1 for SAP; a user raises a P1 for email. Both cards show **Needs you · Approve:
+   Declare Major Incident** (about 1 minute). Children and the P2 are linked to the SAP MI.
+2. Approve each declaration on its card (or in Teams `@MI approve <ID>`, or *Major incident state = Accepted* in
+   ServiceNow). The tracker shows: declared → war room opened → agents investigating.
+3. Open a war room: the synthetic SMEs post what they see and decide; the Scribe tags it; try `@mi approvals`.
+4. SAP MI: LOB findings and runbook diagnostics arrive; approve **R1** (Tier 3, emergency change), then **R2–R4**.
+   Verification passes, it resolves, and the RCA report and problem record appear.
+5. Email MI: no runbook matched, so it waits for people. When the SMEs say the queue drained, click
+   **Mark resolved** and type what fixed it. The RCA agent drafts its report too.
 
 `make reset` restores the starting state. `make chaos-worker` kills one worker mid-incident to show that Temporal
 resumes the work on the other. `make break-sap` injects the fault by hand.
@@ -151,15 +174,16 @@ pgvector, Redis, `nats-server` 2.10 and the `temporal` CLI 1.6 on the PATH, plus
 
 ```
 mi/
-  agents/        commander (LangGraph triage + merge), runbook, summary, a2a_client
+  agents/        commander (LangGraph triage + merge), runbook, summary, scribe (war room), rca, a2a_client
   workflows/     Temporal: MajorIncidentWorkflow, ApprovalWorkflow, ITSMSync, OpsRampPoll + activities
   intake/        NATS consumers: alert correlation, ITSM changes, child linking, approvals from ServiceNow
   tools/         governed tool registry: per-agent allow-list, risk tier, audit ledger
   clients/       ServiceNow, OpsRamp, SAP/SFDC lab, Teams, LiteLLM (all calls logged)
   mocks/         ServiceNow Table API + Change API emulator, OpsRamp v2 emulator
   lab/           SAP S/4HANA + Basis lab, Salesforce + CPI lab, monitor → OpsRamp, labctl
-  api/           MI Cockpit (FastAPI, SSE, local auth, approvals, Teams outgoing, tool gateway)
-knowledge/       runbooks, known errors, PIRs, service docs (markdown + front matter)
+  api/           MI Cockpit (FastAPI, SSE, local auth, dashboard/workspace read models, war room, reports, tool gateway)
+  warroom.py     war room per MI · landscape.py  landscape health · history.py  synthetic MI history
+knowledge/       runbooks, known errors, PIRs, service docs, on-call roster, landscape (55 systems)
 agents/          LOB agent repos (git submodules)
 docs/            blueprint and architecture
 docker/nginx/     nginx.conf (TLS reverse proxy); certs/ is generated and git-ignored
@@ -189,8 +213,9 @@ make test        # platform unit tests + each LOB repo's tests
 
 | Milestone | Adds |
 |---|---|
-| **M1 (this)** | Walking skeleton: S3 end to end, A2A LOB repos, approvals, Cockpit, Teams no-admin |
-| M2 | Scenarios S1 Email (Exchange/M365 lab) and S2 Internet (WAN/DNS lab); RCA agent with 5-whys and PIR draft; local models via `make models` (`models/models.lock.yaml`) |
+| **M1** | Walking skeleton: S3 end to end, A2A LOB repos, approvals, Cockpit, Teams no-admin |
+| **M1.1 (this)** | Command-centre Cockpit (dashboard, multi-MI workspaces, landscape, agents, history), war room + Scribe, RCA agent, S1 human-led scenario |
+| M2 | Email lab with self-healing and S2 Internet (WAN/DNS lab); PDI CMDB seed by sys_id; local models via `make models` |
 | M3 | Entra ID sign-in (Keycloak broker, no app registration needed in your tenant for the demo), Cockpit history and PIR pages |
 | M4 | Resilience from `docs/11`: circuit breakers, bulkheads, chaos drills, adaptive concurrency, game-day script |
 

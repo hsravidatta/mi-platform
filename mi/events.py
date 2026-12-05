@@ -37,7 +37,32 @@ def emit(incident: str | None, actor: str, kind: str, summary: str,
     except redis.RedisError as exc:  # live view degrades, the log is still written
         log.warning("redis publish failed: %s", exc)
     log.info("[%s] %s %s: %s", incident, actor, kind, summary)
+    if incident and kind in MIRROR:
+        _mirror(incident, actor, kind, summary)
     return event
+
+
+# Key agent events are mirrored into the MI's war room, so SMEs see what the agents are doing without switching views.
+MIRROR = {"finding", "hypothesis", "approval_requested", "approval_decided", "action_executed", "verify",
+          "state_change", "change_created", "resolved", "rca_drafted", "step_skipped", "investigation_open",
+          "awaiting_manual", "manual_resolution"}
+ACTOR_NAME = {"mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent",
+              "agent-erp": "ERP agent", "agent-network": "Network agent", "agent-security": "Security agent",
+              "agent-cloud": "Cloud agent", "agent-summary": "Summary agent", "agent-rca": "RCA agent"}
+
+
+def _mirror(incident: str, actor: str, kind: str, summary: str) -> None:
+    try:
+        if not db.q1("SELECT 1 AS x FROM mi_warroom_member WHERE incident=%s LIMIT 1", (incident,)):
+            return
+        human = kind == "approval_decided"
+        row = db.q1("INSERT INTO mi_warroom_msg (incident, author, team, source, text, tags) VALUES (%s,%s,%s,'agent',%s,%s) "
+                    "RETURNING *", (incident, ACTOR_NAME.get(actor, actor) if not human else "MI Commander",
+                                    "AI agent", summary, db.j([kind])))
+        _r().publish(CHANNEL, json.dumps({"type": "warroom", "incident": incident, "event": "message", "message": row},
+                                         default=str))
+    except Exception as exc:  # the war room mirror must never break the incident
+        log.warning("war room mirror failed: %s", exc)
 
 
 def timeline(incident: str, after_id: int = 0) -> list[dict]:

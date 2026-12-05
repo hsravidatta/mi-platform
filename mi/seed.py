@@ -17,8 +17,9 @@ CIS = [
     ("vm-sap-app-01", "cmdb_ci_server", "Cloud-Platform"), ("cpi-iflow-sfdc-order-to-s4", "cmdb_ci_appl", "Integration-Ops"),
     ("sfdc-org-prod", "cmdb_ci_appl", "CRM-Salesforce"), ("dns-resolver-prod", "cmdb_ci_appl", "Network-Ops"),
     ("wan-edge-01", "cmdb_ci_netgear", "Network-Ops"),
+    ("exo-tenant-prod", "cmdb_ci_appl", "Messaging"), ("mail-gw-01", "cmdb_ci_server", "Messaging"),
 ]
-SERVICES = ["SAP S/4HANA Order-to-Cash", "Salesforce Sales Cloud", "Salesforce → SAP Order Integration"]
+SERVICES = ["SAP S/4HANA Order-to-Cash", "Salesforce Sales Cloud", "Salesforce → SAP Order Integration", "Corporate Email"]
 RELS = [
     ("SAP S/4HANA Order-to-Cash", "sap-s4-prd", "Depends on::Used by"),
     ("sap-s4-prd", "sap-s4-db-prd", "Depends on::Used by"),
@@ -30,6 +31,8 @@ RELS = [
     ("cpi-iflow-sfdc-order-to-s4", "sap-s4-prd", "Depends on::Used by"),
     ("cpi-iflow-sfdc-order-to-s4", "sfdc-org-prod", "Depends on::Used by"),
     ("Salesforce Sales Cloud", "sfdc-org-prod", "Depends on::Used by"),
+    ("Corporate Email", "exo-tenant-prod", "Depends on::Used by"),
+    ("exo-tenant-prod", "mail-gw-01", "Depends on::Used by"),
 ]
 
 
@@ -60,7 +63,8 @@ def seed() -> None:
         "number": "PRB0040012", "short_description": "Month-end billing job exhausts SAP dialog work processes",
         "cmdb_ci": "sap-job-zbill-monthend", "state": "102",
         "u_open_actions": "PIR-2026-09 #2: cap ZBILL_MONTHEND at 8 parallel tasks and run after 20:00 — OVERDUE"})
-    log.info("seed complete")
+    from mi import history
+    log.info("seed complete (%s historical MIs added)", history.seed_history())
 
 
 def scenario_pre_state() -> None:

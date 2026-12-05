@@ -1,0 +1,20 @@
+# login: the MI Cockpit user (COCKPIT_USERS) or Entra UPN that is this person, so their war-room posts carry their name.
+# On-call roster used to invite SMEs into a Major Incident war room. Synthetic: replace with your own
+# (or wire it to ServiceNow On-Call Scheduling: GET /api/now/on_call_rota/whoisoncall). See docs/12 §4.
+always:
+  - { name: Priya Nair,    login: priya.nair,  team: Major Incident Mgmt, role: MIM Manager (incident commander) }
+  - { name: Meera Pillai,  team: Service Desk / Comms, role: Communications lead }
+lob:
+  erp:
+    - { name: Ravi Kumar,    team: ERP-SAP-Basis,   role: SAP Basis on-call }
+    - { name: Anita Desai,   team: Integration-Ops, role: SAP Integration Suite (CPI) on-call }
+    - { name: Rahul Iyer,    team: CRM-Salesforce,  role: Salesforce platform on-call }
+    - { name: Sofia Martins, team: Finance-Apps,    role: Business owner, Order-to-Cash }
+  network:
+    - { name: Arjun Mehta,   login: arjun.mehta, team: Network-Ops,     role: Network on-call }
+  security:
+    - { name: Lena Fischer,  team: SecOps,          role: Security on-call }
+  cloud:
+    - { name: Tom Becker,    team: Cloud-Platform,  role: Cloud / hosting on-call }
+  messaging:
+    - { name: Kavya Rao,     team: Messaging,       role: Exchange / M365 on-call }

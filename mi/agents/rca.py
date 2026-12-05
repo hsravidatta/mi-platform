@@ -1,0 +1,136 @@
+"""RCA agent: drafts the post-incident report (RCA / PIR draft) when a Major Incident is resolved (docs/08 Part B).
+
+Grounded only in records: the event log, approvals, war-room captures, ServiceNow changes and problems, and the
+knowledge base. Timings are computed by code. With LLM_MODE=live the model may polish the narrative, never the facts.
+A ServiceNow Problem is raised so the preventive actions have an owner.
+"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any
+
+from mi import db, knowledge, warroom
+from mi.clients import llm
+from mi.tools import registry
+
+AGENT = "agent-rca"
+
+
+def _ts(ev: list[dict], *kinds: str) -> dt.datetime | None:
+    for e in ev:
+        if e["kind"] in kinds:
+            return e["ts"]
+    return None
+
+
+def _mins(a: dt.datetime | None, b: dt.datetime | None) -> float | None:
+    return round((b - a).total_seconds() / 60, 1) if a and b else None
+
+
+def build(number: str) -> dict:
+    inc = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,)) or {}
+    ev = db.q("SELECT id, ts, actor, actor_type, kind, summary, payload FROM mi_event WHERE incident=%s ORDER BY id", (number,))
+    appr = db.q("SELECT id, tier, title, status, decided_by, created_at, decided_at, escalation_level, change_number "
+                "FROM mi_approval WHERE incident=%s ORDER BY created_at", (number,))
+    summ = db.q1("SELECT body, version FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (number,))
+    hyp = next((e for e in reversed(ev) if e["kind"] == "hypothesis"), None)
+    cause = hyp["summary"] if hyp else (inc.get("root_cause") or "Root cause not confirmed: see contributing factors")
+    conf = (hyp["payload"] or {}).get("confidence") if hyp else None
+
+    t_detect = ev[0]["ts"] if ev else inc.get("created_at")
+    t_declare = _ts(ev, "mi_declared")
+    t_cause = hyp["ts"] if hyp else None
+    t_mitigate = _ts(ev, "verify")
+    t_resolve = _ts(ev, "resolved")
+    metrics = {"detect_to_declare_min": _mins(t_detect, t_declare), "declare_to_cause_min": _mins(t_declare, t_cause),
+               "cause_to_mitigated_min": _mins(t_cause, t_mitigate), "total_duration_min": _mins(t_detect, t_resolve),
+               "approvals": len(appr), "approval_escalations": sum(a["escalation_level"] for a in appr),
+               "child_incidents": db.q1("SELECT count(*) AS n FROM mi_incident WHERE parent=%s", (number,))["n"],
+               "summary_versions": summ["version"] if summ else 0}
+
+    ke_hits = registry.call(AGENT, "kb.search", {"q": cause, "type": "known_error"}, incident=number)["results"]
+    ke = knowledge.get(ke_hits[0]["id"]) if ke_hits and ke_hits[0]["score"] >= 3 else None
+    changes = []
+    try:
+        ci = inc.get("ci") or ""
+        for c in (inc.get("impacted_cis") or [ci]):
+            changes += registry.call(AGENT, "sn.change.recent", {"ci": c}, incident=number).get("changes", [])
+    except Exception:
+        pass
+    seen, recent_changes = set(), []
+    for c in changes:
+        if c.get("number") not in seen and not str(c.get("short_description") or "").startswith("[INC"):
+            seen.add(c.get("number"))
+            recent_changes.append({"number": c.get("number"), "text": c.get("short_description"), "ci": c.get("cmdb_ci")})
+
+    caps = warroom.captured(number)
+    ruled_out = [e["summary"] for e in ev if e["kind"] == "finding" and "[ruled out]" in e["summary"]]
+    contributing = ([f"Recent change {c['number']}: {c['text']}" for c in recent_changes[:3]]
+                    + [f"{m['author']} ({m['team']}): {m['text']}" for m in caps if "hypothesis" in m["tags"]][:4])
+    five = (ke or {}).get("five_whys") or [
+        f"Users were impacted because {inc.get('title', 'the service failed')}.",
+        f"That happened because: {cause}",
+        "Why did that condition arise? To be completed by the problem owner (no known error matched).",
+    ]
+    prevent = [{**p, "status": "proposed"} for p in (ke or {}).get("preventive_actions", [])] or [
+        {"action": "Problem owner to confirm the root cause and define permanent fix", "owner": "Problem Mgmt",
+         "due_days": 5, "status": "proposed"}]
+
+    timeline = [{"ts": e["ts"], "actor": e["actor"], "kind": e["kind"], "text": e["summary"]} for e in ev
+                if e["kind"] in ("mi_proposed", "mi_declared", "warroom_opened", "hypothesis", "change_created",
+                                 "approval_decided", "action_executed", "verify", "resolved", "warroom_capture",
+                                 "manual_resolution")]
+    went_well = []
+    if ruled_out:
+        went_well.append(f"{len(ruled_out)} LOB(s) ruled out in parallel by their agents within minutes, no bridge call needed")
+    if metrics["declare_to_cause_min"] is not None:
+        went_well.append(f"Root cause identified {metrics['declare_to_cause_min']} min after declaration with "
+                         f"{'runbook-confirmed' if ke else 'agent'} evidence")
+    if appr and all(a["status"] == "approved" for a in appr):
+        went_well.append("Every write action ran only after a human approval of the right tier, with an emergency change for Tier 3")
+    improve = []
+    if metrics["approval_escalations"]:
+        improve.append(f"{metrics['approval_escalations']} approval escalation(s): approvers were slow to respond; review on-call reachability")
+    if any("OVERDUE" in (c.get("text") or "") for c in recent_changes) or ke:
+        improve.append("A known error existed and its preventive action was still open: recurrence was avoidable")
+    if not caps:
+        improve.append("Few SME notes were captured in the war room: ask engineers to post findings there, not in side chats")
+
+    body: dict[str, Any] = {
+        "incident": number, "title": inc.get("title"), "priority": inc.get("priority"),
+        "services": inc.get("impacted_services") or [inc.get("service")],
+        "status": "Draft for problem owner review",
+        "executive_summary": (summ["body"].get("exec") if summ else "") or "",
+        "impact": (summ["body"].get("business_impact") if summ else {}) or {},
+        "root_cause": {"statement": cause, "confidence": conf, "known_error": (ke or {}).get("id"),
+                       "known_error_title": (ke or {}).get("title")},
+        "five_whys": five, "contributing_factors": contributing, "ruled_out": ruled_out,
+        "recent_changes": recent_changes[:5],
+        "actions_taken": [{"ts": e["ts"], "text": e["summary"]} for e in ev if e["kind"] == "action_executed"],
+        "approvals": [{"id": a["id"], "tier": a["tier"], "title": a["title"], "status": a["status"],
+                       "by": a["decided_by"], "change": a["change_number"],
+                       "wait_min": _mins(a["created_at"], a["decided_at"])} for a in appr],
+        "war_room": {"members": warroom.members(number), "captured": caps},
+        "timeline": timeline, "metrics": metrics, "went_well": went_well, "to_improve": improve,
+        "preventive_actions": prevent,
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    polished = llm.complete("reasoning", "Write a 4-sentence RCA narrative for executives from these facts. "
+                            "Keep every number and name. Add nothing.", str({k: body[k] for k in ("root_cause", "metrics", "five_whys")}))
+    body["narrative"] = polished or (
+        f"{number} affected {', '.join(s for s in body['services'] if s)} for {metrics['total_duration_min']} minutes. "
+        f"Root cause: {cause.rstrip('.')}. "
+        + (f"This matches known error {ke['id']}. " if ke else "")
+        + (f"{len(body['actions_taken'])} remediation action(s) ran after {len(appr)} human approval(s); "
+           if body["actions_taken"] else
+           f"No runbook matched, so remediation was human-led in the war room "
+           f"({sum(1 for c in caps if 'action' in c['tags'])} action(s) and "
+           f"{sum(1 for c in caps if 'decision' in c['tags'])} decision(s) captured); ")
+        + f"{len(prevent)} preventive action(s) are proposed.")
+    return body
+
+
+def save(number: str, body: dict) -> dict:
+    db.q("INSERT INTO mi_report (incident, body) VALUES (%s,%s) ON CONFLICT (incident) DO UPDATE SET body=EXCLUDED.body, "
+         "created_at=now()", (number, db.j(body)))
+    return body

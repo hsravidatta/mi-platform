@@ -104,6 +104,42 @@ CREATE TABLE IF NOT EXISTS opsramp_alert (
   data JSONB NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- war room (one per Major Incident): SMEs and agents talk; the Scribe agent tags what matters for RCA + comms
+CREATE TABLE IF NOT EXISTS mi_warroom_member (
+  incident TEXT NOT NULL,
+  name TEXT NOT NULL,
+  team TEXT,
+  role TEXT,
+  status TEXT NOT NULL DEFAULT 'invited',   -- invited | joined
+  invited_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  joined_at TIMESTAMPTZ,
+  PRIMARY KEY (incident, name)
+);
+CREATE TABLE IF NOT EXISTS mi_warroom_msg (
+  id BIGSERIAL PRIMARY KEY,
+  incident TEXT NOT NULL,
+  ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+  author TEXT NOT NULL,
+  team TEXT,
+  source TEXT NOT NULL DEFAULT 'cockpit',   -- cockpit | teams | agent
+  text TEXT NOT NULL,
+  tags JSONB NOT NULL DEFAULT '[]',         -- observation | hypothesis | action | decision | customer_impact | question
+  reply_to BIGINT
+);
+CREATE INDEX IF NOT EXISTS mi_warroom_msg_incident ON mi_warroom_msg (incident, id);
+
+-- RCA / post-incident report drafted by the RCA agent at resolution
+CREATE TABLE IF NOT EXISTS mi_report (
+  incident TEXT PRIMARY KEY,
+  body JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS declared_at TIMESTAMPTZ;
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS resolved_at TIMESTAMPTZ;
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS root_cause TEXT;
+ALTER TABLE mi_incident ADD COLUMN IF NOT EXISTS historical BOOLEAN NOT NULL DEFAULT false;
 """
 
 

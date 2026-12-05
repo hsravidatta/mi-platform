@@ -5,175 +5,737 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MI Cockpit</title>
 <style>
-:root{--bg:#0b1222;--panel:#111a2e;--line:#1e293b;--ink:#e2e8f0;--mute:#94a3b8;--agent:#34d399;--human:#22d3ee;--sys:#94a3b8;--warn:#fbbf24;--bad:#fb7185;--new:#a3e635}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);background:#0e1628;position:sticky;top:0;z-index:2}
-h1{font-size:17px;margin:0 12px 0 0}
-.steps{display:flex;flex-wrap:wrap;gap:4px}
-.steps span{font-size:11px;padding:3px 7px;border-radius:999px;border:1px solid var(--line);color:var(--mute)}
-.steps span.on{background:#14532d;border-color:var(--agent);color:#dcfce7}
-.steps span.done{color:#86efac;border-color:#166534}
-.sp{flex:1}
-button{font:inherit;border-radius:8px;border:1px solid var(--line);background:#1e293b;color:var(--ink);padding:7px 12px;cursor:pointer}
-button.pri{background:#22d3ee;color:#04202a;border:0;font-weight:600}
-button.ok{background:#34d399;color:#05261a;border:0;font-weight:600}
-button.no{background:#fb7185;color:#3b0a14;border:0;font-weight:600}
-button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-main{display:grid;grid-template-columns:300px minmax(0,1fr) 380px;gap:14px;padding:14px 18px}
-@media(max-width:1100px){main{grid-template-columns:1fr}}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
-.panel h2{font-size:13px;margin:0 0 8px;color:#f8fafc;display:flex;justify-content:space-between;align-items:center}
-.muted{color:var(--mute);font-size:12px}
-.inc{padding:8px;border-radius:8px;cursor:pointer;border:1px solid transparent;margin-bottom:4px}
-.inc:hover,.inc.sel{border-color:#334155;background:#0f1a30}
-.tag{font-size:10px;padding:1px 6px;border-radius:4px;border:1px solid;margin-right:4px;white-space:nowrap}
-.t-mi{color:var(--bad);border-color:var(--bad)}.t-child{color:var(--mute);border-color:#475569}.t-watch{color:var(--warn);border-color:var(--warn)}
-.kv{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-size:13px}.kv b{font-weight:600;text-align:right}
-.ev{display:grid;grid-template-columns:62px 1fr;gap:8px;padding:8px 0;border-top:1px solid #16213a}
-.ev:first-child{border-top:0}
-.ev time{color:var(--mute);font-size:11px;font-variant-numeric:tabular-nums}
-.who{font-size:11px;font-weight:600}
-.a-agent{color:var(--agent)}.a-human{color:var(--human)}.a-system{color:var(--sys)}
-.kind{font-size:10px;color:var(--mute);margin-left:6px;text-transform:lowercase}
-.chips{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px}
-.chip{font-size:10px;background:#0b1222;border:1px solid #334155;border-radius:4px;padding:1px 5px;color:#cbd5e1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.k-hypothesis .txt{color:#fde68a}.k-finding .txt{color:#d1fae5}.k-policy_denied .txt{color:var(--bad)}.k-resolved .txt{color:#86efac;font-weight:600}
-#timeline{max-height:calc(100vh - 150px);overflow:auto}
-.appr{border:1px solid #334155;border-radius:10px;padding:10px;margin-bottom:8px}
-.appr .t{font-weight:600}.appr .row{display:flex;gap:8px;margin-top:8px}
-.tier3{border-color:var(--bad)}
-.sum p{margin:4px 0}.sum .head{font-weight:600}
-table{width:100%;border-collapse:collapse;font-size:11.5px}td{padding:3px 4px;border-top:1px solid #16213a;vertical-align:top}
-.deny{color:var(--bad)}.allow{color:var(--agent)}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+:root{
+  --bg:#0a1020;--panel:#101a2f;--panel2:#0d1628;--line:#1e2b45;--line2:#2a3a5c;--text:#e6edf7;--muted:#8fa0bb;--dim:#62748f;
+  --accent:#22d3ee;--accent-ink:#04202a;--ok:#34d399;--warn:#fbbf24;--crit:#fb7185;--info:#a78bfa;--human:#f9a8d4;
+  --radius:10px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line2);background:#16233d;color:var(--text);padding:6px 12px}
+button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:wait}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.ok{background:var(--ok);color:#052e1f;border-color:var(--ok);font-weight:600}
+button.bad{background:transparent;color:var(--crit);border-color:#7f2a3a}
+button.ghost{background:transparent}
+input,select,textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:7px 10px}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mono{font-family:var(--mono);font-size:12.5px}.muted{color:var(--muted)}.dim{color:var(--dim)}.small{font-size:12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.spacer{flex:1}
+.grid{display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+.card h3{margin:0 0 10px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;background:#18253f;border:1px solid var(--line2);font-size:12px;white-space:nowrap}
+.p1{background:#3b0f1b;border-color:#7f2a3a;color:#fecdd3}.p2{background:#3a2a07;border-color:#7a5a12;color:#fde68a}
+.st{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600}
+.st i{font-style:normal;display:inline-grid;place-items:center;width:16px;height:16px;border-radius:50%;font-size:10px;color:#061018}
+.st.ok i{background:var(--ok)}.st.warning i{background:var(--warn)}.st.critical i{background:var(--crit)}.st.maintenance i,.st.unknown i{background:#64748b}
+.st.ok{color:var(--ok)}.st.warning{color:var(--warn)}.st.critical{color:var(--crit)}.st.maintenance,.st.unknown{color:#94a3b8}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}.dot.up{background:var(--ok)}.dot.down{background:var(--crit)}.dot.busy{background:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.18);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(34,211,238,0)}}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}tr.click{cursor:pointer}tr.click:hover td{background:#13203a}
+
+/* header */
+header{position:sticky;top:0;z-index:20;background:rgba(10,16,32,.96);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.top{display:flex;align-items:center;gap:12px;padding:10px 20px}
+.top .row{flex-wrap:nowrap}.top a.small{white-space:nowrap}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;white-space:nowrap}
+.brand .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#22d3ee,#a78bfa);display:grid;place-items:center;color:#04121a;font-size:13px;font-weight:800}
+nav{display:flex;gap:2px;flex-wrap:nowrap;overflow-x:auto;min-width:0}
+nav a{color:var(--muted);padding:6px 9px;border-radius:7px;font-weight:500;white-space:nowrap}
+nav a:hover{color:var(--text);background:#13203a;text-decoration:none}
+nav a.on{color:var(--text);background:#18284a}
+.badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--crit);color:#2a0710;font-size:11px;font-weight:700;margin-left:4px}
+.badge.zero{display:none}
+.live{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.ticker{display:flex;gap:18px;overflow:hidden;white-space:nowrap;padding:6px 20px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);background:var(--panel2)}
+.ticker b{color:var(--text);font-weight:600}
+main{padding:18px 20px 80px;max-width:1500px;margin:0 auto}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
+
+/* KPIs */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px}
+.kpi .v{font-size:26px;font-weight:700;letter-spacing:-.01em}.kpi .l{font-size:12px;color:var(--muted)}
+.kpi .s{font-size:12px;color:var(--dim);margin-top:2px}.kpi.alert{border-color:#7f2a3a;background:#1c1020}.kpi.alert .v{color:var(--crit)}
+
+/* stage stepper */
+.stepper{display:flex;align-items:flex-start;gap:0;margin:4px 0}
+.step{flex:1;text-align:center;position:relative;font-size:11px;color:var(--dim)}
+.step::before{content:"";position:absolute;top:9px;left:-50%;width:100%;height:2px;background:var(--line2);z-index:0}
+.step:first-child::before{display:none}
+.step .b{position:relative;z-index:1;width:20px;height:20px;border-radius:50%;margin:0 auto 4px;background:var(--panel2);border:2px solid var(--line2);display:grid;place-items:center;font-size:10px}
+.step.done{color:var(--muted)}.step.done .b{background:var(--ok);border-color:var(--ok);color:#052e1f}.step.done::before{background:var(--ok)}
+.step.cur{color:var(--text);font-weight:700}.step.cur .b{border-color:var(--accent);background:#062a35;box-shadow:0 0 0 4px rgba(34,211,238,.15)}.step.cur::before{background:var(--ok)}
+.mini{display:flex;gap:4px;align-items:center}.mini span{width:18px;height:5px;border-radius:3px;background:var(--line2)}
+.mini span.d{background:var(--ok)}.mini span.c{background:var(--accent)}
+
+/* MI cards */
+.mis{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:14px}
+.mi{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px;cursor:pointer;display:flex;flex-direction:column;gap:10px}
+.mi:hover{border-color:var(--line2)}
+.mi.wait{border-color:#7a5a12;box-shadow:inset 3px 0 0 var(--warn)}
+.mi .t{font-weight:600;font-size:15px}
+.now{border-radius:8px;padding:9px 12px;background:#0c2230;border:1px solid #164457;display:flex;gap:10px;align-items:flex-start}
+.now.human{background:#2a2108;border-color:#6b5110}
+.now .ic{font-size:16px;line-height:1.2}
+.now .h{font-weight:600}.now .d{font-size:12.5px;color:var(--muted)}
+
+/* workspace */
+.wshead{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:14px 0}
+.tabs a{padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;font-weight:500}
+.tabs a.on{color:var(--text);border-color:var(--accent)}.tabs a:hover{text-decoration:none;color:var(--text)}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:14px}
+@media(max-width:1000px){.cols{grid-template-columns:1fr}.mis{grid-template-columns:1fr}}
+.appr{border:1px solid #6b5110;background:#1d1a0e;border-radius:10px;padding:12px;margin-top:10px}
+.appr dl{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:8px 0;font-size:13px}.appr dt{color:var(--muted)}.appr dd{margin:0}
+.ev{display:grid;grid-template-columns:70px 22px 1fr;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.ev .who{font-weight:600}.ev .k{font-size:11px;color:var(--dim)}
+.ev.human .who{color:var(--human)}.ev.agent .who{color:var(--accent)}.ev.system .who{color:var(--muted)}
+.ev.flash{animation:flash 2.4s}@keyframes flash{0%{background:#123247}100%{background:transparent}}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:3px 10px;border-radius:999px;border:1px solid var(--line2);background:transparent;color:var(--muted);font-size:12px}
+.chip.on{background:#18284a;color:var(--text);border-color:var(--accent)}
+
+/* war room */
+.wr{display:grid;grid-template-columns:220px minmax(0,1fr) 300px;gap:14px;height:calc(100vh - 300px);min-height:460px}
+@media(max-width:1100px){.wr{grid-template-columns:1fr;height:auto}}
+.chat{display:flex;flex-direction:column;min-height:0}
+.msgs{flex:1;overflow:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:88%}.msg .meta{font-size:11.5px;color:var(--dim);margin-bottom:2px}.msg .meta b{color:var(--muted)}
+.msg .bub{background:#14223b;border:1px solid var(--line2);padding:8px 11px;border-radius:10px;border-top-left-radius:3px}
+.msg.agent .bub{background:#0b2531;border-color:#164457}.msg.agent .meta b{color:var(--accent)}
+.msg.me{align-self:flex-end}.msg.me .bub{background:#1f2a52;border-color:#33407a;border-top-left-radius:10px;border-top-right-radius:3px}
+.tag{font-size:10.5px;padding:0 6px;border-radius:4px;margin-left:4px;font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.tag.decision{background:#2e1f5e;color:#c4b5fd}.tag.action{background:#0f3a2c;color:#6ee7b7}.tag.customer_impact{background:#3b0f1b;color:#fda4af}
+.tag.hypothesis{background:#3a2a07;color:#fde68a}.tag.observation{background:#13283f;color:#93c5fd}.tag.question{background:#2a2f3a;color:#cbd5e1}
+.composer{display:flex;gap:8px;margin-top:10px}.composer textarea{flex:1;resize:none;height:44px}
+.member{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px}.member .av{width:26px;height:26px;border-radius:50%;background:#1d2c4c;display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
+.member.invited{opacity:.55}
+
+/* landscape */
+.fam{margin-top:16px}.fam h2{display:flex;gap:10px;align-items:center}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:8px}
+.tile{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12.5px}
+.tile.warning{border-left-color:var(--warn)}.tile.critical{border-left-color:var(--crit);background:#1c1020}.tile.maintenance,.tile.unknown{border-left-color:#64748b}
+.tile .sid{font-family:var(--mono);font-weight:700;font-size:13px}.tile .n{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.mi{outline:2px solid var(--crit);outline-offset:1px}
+.bars{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:2px}
+.bars span{display:block;height:100%}
+
+/* drawer + toasts + tracker */
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,96vw);background:var(--panel);border-left:1px solid var(--line2);z-index:40;padding:18px;overflow:auto;transform:translateX(100%);transition:transform .2s}
+.drawer.open{transform:none}
+.toasts{position:fixed;right:18px;bottom:18px;z-index:50;display:flex;flex-direction:column;gap:8px;width:min(420px,92vw)}
+.toast{background:#13203a;border:1px solid var(--line2);border-left:4px solid var(--accent);border-radius:9px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:13px}
+.toast.ok{border-left-color:var(--ok)}.toast.err{border-left-color:var(--crit)}
+.track{list-style:none;padding:0;margin:6px 0 0;font-size:12.5px}.track li{display:flex;gap:6px;padding:2px 0;color:var(--muted)}.track li.done{color:var(--text)}
+.track li .i{width:16px;text-align:center}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid var(--line2);border-top-color:var(--accent);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.empty{color:var(--dim);padding:18px;text-align:center;border:1px dashed var(--line2);border-radius:10px}
+.chart{position:relative}.chart svg{display:block;width:100%;height:160px}
+.tip{position:absolute;pointer-events:none;background:#0b1222;border:1px solid var(--line2);border-radius:6px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
 </head>
 <body>
 <header>
-  <h1>MI Cockpit</h1>
-  <div class="steps" id="steps"></div>
-  <span class="sp"></span>
-  <span class="muted" id="who"></span>
-  <button class="pri" id="start" hidden>Start S3 (SAP + Salesforce)</button>
-  <button id="reset" hidden>Reset demo</button>
-  <a href="/logout" style="color:var(--mute);font-size:12px">Sign out</a>
+  <div class="top">
+    <div class="brand"><div class="logo">MI</div>MI Cockpit</div>
+    <nav id="nav">
+      <a href="#/" data-r="dash">Dashboard</a>
+      <a href="#/mis" data-r="mis">Incidents<span class="badge zero" id="b-mis">0</span></a>
+      <a href="#/approvals" data-r="approvals">Approvals<span class="badge zero" id="b-appr">0</span></a>
+      <a href="#/landscape" data-r="landscape">Landscape<span class="badge zero" id="b-land">0</span></a>
+      <a href="#/agents" data-r="agents">Agents</a>
+      <a href="#/history" data-r="history">History</a>
+      <a href="#/governance" data-r="governance">Governance</a>
+    </nav>
+    <div class="spacer"></div>
+    <div class="live"><span class="dot up" id="livedot"></span><span id="livetxt">live</span></div>
+    <div class="row" id="presenter" style="display:none">
+      <select id="scn" aria-label="Demo scenario"><option value="S3">S3 · SAP month-end</option><option value="S1">S1 · Email</option><option value="S1+S3">S1 + S3 together</option></select>
+      <button id="btn-start" class="primary">Start</button><button id="btn-reset" class="ghost">Reset</button>
+    </div>
+    <span class="pill" id="me">…</span><a href="/logout" class="small">Sign out</a>
+  </div>
+  <div class="ticker" id="ticker" aria-live="polite"><span class="dim">Agent activity appears here as it happens.</span></div>
 </header>
-<main>
-  <section>
-    <div class="panel"><h2>Incidents <span class="muted" id="count"></span></h2><div id="incidents" class="muted">No incidents yet. Start the scenario.</div></div>
-    <div class="panel"><h2>Lab health (same host)</h2><div class="kv" id="lab"></div></div>
-  </section>
-  <section>
-    <div class="panel"><h2><span id="tl-title">Timeline · all events</span><span class="muted">live</span></h2><div id="timeline"></div></div>
-  </section>
-  <section>
-    <div class="panel"><h2>Approvals <span class="muted" id="acount"></span></h2><div id="approvals" class="muted">None pending.</div></div>
-    <div class="panel sum"><h2>Major Incident Summary <span class="muted" id="sumv"></span></h2><div id="summary" class="muted">Select a major incident.</div></div>
-    <div class="panel"><h2>Governance · tool calls</h2><table id="tools"></table></div>
-    <div class="panel"><h2>API activity (real endpoint names)</h2><table id="apis"></table></div>
-  </section>
-</main>
+<main id="view"></main>
+<aside class="drawer" id="drawer" aria-label="Details"></aside>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
 <script>
-{
-const STAGES=["DETECTED","QUALIFYING","DECLARED","INVESTIGATING","MITIGATING","MONITORING","RESOLVED"];
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let me=null, sel=null, lastEvents=[];
-const $=id=>document.getElementById(id);
-async function j(url,opt){const r=await fetch(url,opt);if(r.status===401){location.href="/login";throw new Error("auth")}return r.json()}
-function fmt(ts){return new Date(ts).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})}
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api = async (p, o = {}) => {
+  const r = await fetch(p, {headers: {"Content-Type": "application/json"}, ...o});
+  if (r.status === 401) { location.href = "/login"; return; }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+};
+const post = (p, body) => api(p, {method: "POST", body: JSON.stringify(body || {})});
+const tm = ts => ts ? new Date(ts).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}) : "";
+const dt = ts => ts ? new Date(ts).toLocaleString([], {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
+const dur = m => m == null ? "—" : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, "0")} m`;
+const prio = p => `<span class="pill ${p == 1 ? "p1" : p == 2 ? "p2" : ""}">P${esc(p)}</span>`;
+const ST = {ok: ["✓", "Healthy"], warning: ["!", "Warning"], critical: ["✕", "Critical"], maintenance: ["⚙", "Maintenance"], unknown: ["?", "Unknown"]};
+const st = s => `<span class="st ${s}"><i aria-hidden="true">${ST[s][0]}</i>${ST[s][1]}</span>`;
+const STAGES = ["DETECTED", "QUALIFYING", "DECLARED", "INVESTIGATING", "MITIGATING", "MONITORING", "RESOLVED"];
+const STAGE_LABEL = {DETECTED: "Detected", QUALIFYING: "Qualifying", DECLARED: "Declared", INVESTIGATING: "Investigating", MITIGATING: "Mitigating", MONITORING: "Monitoring", RESOLVED: "Resolved"};
+const AGENT_NAME = {"mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent", "agent-summary": "Summary agent",
+  "agent-erp": "ERP agent", "agent-network": "Network agent", "agent-security": "Security agent", "agent-cloud": "Cloud agent", "agent-scribe": "Scribe", "agent-rca": "RCA agent"};
+const KIND_ICON = {state_change: "➜", finding: "🔎", diagnostic: "🧪", runbook_match: "📘", hypothesis: "💡", approval_requested: "✋", approval_decided: "✅",
+  approval_escalated: "⏰", action_executed: "⚙️", verify: "📈", resolved: "🏁", summary_updated: "📝", mi_proposed: "📣", mi_declared: "🚨", change_created: "📄",
+  warroom_opened: "🛖", warroom_joined: "👋", warroom_capture: "📌", rca_drafted: "📄", awaiting_manual: "🧑‍🔧", investigation_open: "❔", manual_resolution: "✅", incident_linked: "🔗", triage: "🩺"};
+let ME = {}, ROUTE = {}, CACHE = {}, wsTimer = null;
 
-function renderSteps(stage){
-  const i=STAGES.indexOf(stage);
-  $("steps").innerHTML=STAGES.map((s,k)=>`<span class="${k===i?"on":k<i?"done":""}">${s.toLowerCase()}</span>`).join("");
+/* ---------------------------------------------------------------- toasts + action tracker */
+function toast(html, kind = "", ms = 5000) {
+  const t = document.createElement("div"); t.className = `toast ${kind}`; t.innerHTML = html;
+  $("#toasts").appendChild(t); if (ms) setTimeout(() => t.remove(), ms); return t;
 }
-function evHtml(e){
-  const ev=(e.evidence||[]).slice(0,6).map(x=>`<span class="chip" title="${esc(x)}">${esc(x)}</span>`).join("");
-  const conf=e.payload&&e.payload.confidence!=null?` <span class="chip">confidence ${esc(e.payload.confidence)}</span>`:"";
-  return `<div class="ev k-${esc(e.kind)}"><time>${fmt(e.ts)}</time><div><span class="who a-${esc(e.actor_type)}">${esc(e.actor)}</span><span class="kind">${esc(e.kind)}${e.incident?" · "+esc(e.incident):""}</span>
-  <div class="txt">${esc(e.summary)}</div>${ev||conf?`<div class="chips">${ev}${conf}</div>`:""}</div></div>`;
+const TRACKERS = [];
+/* After a human acts, show each step the platform takes in response, driven by live events. */
+function track(title, steps) {
+  const el = toast(`<b>${esc(title)}</b><ul class="track">${steps.map((s, i) =>
+    `<li data-i="${i}" class="${i === 0 ? "done" : ""}"><span class="i">${i === 0 ? "✓" : '<span class="spin"></span>'}</span><span class="tx">${esc(s.label)}</span></li>`).join("")}</ul>`, "", 0);
+  const tr = {el, steps, i: 1, born: Date.now()}; TRACKERS.push(tr);
+  setTimeout(() => { tr.el.remove(); }, 120000);
+  return tr;
 }
-function renderTimeline(){
-  const list=sel?lastEvents.filter(e=>e.incident===sel||(e.payload&&e.payload.parent===sel)):lastEvents;
-  $("timeline").innerHTML=list.slice(-400).map(evHtml).join("")||'<div class="muted">Waiting for events…</div>';
-  $("timeline").scrollTop=$("timeline").scrollHeight;
+function feedTrackers(e) {
+  for (const tr of TRACKERS) {
+    const s = tr.steps[tr.i]; if (!s) continue;
+    if (s.match(e)) {
+      const li = tr.el.querySelector(`li[data-i="${tr.i}"]`);
+      li.classList.add("done"); li.querySelector(".i").textContent = "✓";
+      if (s.text) li.querySelector(".tx").textContent = s.text(e);
+      tr.i++;
+      if (tr.i >= tr.steps.length) { tr.el.classList.add("ok"); setTimeout(() => tr.el.remove(), 9000); }
+    }
+  }
 }
-async function loadEvents(){
-  lastEvents=sel?await j(`/api/events?incident=${encodeURIComponent(sel)}`):await j("/api/events");
-  renderTimeline();
-}
-async function loadIncidents(){
-  const rows=await j("/api/incidents");
-  $("count").textContent=rows.length?rows.length:"";
-  if(!rows.length){$("incidents").innerHTML="No incidents yet. Start the scenario.";return}
-  if(!sel){const mi=rows.find(r=>r.mode==="mi");if(mi){sel=mi.number;$("tl-title").textContent="Timeline · "+sel;loadEvents()}}
-  $("incidents").innerHTML=rows.map(r=>`<div class="inc ${r.number===sel?"sel":""}" data-n="${esc(r.number)}">
-    <span class="tag t-${esc(r.mode)}">${r.mode==="mi"?"MI":esc(r.mode)}</span><b>${esc(r.number)}</b> <span class="muted">P${esc(r.priority)} · ${esc((r.stage||"").toLowerCase())}</span>
-    <div class="muted">${esc(r.title)}${r.parent?" · child of "+esc(r.parent):""}</div></div>`).join("");
-  const cur=rows.find(r=>r.number===sel);
-  if(cur&&cur.mode==="mi")renderSteps(cur.stage);
-}
-$("incidents").addEventListener("click",e=>{const d=e.target.closest(".inc");if(!d)return;sel=d.dataset.n;$("tl-title").textContent="Timeline · "+sel;loadEvents();loadIncidents();loadSummary()});
 
-async function loadApprovals(){
-  const rows=await j("/api/approvals");
-  $("acount").textContent=rows.length?rows.length+" pending":"";
-  $("approvals").innerHTML=rows.length?rows.map(a=>`<div class="appr ${a.tier>=3?"tier3":""}"><div class="t">${esc(a.id)} · Tier ${esc(a.tier)}</div>
-    <div>${esc(a.title)}</div><div class="muted">${esc(a.why||"")}</div>
-    ${a.change_number?`<div class="muted">Emergency change: ${esc(a.change_number)}</div>`:""}
-    ${a.escalation_level?`<div style="color:var(--warn);font-size:12px">Escalation level ${esc(a.escalation_level)}</div>`:""}
-    <div class="row"><button class="ok" data-a="${esc(a.id)}" data-d="approve">Approve</button><button class="no" data-a="${esc(a.id)}" data-d="reject">Reject</button></div></div>`).join(""):"None pending.";
+/* ---------------------------------------------------------------- live stream */
+function live() {
+  const es = new EventSource("/stream");
+  es.onopen = () => { $("#livedot").className = "dot up"; $("#livetxt").textContent = "live"; };
+  es.onerror = () => { $("#livedot").className = "dot down"; $("#livetxt").textContent = "reconnecting…"; };
+  es.onmessage = m => {
+    let e; try { e = JSON.parse(m.data); } catch { return; }
+    if (e.type === "warroom") return onWarroom(e);
+    ticker(e); feedTrackers(e);
+    if (e.kind === "approval_requested") toast(`✋ <b>Approval needed</b> · ${esc(e.incident)}<br>${esc(e.summary)}<br><a href="#/mi/${esc(e.incident)}">Open MI</a>`, "", 8000);
+    if (e.kind === "mi_proposed") toast(`📣 <b>${esc(e.incident)}</b> proposed as a Major Incident. <a href="#/mi/${esc(e.incident)}">Review</a>`, "", 8000);
+    if (e.kind === "rca_drafted") toast(`📄 RCA draft ready for ${esc(e.incident)}. <a href="/reports/${esc(e.incident)}" target="_blank">Open report</a>`, "ok", 9000);
+    softRefresh(e);
+  };
 }
-$("approvals").addEventListener("click",async e=>{
-  const b=e.target.closest("button[data-a]");if(!b)return;b.disabled=true;
-  const r=await fetch(`/api/approvals/${encodeURIComponent(b.dataset.a)}/decision`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({decision:b.dataset.d})});
-  if(!r.ok){const t=await r.json();b.disabled=false;b.textContent=t.detail||"Not allowed"}else loadApprovals();
-});
+function ticker(e) {
+  if (e.actor_type === "human" && e.kind === "scenario") return;
+  const who = AGENT_NAME[e.actor] || e.actor;
+  const span = document.createElement("span");
+  span.innerHTML = `${KIND_ICON[e.kind] || "•"} <b>${esc(who)}</b>${e.incident ? ` · <a href="#/mi/${esc(e.incident)}">${esc(e.incident)}</a>` : ""} · ${esc(String(e.summary).slice(0, 110))}`;
+  const t = $("#ticker"); if (t.firstChild?.classList?.contains("dim")) t.innerHTML = "";
+  t.prepend(span); while (t.children.length > 6) t.lastChild.remove();
+}
+function softRefresh(e) {
+  clearTimeout(wsTimer);
+  wsTimer = setTimeout(() => {
+    badges();
+    if (ROUTE.r === "mi" && e && e.incident && e.incident !== ROUTE.id) return;
+    if (["dash", "mis", "approvals", "mi", "agents"].includes(ROUTE.r)) render(true);
+  }, 700);
+}
+async function badges() {
+  try {
+    const d = await api("/api/dashboard"); CACHE.dash = d;
+    setBadge("b-mis", d.kpis.active_mis); setBadge("b-appr", d.kpis.pending_approvals); setBadge("b-land", d.landscape.counts.critical);
+  } catch {}
+}
+const setBadge = (id, n) => { const b = $("#" + id); b.textContent = n; b.classList.toggle("zero", !n); };
 
-async function loadSummary(){
-  if(!sel){return}
-  const s=await j(`/api/incidents/${encodeURIComponent(sel)}/summary`);
-  if(!s.version){$("summary").innerHTML="No summary yet.";$("sumv").textContent="";return}
-  $("sumv").textContent="v"+s.version;
-  const imp=s.business_impact||{};
-  $("summary").innerHTML=`<p class="head">${esc(s.headline)}</p><p>${esc(s.exec)}</p>
-   <div class="kv"><span>Stage</span><b>${esc(s.stage)}</b><span>ETA</span><b>${esc(s.eta)}</b>
-   <span>Linked user incidents</span><b>${esc(imp.child_incidents??"—")}</b><span>Salesforce orders queued</span><b>${esc(imp.salesforce_orders_queued??"—")}</b>
-   <span>SAP order success</span><b>${imp.sap_order_success_pct!=null?esc(imp.sap_order_success_pct)+"%":"—"}</b></div>
-   <p class="muted">Understanding: ${esc(s.current_understanding&&s.current_understanding.text)}</p>
-   ${(s.changed_since_previous||[]).length?`<p class="muted">Changed since previous: ${esc(s.changed_since_previous.join("; "))}</p>`:""}`;
+/* ---------------------------------------------------------------- routing */
+function parse() {
+  const h = location.hash.replace(/^#\/?/, "").split("/");
+  if (!h[0]) return {r: "dash"};
+  if (h[0] === "mi") return {r: "mi", id: h[1], tab: h[2] || "overview"};
+  return {r: h[0]};
 }
-async function loadLab(){
-  try{const l=await j("/api/lab/status");const s=l.sap||{},f=l["salesforce+cpi"]||{};
-  const ok=s.odata_success_ratio_60s>=0.95;
-  $("lab").innerHTML=`<span><i class="dot" style="background:${ok?"#34d399":"#fb7185"}"></i>SAP order success (60 s)</span><b>${Math.round((s.odata_success_ratio_60s||0)*100)}%</b>
-   <span>Dialog WPs busy</span><b>${esc(s.dialog_wp_busy)}/20</b><span>VBAK locks</span><b>${esc(s.vbak_locks)}</b>
-   <span>ZBILL_MONTHEND</span><b>${esc(s.job&&s.job.status)} · ${esc(s.job&&s.job.parallel_tasks)} tasks</b>
-   <span>Salesforce orders not in SAP</span><b>${esc(f.unsynced_orders)}</b><span>CPI failures (60 s)</span><b>${esc(f.failed_messages_60s)}</b>`;}catch(e){}
+async function render(soft = false) {
+  ROUTE = parse();
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === (ROUTE.r === "mi" ? "mis" : ROUTE.r)));
+  const v = $("#view");
+  const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: document.activeElement?.id} : null;
+  try {
+    const html = await (VIEWS[ROUTE.r] || VIEWS.dash)();
+    if (html !== undefined) v.innerHTML = html;
+    AFTER[ROUTE.r]?.();
+  } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
+  if (keep) {
+    scrollTo(0, keep.y);
+    if (keep.draft && $("#wr-text")) $("#wr-text").value = keep.draft;
+    if (keep.focus && document.getElementById(keep.focus)) document.getElementById(keep.focus).focus();
+  }
 }
-async function loadGov(){
-  const t=await j("/api/governance/tool-calls");
-  $("tools").innerHTML=t.slice(0,12).map(r=>`<tr><td>${esc(r.agent)}</td><td>${esc(r.tool)}</td><td class="${r.allowed?"allow":"deny"}">${r.allowed?"allow":"deny"}</td></tr>`).join("");
-  const a=await j("/api/integrations/api-calls");
-  $("apis").innerHTML=a.slice(0,12).map(r=>`<tr><td>${esc(r.connector)}</td><td>${esc(r.method)} ${esc(r.path)}</td><td>${esc(r.status??"")}</td></tr>`).join("");
-}
-$("start").onclick=async()=>{$("start").disabled=true;await fetch("/api/demo/start",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({scenario:"S3"})});setTimeout(()=>$("start").disabled=false,5000)};
-$("reset").onclick=async()=>{if(!confirmReset())return;await fetch("/api/demo/reset",{method:"POST"});sel=null;lastEvents=[];renderTimeline();refresh()};
-function confirmReset(){$("reset").textContent=$("reset").textContent==="Click again to reset"?"Reset demo":"Click again to reset";return $("reset").textContent==="Reset demo"}
+window.addEventListener("hashchange", () => { closeDrawer(); render(); });
 
-function refresh(){loadIncidents();loadApprovals();loadSummary();loadLab();loadGov()}
-(async()=>{
-  me=await j("/api/me");
-  $("who").textContent=`${me.name} · ${me.role} · ${me.auth}`;
-  if(me.role==="mim_manager"){$("start").hidden=false;$("reset").hidden=false}
-  renderSteps("");
-  await loadEvents();refresh();
-  const es=new EventSource("/stream");
-  es.onmessage=m=>{const e=JSON.parse(m.data);if(!sel||e.incident===sel||!e.incident){lastEvents.push(e);renderTimeline()}
-    if(["approval_requested","approval_decided","state_change","child_linked","summary_updated","intake","resolved"].includes(e.kind))refresh()};
-  setInterval(refresh,4000);
+/* ---------------------------------------------------------------- shared bits */
+function stepper(stage, ev = []) {
+  const at = {}; for (const e of ev) if (e.kind === "state_change") { const s = (e.summary.match(/→ (\w+)/) || [])[1]; if (s && !at[s]) at[s] = e.ts; }
+  const i = STAGES.indexOf(stage);
+  return `<div class="stepper" role="list" aria-label="Stage">${STAGES.map((s, k) =>
+    `<div class="step ${k < i || stage === "RESOLVED" ? "done" : k === i ? "cur" : ""}" role="listitem"><div class="b">${k < i || stage === "RESOLVED" ? "✓" : k + 1}</div>${STAGE_LABEL[s]}${at[s] ? `<div class="dim">${tm(at[s])}</div>` : ""}</div>`).join("")}</div>`;
+}
+const mini = i => `<div class="mini" aria-label="stage ${i + 1} of 7">${STAGES.map((_, k) => `<span class="${k < i ? "d" : k === i ? "c" : ""}"></span>`).join("")}</div>`;
+function nowBox(n, compact) {
+  const human = n.state === "waiting_human";
+  return `<div class="now ${human ? "human" : ""}"><div class="ic">${human ? "✋" : n.state === "done" ? "🏁" : '<span class="spin"></span>'}</div>
+    <div><div class="h">${human ? "Needs you · " : n.state === "done" ? "" : "Agents working · "}${esc(n.headline)}</div>${compact ? "" : `<div class="d">${esc(n.detail || "")}</div>`}</div></div>`;
+}
+function approvalCard(a, incident) {
+  const canDecide = (ME.role === "mim_manager") || (ME.role === "lob_engineer" && a.tier <= 2);
+  return `<div class="appr" id="ap-${esc(a.id)}"><div class="row"><b>${esc(a.title)}</b><span class="pill">Tier ${a.tier}</span><span class="mono dim">${esc(a.id)}</span>
+    ${a.escalation_level ? `<span class="pill p2">escalated ×${a.escalation_level}</span>` : ""}<span class="spacer"></span><span class="dim small">waiting since ${tm(a.created_at)}</span></div>
+    <dl><dt>Why</dt><dd>${esc(a.why || "")}</dd>${a.blast_radius ? `<dt>Blast radius</dt><dd>${esc(a.blast_radius)}</dd>` : ""}
+    ${a.rollback ? `<dt>Rollback</dt><dd>${esc(a.rollback)}</dd>` : ""}${a.change_number ? `<dt>Change</dt><dd class="mono">${esc(a.change_number)} (emergency)</dd>` : ""}</dl>
+    <div class="row">${canDecide ? `<button class="ok" data-decide="approve" data-id="${esc(a.id)}" data-inc="${esc(incident || a.incident)}">Approve</button>
+    <button class="bad" data-decide="reject" data-id="${esc(a.id)}" data-inc="${esc(incident || a.incident)}">Reject</button>` :
+    `<span class="dim small">Your role (${esc(ME.role)}) can't decide Tier ${a.tier}.</span>`}
+    <span class="dim small">Also possible from Teams (<span class="mono">approve ${esc(a.id)}</span>) or ServiceNow.</span></div></div>`;
+}
+document.addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-decide]"); if (!b) return;
+  ev.stopPropagation(); ev.preventDefault();
+  const {decide, id, inc} = b.dataset;
+  let reason = "";
+  if (decide === "reject") { reason = prompt("Reason for rejecting (recorded in the audit trail):") || ""; if (!reason) return; }
+  b.closest(".appr")?.querySelectorAll("button").forEach(x => x.disabled = true);
+  b.textContent = decide === "approve" ? "Approving…" : "Rejecting…";
+  const isDeclare = id.endsWith("-declare"), step = id.split("-").pop();
+  const steps = [{label: `You ${decide}d ${id}`}, {label: "Decision recorded, workflow resumed", match: e => e.kind === "approval_decided" && e.summary.includes(id)}];
+  if (decide === "approve" && isDeclare) steps.push(
+    {label: "MI declared in ServiceNow", match: e => e.incident === inc && e.kind === "mi_declared"},
+    {label: "War room opened, SMEs invited", match: e => e.incident === inc && e.kind === "warroom_opened", text: e => e.summary},
+    {label: "LOB agents + Runbook agent investigating", match: e => e.incident === inc && e.kind === "state_change" && e.summary.includes("INVESTIGATING")});
+  else if (decide === "approve") steps.push(
+    {label: `Executor running ${step}`, match: e => e.incident === inc && e.kind === "action_executed" && e.summary.startsWith(step), text: e => "Executed: " + e.summary.slice(0, 90)},
+    {label: "Next step or verification", match: e => e.incident === inc && ["approval_requested", "verify"].includes(e.kind), text: e => e.summary.slice(0, 100)});
+  else steps.push({label: "Commander continues without that step", match: e => e.incident === inc && ["step_skipped", "mi_rejected"].includes(e.kind), text: e => e.summary});
+  try {
+    const r = await post(`/api/approvals/${encodeURIComponent(id)}/decision`, {decision: decide, reason});
+    if (r && r.ok === false) { toast(`${esc(id)} was already ${esc(r.status)} by ${esc(r.decided_by || "someone")}.`, "err"); render(true); return; }
+    track(`${decide === "approve" ? "Approved" : "Rejected"} ${id}`, steps);
+  } catch (e) { toast(`Could not ${decide}: ${esc(e.message)}`, "err"); render(true); }
+}, true);
+
+/* ---------------------------------------------------------------- views */
+const VIEWS = {}, AFTER = {};
+
+VIEWS.dash = async () => {
+  const d = await api("/api/dashboard"); CACHE.dash = d;
+  setBadge("b-mis", d.kpis.active_mis); setBadge("b-appr", d.kpis.pending_approvals); setBadge("b-land", d.landscape.counts.critical);
+  const k = d.kpis;
+  const kpi = (v, l, s, alert) => `<div class="kpi ${alert ? "alert" : ""}"><div class="v">${v}</div><div class="l">${l}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
+  return `
+  <div class="row" style="margin-bottom:14px"><h1>Major Incident command centre</h1><span class="spacer"></span><span class="dim small">AI agents run the incident; humans decide. Updated live.</span></div>
+  <div class="kpis">
+    ${kpi(k.active_mis, "Running major incidents", `${k.active_p1} × P1 · ${k.watching} P2 watched`, k.active_mis > 0)}
+    ${kpi(k.pending_approvals, "Waiting on a human", "approvals pending", k.pending_approvals > 0)}
+    ${kpi(`${k.agents_up}/${k.agents_total}`, "Agents healthy", `${k.agents_busy} busy right now`, k.agents_up < k.agents_total)}
+    ${kpi(k.landscape_issues, "Landscape issues", `of ${k.landscape_total} systems monitored`, d.landscape.counts.critical > 0)}
+    ${kpi(dur(k.mttr_median_min), "Median time to restore", `${k.mis_90d} MIs in 90 days`)}
+    ${kpi(dur(k.time_to_declare_median_min), "Median detect → declare", "90 days")}
+  </div>
+  <div class="cols" style="margin-top:16px">
+    <div class="grid">
+      <div class="card"><div class="row"><h3 style="margin:0">Running major incidents</h3><span class="spacer"></span><a href="#/mis" class="small">All incidents →</a></div>
+        <div class="mis" style="margin-top:10px">${d.active.length ? d.active.map(miCard).join("") :
+          `<div class="empty">No major incident running. ${ME.role === "mim_manager" ? "Start a demo scenario from the top bar." : ""}</div>`}</div>
+        ${d.watch.length ? `<div style="margin-top:12px" class="small muted">Watching: ${d.watch.map(w => `<a href="#/mi/${esc(w.number)}">${esc(w.number)}</a> ${prio(w.priority)} ${esc(w.title)}${w.parent ? ` (child of ${esc(w.parent)})` : ""}`).join(" · ")}</div>` : ""}
+      </div>
+      <div class="card"><div class="row"><h3 style="margin:0">Major incidents per week</h3><span class="spacer"></span><span class="dim small">last 12 weeks · hover for detail</span></div>${trendChart(d.trend)}</div>
+      <div class="card"><div class="row"><h3 style="margin:0">Recently resolved</h3><span class="spacer"></span><a href="#/history" class="small">History &amp; reports →</a></div>
+        <table><tr><th>Incident</th><th>Service</th><th>Duration</th><th>Root cause</th><th></th></tr>
+        ${d.recent.map(r => `<tr class="click" onclick="location.hash='#/mi/${esc(r.number)}'"><td class="mono">${esc(r.number)} ${prio(r.priority)}</td><td>${esc(r.services.join(", "))}</td>
+          <td>${dur(r.duration_min)}</td><td class="small">${esc((r.root_cause || "").slice(0, 110))}</td><td><a href="/reports/${esc(r.number)}" target="_blank" onclick="event.stopPropagation()">Report</a></td></tr>`).join("")}</table></div>
+    </div>
+    <div class="grid" style="align-content:start">
+      <div class="card"><div class="row"><h3 style="margin:0">Agent fleet</h3><span class="spacer"></span><a href="#/agents" class="small">Details →</a></div>
+        ${d.agents.agents.map(a => `<div class="row" style="padding:5px 0;border-bottom:1px solid var(--line)">
+          <span class="dot ${a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up"}"></span><b style="font-weight:600">${esc(a.name)}</b>
+          <span class="pill small">${esc(a.kind)}</span><span class="spacer"></span>
+          <span class="small ${a.health === "down" ? "" : "muted"}">${a.health === "down" ? '<span style="color:var(--crit)">down</span>' : a.status === "busy" ? `busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a>` : "idle"}</span></div>`).join("")}
+        <div class="small dim" style="margin-top:8px">Temporal workers: ${d.agents.workers.ok ? `${d.agents.workers.activity} polling` : "not reachable"}</div></div>
+      <div class="card"><div class="row"><h3 style="margin:0">Landscape health</h3><span class="spacer"></span><a href="#/landscape" class="small">${d.landscape.sap_total} SAP · ${d.landscape.salesforce_total} Salesforce →</a></div>
+        ${d.landscape.families.map(f => `<div style="margin:7px 0"><div class="row small"><span>${esc(f.family)}</span><span class="spacer"></span>
+          <span class="muted">${f.critical ? `<span style="color:var(--crit)">${f.critical} critical</span> · ` : ""}${f.warning ? `<span style="color:var(--warn)">${f.warning} warning</span> · ` : ""}${f.total}</span></div>${bars(f)}</div>`).join("")}
+        ${d.landscape_hot.length ? `<div style="margin-top:10px">${d.landscape_hot.map(s => `<div class="row small" style="padding:3px 0">${st(s.status)}<span class="mono">${esc(s.id)}</span><span class="muted" style="flex:1">${esc(s.note)}</span></div>`).join("")}</div>` : ""}
+      </div>
+    </div>
+  </div>`;
+};
+const bars = f => `<div class="bars" aria-hidden="true">${["critical", "warning", "maintenance", "unknown", "ok"].map(k => f[k] ? `<span style="flex:${f[k]};background:${{critical: "var(--crit)", warning: "var(--warn)", maintenance: "#64748b", unknown: "#475569", ok: "var(--ok)"}[k]}"></span>` : "").join("")}</div>`;
+
+function miCard(m) {
+  return `<div class="mi ${m.pending.length || m.awaiting_manual ? "wait" : ""}" onclick="location.hash='#/mi/${esc(m.number)}'" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">
+    <div class="row"><span class="mono">${esc(m.number)}</span>${prio(m.priority)}<span class="pill">${esc(STAGE_LABEL[m.stage] || m.stage)}</span><span class="spacer"></span><span class="small muted">⏱ ${dur(m.elapsed_min)}</span></div>
+    <div class="t">${esc(m.title)}</div>
+    <div class="chips">${(m.impacted_services || [m.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div>
+    ${mini(m.stage_index)}
+    ${nowBox(m.now, true)}
+    ${m.pending.length ? `<div class="row" onclick="event.stopPropagation()">${m.pending.map(p => `<span class="small">${esc(p.id)} · T${p.tier}</span>
+      ${(ME.role === "mim_manager" || p.tier <= 2) && ME.role !== "elt_viewer" ? `<button class="ok" data-decide="approve" data-id="${esc(p.id)}" data-inc="${esc(m.number)}">Approve</button>` : ""}`).join("")}
+      <a href="#/mi/${esc(m.number)}" class="small">details</a></div>` : ""}
+    <div class="row small muted"><span>🛖 War room ${m.war_room.invited ? `${m.war_room.joined}/${m.war_room.invited} joined · ${m.war_room.messages} msgs` : "opens at declaration"}</span>
+      <span>🔗 ${m.children} linked</span>${m.hypothesis ? `<span>💡 cause found${m.confidence ? ` (${Math.round(m.confidence * 100)}%)` : ""}</span>` : ""}</div>
+  </div>`;
+}
+
+function trendChart(weeks) {
+  const W = 640, H = 160, pad = 26, max = Math.max(3, ...weeks.map(w => w.total));
+  const bw = (W - pad * 2) / weeks.length;
+  const y = v => H - 22 - (H - 40) * v / max;
+  const grid = [0, Math.ceil(max / 2), max].map(v => `<line x1="${pad}" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" stroke="#1e2b45"/><text x="${pad - 6}" y="${y(v) + 4}" fill="#62748f" font-size="10" text-anchor="end">${v}</text>`).join("");
+  const barsSvg = weeks.map((w, i) => {
+    const x = pad + i * bw + 4, h = Math.max(0, y(0) - y(w.total));
+    const lab = new Date(w.week).toLocaleDateString([], {day: "2-digit", month: "short"});
+    return `<g data-tip="Week of ${lab}: ${w.total} MI (${w.p1} P1, ${w.p2} P2)"><rect x="${pad + i * bw}" y="10" width="${bw}" height="${H - 30}" fill="transparent"/>
+      ${w.total ? `<path d="M${x},${y(0)} v-${Math.max(0, h - 4)} q0,-4 4,-4 h${bw - 16} q4,0 4,4 v${Math.max(0, h - 4)} z" fill="#22d3ee"/>` : ""}
+      ${i % 2 === 0 ? `<text x="${x + (bw - 8) / 2}" y="${H - 6}" fill="#62748f" font-size="10" text-anchor="middle">${lab}</text>` : ""}</g>`;
+  }).join("");
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Major incidents per week, last 12 weeks">${grid}${barsSvg}</svg><div class="tip"></div>
+    <table class="sr"><tr><th>Week</th><th>MIs</th></tr>${weeks.map(w => `<tr><td>${w.week}</td><td>${w.total}</td></tr>`).join("")}</table></div>`;
+}
+AFTER.dash = () => {
+  document.querySelectorAll(".chart").forEach(c => {
+    const tip = $(".tip", c);
+    c.querySelectorAll("[data-tip]").forEach(g => {
+      g.addEventListener("mousemove", ev => { const r = c.getBoundingClientRect(); tip.style.display = "block"; tip.textContent = g.dataset.tip;
+        tip.style.left = Math.min(ev.clientX - r.left + 10, r.width - 200) + "px"; tip.style.top = (ev.clientY - r.top - 34) + "px"; });
+      g.addEventListener("mouseleave", () => tip.style.display = "none");
+    });
+  });
+};
+
+VIEWS.mis = async () => {
+  const d = await api("/api/dashboard");
+  const all = await api("/api/incidents");
+  return `<div class="row"><h1>Major incidents</h1><span class="spacer"></span><span class="muted small">${d.active.length} running · each runs as its own durable workflow, in parallel</span></div>
+  <div class="mis" style="margin-top:14px">${d.active.length ? d.active.map(miCard).join("") : `<div class="empty">No major incident running.</div>`}</div>
+  <div class="card" style="margin-top:16px"><h3>All incidents the platform is tracking</h3><table><tr><th>Number</th><th>Title</th><th>Mode</th><th>Stage</th><th>Parent</th><th>Opened</th></tr>
+  ${all.filter(i => !i.historical).map(i => `<tr class="click" onclick="location.hash='#/mi/${esc(i.parent || i.number)}'"><td class="mono">${esc(i.number)} ${prio(i.priority)}</td><td>${esc(i.title)}</td>
+  <td>${esc({mi: "Major incident", watch: "Watched (P2)", child: "Child"}[i.mode] || i.mode)}</td><td>${esc(i.stage)}</td><td class="mono">${esc(i.parent || "")}</td><td>${dt(i.created_at)}</td></tr>`).join("")}</table></div>`;
+};
+
+VIEWS.approvals = async () => {
+  const [pend, done] = await Promise.all([api("/api/approvals?status=pending"), api("/api/approvals?status=approved")]);
+  const rej = await api("/api/approvals?status=rejected");
+  const by = {}; pend.forEach(a => (by[a.incident] ||= []).push(a));
+  return `<div class="row"><h1>Approvals</h1><span class="spacer"></span><span class="muted small">Agents never approve their own actions. Unanswered approvals escalate (15/30/60 business minutes).</span></div>
+  ${Object.keys(by).length ? Object.entries(by).map(([inc, list]) => `<div class="card" style="margin-top:14px"><div class="row"><h2><a href="#/mi/${esc(inc)}">${esc(inc)}</a></h2></div>${list.map(a => approvalCard(a, inc)).join("")}</div>`).join("")
+    : `<div class="empty" style="margin-top:14px">Nothing waiting for a decision.</div>`}
+  <div class="card" style="margin-top:16px"><h3>Decided</h3><table><tr><th>Approval</th><th>Action</th><th>Tier</th><th>Decision</th><th>By</th><th>When</th></tr>
+  ${[...done, ...rej].sort((a, b) => (b.decided_at || "").localeCompare(a.decided_at || "")).slice(0, 40).map(a => `<tr><td class="mono"><a href="#/mi/${esc(a.incident)}">${esc(a.id)}</a></td><td>${esc(a.title)}</td><td>T${a.tier}</td>
+  <td>${a.status === "approved" ? st("ok").replace("Healthy", "Approved") : st("critical").replace("Critical", "Rejected")}</td><td>${esc(a.decided_by)}</td><td>${dt(a.decided_at)}</td></tr>`).join("") || `<tr><td colspan="6" class="dim">None yet</td></tr>`}</table></div>`;
+};
+
+/* ---------------------------------------------------------------- MI workspace */
+VIEWS.mi = async () => {
+  const w = await api(`/api/mi/${encodeURIComponent(ROUTE.id)}`); CACHE.ws = w;
+  const i = w.incident, tab = ROUTE.tab;
+  const pending = w.approvals.filter(a => a.status === "pending");
+  const tabs = [["overview", "Overview"], ["warroom", `War room${i.war_room.invited ? ` (${i.war_room.joined}/${i.war_room.invited})` : ""}`], ["timeline", `Timeline (${w.events.length})`],
+    ["investigation", "Investigation"], ["actions", `Actions & approvals${pending.length ? ` (${pending.length})` : ""}`], ["summary", `Summary${w.summary ? ` v${w.summary.version}` : ""}`], ["report", "RCA report"]];
+  const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions, summary: wsSummary, report: wsReport}[tab] || wsOverview;
+  return `
+  <div class="wshead"><a href="#/" class="small">← Dashboard</a></div>
+  <div class="wshead" style="margin-top:6px"><div style="flex:1;min-width:300px">
+      <div class="row"><span class="mono" style="font-size:15px">${esc(i.number)}</span>${prio(i.priority)}<span class="pill">${esc(i.mode === "mi" ? "Major incident" : i.mode)}</span>
+      ${i.historical ? `<span class="pill">historical</span>` : `<span class="small muted">⏱ ${dur(i.elapsed_min)} ${i.resolved_at ? "total" : "elapsed"}</span>`}</div>
+      <h1 style="margin-top:4px">${esc(i.title)}</h1>
+      <div class="chips" style="margin-top:6px">${(i.impacted_services || [i.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div></div>
+    <div class="row">${ME.role === "mim_manager" && !i.historical && i.stage !== "RESOLVED" ? `
+      ${i.awaiting_manual ? `<button class="primary" id="btn-resolve">Mark resolved</button>` : ""}
+      <button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}
+      ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div>
+  ${i.mode === "mi" ? `<div class="card" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
+  <div style="margin-top:12px">${nowBox(i.now)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
+  <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<a role="tab" href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>
+  ${body(w)}`;
+};
+AFTER.mi = () => {
+  const i = CACHE.ws?.incident; if (!i) return;
+  $("#btn-pause")?.addEventListener("click", async () => {
+    const cmd = i.paused ? "resume" : "pause";
+    try { await post(`/api/incidents/${i.number}/command`, {command: cmd}); toast(`Agents ${cmd === "pause" ? "paused: no further steps start until you resume" : "resumed"} for ${esc(i.number)}.`, "ok"); render(true); }
+    catch (e) { toast(esc(e.message), "err"); }
+  });
+  $("#btn-resolve")?.addEventListener("click", async () => {
+    const note = prompt("What fixed it? (becomes the resolution note and the RCA root-cause statement)");
+    if (note === null) return;
+    try {
+      await post(`/api/mi/${i.number}/resolve`, {note});
+      track(`Marked ${i.number} resolved`, [{label: "Resolution sent to the MI workflow"},
+        {label: "Workflow recorded the human resolution", match: e => e.incident === i.number && e.kind === "manual_resolution"},
+        {label: "Monitoring recovery", match: e => e.incident === i.number && e.kind === "state_change" && e.summary.includes("MONITORING")},
+        {label: "Resolved in ServiceNow, children closed", match: e => e.incident === i.number && e.kind === "resolved"},
+        {label: "RCA agent drafting the report", match: e => e.incident === i.number && e.kind === "rca_drafted", text: e => e.summary}]);
+    } catch (e) { toast(esc(e.message), "err"); }
+  });
+  if (ROUTE.tab === "warroom") wrInit();
+};
+
+function wsOverview(w) {
+  const i = w.incident, s = w.summary;
+  const lob = w.findings.filter(f => f.kind === "finding");
+  return `<div class="cols"><div class="grid" style="align-content:start">
+    <div class="card"><h3>Executive summary ${s ? `· v${s.version}` : ""}</h3>${s ? `<p style="margin:0 0 8px">${esc(s.exec)}</p>
+      <div class="small muted">Next: ${esc((s.next_steps || []).join("; "))} · ETA: ${esc(s.eta)}</div>` : `<div class="dim">The Summary agent posts v1 when the MI is declared.</div>`}</div>
+    <div class="card"><h3>Working hypothesis</h3>${i.hypothesis ? `<p style="margin:0"><b>${esc(i.hypothesis)}</b></p>${i.confidence ? `<div class="small muted">Confidence ${Math.round(i.confidence * 100)}% · from LOB agents + runbook diagnostics</div>` : ""}`
+      : `<div class="dim">Not yet: ${i.stage === "INVESTIGATING" ? "agents are investigating" : "investigation starts after declaration"}.</div>`}</div>
+    <div class="card"><h3>Remediation plan</h3>${planTable(w.plan)}</div>
+    ${w.war_room.captured.length ? `<div class="card"><div class="row"><h3 style="margin:0">Latest from the war room (captured by the Scribe)</h3><span class="spacer"></span><a class="small" href="#/mi/${esc(i.number)}/warroom">Open war room →</a></div>
+      ${w.war_room.captured.slice(-5).reverse().map(capItem).join("")}</div>` : ""}
+  </div><div class="grid" style="align-content:start">
+    <div class="card"><h3>LOB agents (A2A)</h3>${lob.length ? lob.map(findingCard).join("") : `<div class="dim">${i.stage === "INVESTIGATING" ? '<span class="spin"></span> investigating…' : "Engaged after declaration."}</div>`}</div>
+    <div class="card"><h3>Impact</h3>${s ? Object.entries(s.business_impact || {}).map(([k, v]) => `<div class="row small" style="padding:2px 0"><span class="muted">${esc(k.replace(/_/g, " "))}</span><span class="spacer"></span><b>${esc(Array.isArray(v) ? v.join(", ") : v)}</b></div>`).join("") : ""}
+      <div class="small muted" style="margin-top:6px">${w.children.length} linked incident(s): ${w.children.map(c => `<span class="mono">${esc(c.number)}</span>`).join(", ") || "none"}</div></div>
+    <div class="card"><h3>War room</h3><div class="small">${i.war_room.invited ? `${i.war_room.joined} of ${i.war_room.invited} joined · ${i.war_room.messages} messages` : "Opens when the MI is declared."}</div>
+      ${i.war_room.invited ? `<a href="#/mi/${esc(i.number)}/warroom"><button class="primary" style="margin-top:8px">Enter war room</button></a>` : ""}</div>
+  </div></div>`;
+}
+const VERDICT = {root_cause: ["critical", "Root cause"], ruled_out: ["ok", "Ruled out"], inconclusive: ["warning", "Inconclusive"]};
+function findingCard(f) {
+  const v = f.summary.startsWith("[root cause]") ? "root_cause" : f.summary.startsWith("[ruled out]") ? "ruled_out" : "inconclusive";
+  return `<div style="padding:7px 0;border-bottom:1px solid var(--line)"><div class="row"><b>${esc(AGENT_NAME[f.actor] || f.actor)}</b><span class="spacer"></span>
+    <span class="st ${VERDICT[v][0]}"><i>${v === "root_cause" ? "!" : v === "ruled_out" ? "✓" : "?"}</i>${VERDICT[v][1]}</span></div>
+    <div class="small muted">${esc(f.summary.replace(/^\[[^\]]+\]\s*/, ""))}</div></div>`;
+}
+function planTable(plan) {
+  if (!plan.length) return `<div class="dim">${CACHE.ws.incident.awaiting_manual ? "No runbook matched: engineers lead the fix in the war room." : "Proposed by the Runbook agent once diagnostics confirm a match."}</div>`;
+  const icon = {done: "✅", "awaiting approval": "✋", running: '<span class="spin"></span>', skipped: "⏭"};
+  return `<table><tr><th>Step</th><th>Action</th><th>Tier</th><th>Status</th></tr>${plan.map(p => `<tr><td class="mono">${esc(p.id)}</td><td>${esc(p.title)}${p.change ? `<div class="small dim mono">${esc(p.change)}</div>` : ""}${p.result ? `<div class="small muted">${esc(p.result.slice(0, 140))}</div>` : ""}</td>
+    <td>T${p.tier}</td><td>${icon[p.status] || ""} ${esc(p.status)}${p.decided_by ? `<div class="small dim">${esc(p.decided_by)}</div>` : ""}</td></tr>`).join("")}</table>`;
+}
+const capItem = c => `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="small"><b>${esc(c.author)}</b> <span class="dim">${esc(c.team || "")} · ${tm(c.ts)}</span>${(c.tags || []).filter(t => t !== "observation" && t !== "question").map(t => `<span class="tag ${t}">${t.replace("_", " ")}</span>`).join("")}</div><div>${esc(c.text)}</div></div>`;
+
+function wsTimeline(w) {
+  const f = CACHE.tlFilter || "all";
+  const pass = e => f === "all" || (f === "agents" && e.actor_type === "agent") || (f === "humans" && e.actor_type === "human") ||
+    (f === "approvals" && e.kind.startsWith("approval")) || (f === "warroom" && e.kind.startsWith("warroom"));
+  return `<div class="card"><div class="chips" style="margin-bottom:8px">${[["all", "All"], ["agents", "Agents"], ["humans", "Humans"], ["approvals", "Approvals"], ["warroom", "War room"]].map(([k, l]) =>
+    `<button class="chip ${f === k ? "on" : ""}" onclick="CACHE.tlFilter='${k}';render(true)">${l}</button>`).join("")}</div>
+    ${w.events.filter(pass).slice().reverse().map(e => `<div class="ev ${esc(e.actor_type)}"><div class="dim small">${tm(e.ts)}</div><div>${KIND_ICON[e.kind] || "•"}</div>
+    <div><span class="who">${esc(AGENT_NAME[e.actor] || e.actor)}</span> <span class="k">${esc(e.kind.replace(/_/g, " "))}</span><div>${esc(e.summary)}</div></div></div>`).join("") || `<div class="dim">Nothing yet.</div>`}</div>`;
+}
+function wsInvestigation(w) {
+  const lob = w.findings.filter(f => f.kind === "finding"), diag = w.findings.filter(f => f.kind === "diagnostic"), rb = w.findings.filter(f => f.kind === "runbook_match");
+  return `<div class="cols"><div class="card"><h3>LOB agents: findings over A2A</h3>${lob.map(findingCard).join("") || `<div class="dim">No findings yet.</div>`}
+    <p class="small dim">Each LOB agent lives in its own repository (mi-agent-erp, -network, -security, -cloud), reads only through the governed tool API, and returns a structured finding.</p></div>
+    <div class="card"><h3>Runbook agent: diagnostics</h3>${rb.map(r => `<p style="margin:0 0 8px"><b>${esc(r.summary)}</b></p>`).join("")}
+    ${diag.map(d => `<div class="row small" style="padding:4px 0;border-bottom:1px solid var(--line)"><span>${d.summary.startsWith("✓") ? st("critical").replace("Critical", "Positive") : st("ok").replace("Healthy", "Negative")}</span><span>${esc(d.summary.slice(2))}</span></div>`).join("") || `<div class="dim">No diagnostics yet.</div>`}</div></div>`;
+}
+function wsActions(w) {
+  return `<div class="card"><h3>Remediation plan</h3>${planTable(w.plan)}</div>
+  <div class="card" style="margin-top:14px"><h3>All approvals for this MI</h3><table><tr><th>Approval</th><th>Action</th><th>Tier</th><th>Status</th><th>By</th><th>Requested</th><th>Decided</th></tr>
+  ${w.approvals.map(a => `<tr><td class="mono">${esc(a.id)}</td><td>${esc(a.title)}</td><td>T${a.tier}</td><td>${esc(a.status)}${a.escalation_level ? ` · escalated ×${a.escalation_level}` : ""}</td><td>${esc(a.decided_by || "")}</td><td>${tm(a.created_at)}</td><td>${tm(a.decided_at)}</td></tr>`).join("")}</table></div>`;
+}
+function wsSummary(w) {
+  const s = w.summary; if (!s) return `<div class="empty">The Summary agent writes v1 at declaration, then a new version at every stage change.</div>`;
+  return `<div class="cols"><div class="card"><h3>Summary v${s.version} · ${esc(s.stage)}</h3><p><b>${esc(s.headline)}</b></p><p>${esc(s.exec)}</p>
+    <h3 style="margin-top:14px">Done</h3><ul>${(s.actions_done || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li class='dim'>—</li>"}</ul>
+    <h3>In flight</h3><ul>${(s.actions_in_flight || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li class='dim'>—</li>"}</ul>
+    ${s.war_room ? `<h3>From the war room</h3><ul>${[...(s.war_room.decisions || []), ...(s.war_room.customer_impact_notes || [])].map(x => `<li>${esc(x)}</li>`).join("") || "<li class='dim'>—</li>"}</ul>` : ""}</div>
+    <div class="card"><h3>Changed since previous version</h3><ul>${(s.changed_since_previous || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li class='dim'>first version</li>"}</ul>
+    <p class="small dim">Posted to Teams (exec channel) and as a ServiceNow work note. Numbers are computed by code; the LLM (if enabled) only rewrites wording.</p></div></div>`;
+}
+function wsReport(w) {
+  if (!w.report) return `<div class="empty">The RCA agent drafts the report automatically when the MI is resolved: five whys, contributing factors, SME notes from the war room, approvals, timeline and preventive actions. It also raises a ServiceNow problem record.</div>`;
+  return `<div class="row" style="margin-bottom:8px"><span class="muted small">${esc(w.report.status || "")}${w.report.problem ? ` · problem ${esc(w.report.problem)}` : ""}</span><span class="spacer"></span><a href="/reports/${esc(w.incident.number)}" target="_blank">Open full page / print →</a></div>
+    <iframe src="/reports/${esc(w.incident.number)}" title="RCA report" style="width:100%;height:75vh;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>`;
+}
+
+/* ---------------------------------------------------------------- war room */
+function wsWarroom(w) {
+  const i = w.incident;
+  if (!i.war_room.invited) return `<div class="empty">The war room opens automatically when the Major Incident is declared: the Commander invites the MIM manager, comms lead and the on-call SMEs of every engaged LOB.</div>`;
+  const myName = CACHE.myName;
+  const joined = w.war_room.members.some(m => m.name === myName && m.status === "joined");
+  const byTag = t => w.war_room.captured.filter(c => (c.tags || []).includes(t));
+  return `<div class="wr">
+    <div class="card" style="overflow:auto"><h3>People (${w.war_room.members.filter(m => m.status === "joined").length}/${w.war_room.members.length})</h3>
+      ${w.war_room.members.map(m => `<div class="member ${m.status}"><div class="av">${esc(m.name.split(" ").map(x => x[0]).join("").slice(0, 2))}</div><div><div>${esc(m.name)}</div><div class="small dim">${esc(m.team || "")}${m.status === "invited" ? " · invited" : ""}</div></div></div>`).join("")}
+      <div class="member"><div class="av" style="background:#0b2531;color:var(--accent)">AI</div><div><div>MI Commander + Scribe</div><div class="small dim">AI agents · always in</div></div></div>
+      ${!joined && ME.role !== "elt_viewer" ? `<button class="primary" id="wr-join" style="margin-top:10px;width:100%">Join war room</button>` : ""}</div>
+    <div class="card chat"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">War room · ${esc(i.number)}</h3><span class="spacer"></span><span class="small dim">Mirrored to Teams when the outgoing webhook is set</span></div>
+      <div class="msgs" id="msgs">${w.war_room.messages.map(msgHtml).join("")}</div>
+      ${ME.role !== "elt_viewer" && i.stage !== "RESOLVED" ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
+      <div class="small dim" style="margin-top:4px">Enter to send · the Scribe tags decisions, actions, customer impact and hypotheses for the RCA and exec updates.</div>` : `<div class="small dim" style="margin-top:8px">${i.stage === "RESOLVED" ? "War room closed (read-only)." : "Read-only for your role."}</div>`}</div>
+    <div class="card" style="overflow:auto"><h3>Captured for RCA &amp; comms</h3>
+      ${[["decision", "Decisions"], ["action", "Actions"], ["customer_impact", "Customer impact"], ["hypothesis", "Hypotheses"]].map(([t, l]) => `<div style="margin-bottom:10px"><div class="small"><span class="tag ${t}">${l}</span> <span class="dim">${byTag(t).length}</span></div>
+        ${byTag(t).slice(-4).map(c => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)"><b>${esc(c.author)}:</b> ${esc(c.text)}</div>`).join("")}</div>`).join("")}</div>
+  </div>`;
+}
+function msgHtml(m) {
+  const agent = m.source === "agent", me = !agent && m.author === CACHE.myName;
+  const tags = (m.tags || []).filter(t => ["decision", "action", "customer_impact", "hypothesis", "observation", "question"].includes(t));
+  return `<div class="msg ${agent ? "agent" : ""} ${me ? "me" : ""}" data-id="${m.id}"><div class="meta"><b>${esc(m.author)}</b> ${esc(m.team && !agent ? "· " + m.team : "")} · ${tm(m.ts)}${m.source === "teams" ? " · via Teams" : ""}
+    ${tags.map(t => `<span class="tag ${t}">${t.replace("_", " ")}</span>`).join("")}</div><div class="bub">${esc(m.text)}</div></div>`;
+}
+function wrInit() {
+  const box = $("#msgs"); if (box) box.scrollTop = box.scrollHeight;
+  const send = async () => {
+    const t = $("#wr-text"); const text = t.value.trim(); if (!text) return;
+    $("#wr-send").disabled = true;
+    try { await post(`/api/mi/${ROUTE.id}/warroom`, {text}); t.value = ""; }
+    catch (e) { toast(esc(e.message), "err"); }
+    $("#wr-send").disabled = false; t.focus();
+  };
+  $("#wr-send")?.addEventListener("click", send);
+  $("#wr-text")?.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  $("#wr-join")?.addEventListener("click", async () => { try { const r = await post(`/api/mi/${ROUTE.id}/warroom/join`); toast(`You joined as ${esc(r.name)}.`, "ok"); render(true); } catch (e) { toast(esc(e.message), "err"); } });
+}
+function onWarroom(e) {
+  if (e.event === "message" && e.message.tags?.some(t => ["decision", "customer_impact"].includes(t)) && !(ROUTE.r === "mi" && ROUTE.tab === "warroom" && ROUTE.id === e.incident))
+    toast(`📌 <b>${esc(e.incident)}</b> · ${esc(e.message.author)}: ${esc(e.message.text.slice(0, 120))}`, "", 6000);
+  if (ROUTE.r === "mi" && ROUTE.id === e.incident && ROUTE.tab === "warroom" && e.event === "message") {
+    const box = $("#msgs"); if (!box || box.querySelector(`[data-id="${e.message.id}"]`)) return;
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.insertAdjacentHTML("beforeend", msgHtml(e.message)); if (near || e.message.author === CACHE.myName) box.scrollTop = box.scrollHeight;
+    return;
+  }
+  if (ROUTE.r === "dash" || (ROUTE.r === "mi" && ROUTE.id === e.incident)) softRefresh({incident: e.incident});
+}
+
+/* ---------------------------------------------------------------- landscape */
+let LAND = {fam: "", env: "", status: "", q: ""};
+VIEWS.landscape = async () => {
+  const d = await api("/api/landscape"); CACHE.land = d;
+  return `<div class="row"><h1>Landscape</h1><span class="pill">${d.sap_total} SAP systems</span><span class="pill">${d.salesforce_total} Salesforce orgs</span><span class="pill">${d.total - d.sap_total - d.salesforce_total} integrations</span>
+    <span class="spacer"></span><span class="small dim">Live (lab) for the order-to-cash chain · synthetic for the rest · refreshes every 15 s</span></div>
+  <div class="kpis" style="margin-top:12px">${["critical", "warning", "maintenance", "unknown", "ok"].map(k => `<button class="kpi ${LAND.status === k ? "on" : ""}" style="text-align:left;${LAND.status === k ? "border-color:var(--accent)" : ""}" data-status="${k}">
+    <div class="v">${d.counts[k]}</div><div class="l">${st(k)}</div></button>`).join("")}</div>
+  <div class="row" style="margin-top:12px"><input id="lq" placeholder="Search SID, name, owner, CI…" value="${esc(LAND.q)}" style="width:260px" aria-label="Search">
+    <select id="lf" aria-label="Family"><option value="">All families</option>${d.families.map(f => `<option ${LAND.fam === f.family ? "selected" : ""}>${esc(f.family)}</option>`).join("")}</select>
+    <select id="le" aria-label="Environment"><option value="">All environments</option>${[...new Set(d.systems.map(s => s.env))].map(e => `<option ${LAND.env === e ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
+    ${LAND.status || LAND.fam || LAND.env || LAND.q ? `<button class="ghost" id="lclear">Clear filters</button>` : ""}</div>
+  <div id="ltiles">${landTiles(d)}</div>`;
+};
+function landTiles(d) {
+  const f = s => (!LAND.fam || s.family === LAND.fam) && (!LAND.env || s.env === LAND.env) && (!LAND.status || s.status === LAND.status) &&
+    (!LAND.q || `${s.id} ${s.name} ${s.owner} ${s.ci} ${s.product} ${s.region}`.toLowerCase().includes(LAND.q.toLowerCase()));
+  const fams = {}; d.systems.filter(f).forEach(s => (fams[s.family] ||= []).push(s));
+  const keys = Object.keys(fams).sort();
+  return keys.length ? keys.map(k => `<div class="fam"><h2>${esc(k)} <span class="small muted">${fams[k].length}</span></h2><div class="tiles">${fams[k].map(s =>
+    `<div class="tile ${s.status} ${s.major_incidents.length ? "mi" : ""}" data-sys="${esc(s.id)}" tabindex="0"><div class="row"><span class="sid">${esc(s.id)}</span><span class="pill small">${esc(s.env)}</span><span class="spacer"></span>${st(s.status)}</div>
+    <div class="n">${esc(s.name)}</div><div class="small dim">${esc(s.region)} · ${esc(s.source)}</div>${s.note ? `<div class="small" style="margin-top:3px">${esc(s.note)}</div>` : ""}
+    ${s.major_incidents.length ? `<div class="small" style="color:var(--crit)">In ${s.major_incidents.map(esc).join(", ")}</div>` : ""}</div>`).join("")}</div></div>`).join("")
+    : `<div class="empty" style="margin-top:14px">No system matches these filters.</div>`;
+}
+AFTER.landscape = () => {
+  const re = () => { $("#ltiles").innerHTML = landTiles(CACHE.land); };
+  $("#lq")?.addEventListener("input", e => { LAND.q = e.target.value; re(); });
+  $("#lf")?.addEventListener("change", e => { LAND.fam = e.target.value; render(true); });
+  $("#le")?.addEventListener("change", e => { LAND.env = e.target.value; render(true); });
+  $("#lclear")?.addEventListener("click", () => { LAND = {fam: "", env: "", status: "", q: ""}; render(true); });
+  document.querySelectorAll("[data-status]").forEach(b => b.addEventListener("click", () => { LAND.status = LAND.status === b.dataset.status ? "" : b.dataset.status; render(true); }));
+  $("#ltiles").addEventListener("click", e => { const t = e.target.closest("[data-sys]"); if (t) sysDrawer(t.dataset.sys); });
+  $("#ltiles").addEventListener("keydown", e => { const t = e.target.closest("[data-sys]"); if (t && e.key === "Enter") sysDrawer(t.dataset.sys); });
+  clearInterval(window._landT); window._landT = setInterval(() => { if (ROUTE.r === "landscape" && !$("#lq:focus")) render(true); else if (ROUTE.r !== "landscape") clearInterval(window._landT); }, 15000);
+};
+function sysDrawer(id) {
+  const s = CACHE.land.systems.find(x => x.id === id); if (!s) return;
+  const d = $("#drawer");
+  d.innerHTML = `<div class="row"><h2 class="mono">${esc(s.id)}</h2>${st(s.status)}<span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p style="margin:6px 0 12px"><b>${esc(s.name)}</b><br><span class="muted">${esc(s.product)}</span></p>
+    ${s.note ? `<div class="now ${s.status === "critical" ? "human" : ""}"><div>${esc(s.note)}</div></div>` : ""}
+    <h3 style="margin-top:14px" class="muted small">METRICS (${esc(s.source)})</h3>
+    <table>${Object.entries(s.metrics).map(([k, v]) => `<tr><td class="muted">${esc(k.replace(/_/g, " "))}</td><td><b>${esc(v)}</b></td></tr>`).join("")}</table>
+    <h3 style="margin-top:14px" class="muted small">DETAILS</h3>
+    <table>${[["SID", s.sid], ["Environment", s.env], ["Region", s.region], ["Business criticality", s.criticality], ["Owner group", s.owner], ["CMDB CI", s.ci], ["Host", s.host], ["Monitor", s.monitor]].map(([k, v]) => `<tr><td class="muted">${k}</td><td class="${k === "CMDB CI" || k === "Host" ? "mono" : ""}">${esc(v)}</td></tr>`).join("")}</table>
+    ${s.major_incidents.length ? `<p>In running major incident: ${s.major_incidents.map(n => `<a href="#/mi/${esc(n)}">${esc(n)}</a>`).join(", ")}</p>` : ""}`;
+  d.classList.add("open");
+}
+function closeDrawer() { $("#drawer").classList.remove("open"); }
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+
+/* ---------------------------------------------------------------- agents */
+VIEWS.agents = async () => {
+  const d = await api("/api/agents");
+  const groups = [["platform", "Platform agents (mi-platform repo)"], ["LOB (A2A)", "LOB agents: each in its own repository, called over A2A"]];
+  return `<div class="row"><h1>Agents</h1><span class="spacer"></span><span class="pill">${d.up}/${d.total} healthy</span><span class="pill">${d.busy} busy</span>
+    <span class="pill">Temporal workers: ${d.workers.ok ? `${d.workers.activity} activity / ${d.workers.workflow} workflow pollers` : "unreachable"}</span></div>
+  ${groups.map(([k, l]) => `<h2 style="margin:18px 0 8px">${l}</h2><div class="mis">${d.agents.filter(a => a.kind === k).map(a => `
+    <div class="card"><div class="row"><span class="dot ${a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up"}"></span><b style="font-size:15px">${esc(a.name)}</b>
+      <span class="spacer"></span>${a.health === "down" ? st("critical").replace("Critical", "Down") : a.status === "busy" ? `<span class="pill" style="border-color:var(--accent)">busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a></span>` : `<span class="pill">idle</span>`}</div>
+      <div class="small muted" style="margin:6px 0">${esc(a.role)}</div>
+      <table class="small">
+        <tr><td class="muted">Owner</td><td>${esc(a.owner)}</td><td class="muted">Autonomy</td><td>${esc(a.autonomy)}</td></tr>
+        <tr><td class="muted">Runs in</td><td>${esc(a.runs_in)}</td><td class="muted">Protocol</td><td>${esc(a.protocol)}</td></tr>
+        <tr><td class="muted">Version</td><td class="mono">${esc(a.version || "—")}</td><td class="muted">${a.endpoint ? "Probe" : "Health"}</td><td>${a.endpoint ? (a.latency_ms != null ? `${a.latency_ms} ms` : "no answer") : esc(a.health)}</td></tr>
+        <tr><td class="muted">Events 24h</td><td>${a.events_24h}</td><td class="muted">Tool calls 24h</td><td>${a.tool_calls_24h}${a.denied_24h ? ` <span style="color:var(--crit)">(${a.denied_24h} denied)</span>` : ""}${a.avg_tool_ms ? ` · ${a.avg_tool_ms} ms avg` : ""}</td></tr>
+      </table>
+      ${a.endpoint ? `<div class="small dim mono" style="margin-top:6px">${esc(a.endpoint)}/.well-known/agent-card.json</div>` : ""}
+      ${a.skills?.length ? `<div class="chips" style="margin-top:6px">${a.skills.map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div>` : ""}
+      <div class="small" style="margin-top:8px">${a.last_action ? `<span class="dim">Last (${tm(a.last_seen)}):</span> ${esc(a.last_action.slice(0, 140))}` : '<span class="dim">No activity yet</span>'}</div></div>`).join("")}</div>`).join("")}
+  <p class="small dim" style="margin-top:14px">Health: LOB agents are probed live through their A2A agent card; platform agents are healthy when the Temporal worker is polling. Busy = acted on a running MI in the last 90 s. Every tool call is checked against the agent's allow-list and logged (Governance).</p>`;
+};
+
+/* ---------------------------------------------------------------- history */
+VIEWS.history = async () => {
+  const rows = await api(`/api/history?q=${encodeURIComponent(CACHE.hq || "")}`);
+  return `<div class="row"><h1>History &amp; reports</h1><span class="spacer"></span><input id="hq" placeholder="Search incidents, services, causes…" value="${esc(CACHE.hq || "")}" style="width:300px" aria-label="Search history"></div>
+  <div class="card" style="margin-top:12px"><table><tr><th>Incident</th><th>Title</th><th>Services</th><th>Started</th><th>Duration</th><th>Root cause</th><th>Report</th></tr>
+  ${rows.map(r => `<tr class="click" onclick="location.hash='#/mi/${esc(r.number)}'"><td class="mono">${esc(r.number)} ${prio(r.priority)}${r.historical ? '<div class="small dim">historical</div>' : ""}</td><td>${esc(r.title)}</td>
+    <td class="small">${esc((r.services || []).join(", "))}</td><td class="small">${dt(r.created_at)}</td><td>${dur(r.duration_min)}</td><td class="small">${esc((r.root_cause || "").slice(0, 140))}</td>
+    <td>${r.has_report ? `<a href="/reports/${esc(r.number)}" target="_blank" onclick="event.stopPropagation()">Open</a>` : '<span class="dim">—</span>'}</td></tr>`).join("") || `<tr><td colspan="7" class="dim">No match</td></tr>`}</table>
+  <p class="small dim">Historical rows are synthetic (seeded) so trends have data; new MIs are added as they resolve, with the RCA agent's report.</p></div>`;
+};
+AFTER.history = () => { let t; $("#hq")?.addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { CACHE.hq = e.target.value; render(true); }, 300); }); };
+
+/* ---------------------------------------------------------------- governance */
+VIEWS.governance = async () => {
+  const [tc, ac] = await Promise.all([api("/api/governance/tool-calls"), api("/api/integrations/api-calls")]);
+  return `<h1>Governance &amp; integrations</h1><div class="cols" style="margin-top:12px">
+  <div class="card"><h3>Tool calls (allow-list + tier enforced)</h3><table><tr><th>Time</th><th>Agent</th><th>Tool</th><th>Tier</th><th>Result</th><th>Incident</th></tr>
+  ${tc.map(t => `<tr><td class="small">${tm(t.ts)}</td><td>${esc(AGENT_NAME[t.agent] || t.agent)}</td><td class="mono">${esc(t.tool)}</td><td>T${t.tier}</td><td>${t.allowed ? st("ok").replace("Healthy", "allowed") : st("critical").replace("Critical", "denied") + `<div class="small dim">${esc(t.reason)}</div>`}</td><td class="mono small">${esc(t.incident || "")}</td></tr>`).join("")}</table></div>
+  <div class="card"><h3>Outbound API calls (real endpoint paths)</h3><table><tr><th>Time</th><th>Connector</th><th>Call</th><th>Status</th><th>ms</th></tr>
+  ${ac.map(a => `<tr><td class="small">${tm(a.ts)}</td><td>${esc(a.connector)}${a.emulated ? '<div class="small dim">emulated</div>' : ""}</td><td class="mono small">${esc(a.method)} ${esc(a.path.slice(0, 80))}</td><td>${esc(a.status)}</td><td>${esc(a.latency_ms)}</td></tr>`).join("")}</table></div></div>`;
+};
+
+/* ---------------------------------------------------------------- boot */
+(async () => {
+  ME = await api("/api/me");
+  const ROLE = {mim_manager: "MIM manager", lob_engineer: "LOB engineer", elt_viewer: "ELT viewer"};
+  $("#me").textContent = `${ME.name} · ${ROLE[ME.role] || ME.role}`;
+  CACHE.myName = ME.display || ME.name;
+  if (ME.role === "mim_manager") {
+    $("#presenter").style.display = "flex";
+    $("#btn-start").onclick = async () => {
+      const s = $("#scn").value; $("#btn-start").disabled = true;
+      try {
+        await post("/api/demo/start", {scenario: s});
+        track(`Scenario ${s} started`, [{label: "Fault injected and events flowing"},
+          {label: "P1 raised in ServiceNow", match: e => e.kind === "triage" || e.kind === "state_change", text: e => `${e.incident}: triage started`},
+          {label: "MI proposed: your decision needed", match: e => e.kind === "mi_proposed", text: e => `${e.incident} proposed. Approve the declaration on the dashboard.`}]);
+      } catch (e) { toast(esc(e.message), "err"); }
+      setTimeout(() => $("#btn-start").disabled = false, 3000);
+    };
+    $("#btn-reset").onclick = async () => {
+      if (!confirm("Reset the demo? Running MIs are terminated and live data cleared (history stays).")) return;
+      try { await post("/api/demo/reset"); toast("Demo reset.", "ok"); render(); } catch (e) { toast(esc(e.message), "err"); }
+    };
+  }
+  render(); live(); badges();
+  setInterval(() => { if (ROUTE.r === "dash" || ROUTE.r === "agents") render(true); }, 20000);
 })();
-}
 </script>
 </body>
 </html>

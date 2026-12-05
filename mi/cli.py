@@ -47,7 +47,10 @@ def reset() -> None:
         labctl.reset()
     except Exception as exc:
         print("lab reset failed:", exc)
-    db.q("TRUNCATE mi_event, mi_incident, mi_approval, mi_summary, mi_tool_call, mi_api_call, opsramp_alert")
+    db.q("TRUNCATE mi_event, mi_incident, mi_approval, mi_summary, mi_tool_call, mi_api_call, opsramp_alert, "
+         "mi_warroom_member, mi_warroom_msg, mi_report")
+    from mi import history
+    history.seed_history()
     import redis
     r = redis.Redis.from_url(settings.redis_url)
     for k in r.scan_iter("corr:*"):

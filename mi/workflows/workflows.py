@@ -57,6 +57,8 @@ class MajorIncidentWorkflow:
         self.alerts = 0
         self.itsm: dict = {}
         self.paused = False
+        self.manual: dict | None = None
+        self.awaiting_manual = False
 
     @workflow.signal
     def itsm_change(self, data: dict) -> None:
@@ -72,10 +74,13 @@ class MajorIncidentWorkflow:
             self.paused = True
         elif cmd.get("command") == "resume":
             self.paused = False
+        elif cmd.get("command") == "resolve":      # human-led remediation finished (no runbook matched)
+            self.manual = cmd
 
     @workflow.query
     def state(self) -> dict:
-        return {"stage": self.stage, "alerts": self.alerts, "paused": self.paused}
+        return {"stage": self.stage, "alerts": self.alerts, "paused": self.paused,
+                "waiting_for_manual_resolution": self.awaiting_manual}
 
     async def _stage(self, number: str, stage: str, note: str = "") -> None:
         self.stage = stage
@@ -106,6 +111,7 @@ class MajorIncidentWorkflow:
             return {"number": number, "result": "rejected"}
         await workflow.execute_activity("declare_mi", args=[number, d.get("by", "human")], **SHORT)
         await self._stage(number, "DECLARED")
+        await workflow.execute_activity("open_warroom", args=[number, t["lobs"]], **SHORT)
         await workflow.execute_activity("summarize", args=[number, True], **LONG)
 
         # 3. investigate: LOB agents (A2A, separate repos) + runbook agent in parallel
@@ -142,8 +148,27 @@ class MajorIncidentWorkflow:
             await workflow.execute_activity("execute_step", args=[number, step, approval_id], **SHORT)
             await workflow.sleep(timedelta(seconds=3))
 
+        # 4b. no runbook matched: engineers remediate in the war room; the MIM manager marks it resolved
+        cause = merged["hypothesis"]
+        if not merged["remediation"]:
+            self.awaiting_manual = True
+            await workflow.execute_activity("record_event", args=[
+                number, "mi-commander", "awaiting_manual",
+                "No runbook matched, so engineers lead remediation in the war room. I keep capturing notes; "
+                "the MIM manager marks the incident resolved in the MI Cockpit."], **SHORT)
+            await workflow.wait_condition(lambda: self.manual is not None)
+            self.awaiting_manual = False
+            note = (self.manual or {}).get("note") or ""
+            cause = note or cause
+            await workflow.execute_activity("record_event", args=[
+                number, (self.manual or {}).get("by", "human"), "manual_resolution",
+                f"Marked resolved by {(self.manual or {}).get('by', 'MIM manager')}: {note or 'service restored'}", "human"], **SHORT)
+            await self._stage(number, "MONITORING")
+            await workflow.execute_activity("summarize", args=[number, False], **LONG)
+            await workflow.sleep(_scaled(5 * 60, speed))
+
         # 5. verify recovery, monitor, resolve
-        if merged["runbook"]:
+        if merged["remediation"] and merged["runbook"]:
             for _ in range(20):
                 v = await workflow.execute_activity("verify", args=[number, merged["runbook"]], **SHORT)
                 if v["passed"]:
@@ -152,10 +177,11 @@ class MajorIncidentWorkflow:
             await self._stage(number, "MONITORING")
             await workflow.execute_activity("summarize", args=[number, False], **LONG)
             await workflow.sleep(_scaled(10 * 60, speed))
-        await workflow.execute_activity("resolve", args=[number, merged["hypothesis"]], **SHORT)
+        await workflow.execute_activity("resolve", args=[number, cause], **SHORT)
         await self._stage(number, "RESOLVED")
         await workflow.execute_activity("summarize", args=[number, True], **LONG)
-        return {"number": number, "result": "resolved", "cause": merged["hypothesis"]}
+        await workflow.execute_activity("rca_report", number, **LONG)
+        return {"number": number, "result": "resolved", "cause": cause}
 
 
 @workflow.defn(name="ITSMSyncWorkflow")

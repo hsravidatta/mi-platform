@@ -10,8 +10,8 @@ from typing import Any
 import nats
 from temporalio import activity
 
-from mi import db, events
-from mi.agents import a2a_client, commander, runbook, summary
+from mi import db, events, warroom
+from mi.agents import a2a_client, commander, rca, runbook, summary
 from mi.clients import teams
 from mi.clients.opsramp import OpsRamp
 from mi.clients.servicenow import ServiceNow
@@ -103,13 +103,25 @@ def declare_mi(number: str, decided_by: str) -> None:
     if str(inc.get("major_incident_state", "")).lower() != "accepted":
         _sn().update("incident", inc["sys_id"], {"major_incident_state": "accepted"})
     _sn().work_note("incident", inc["sys_id"], f"Major Incident declared (accepted by {decided_by}). War room opened.")
+    db.q("UPDATE mi_incident SET declared_at=now() WHERE number=%s", (number,))
     events.emit(number, "mi-commander", "mi_declared", f"Major Incident declared — accepted by {decided_by}")
-    row = db.q1("SELECT impacted_services FROM mi_incident WHERE number=%s", (number,)) or {}
-    teams.post(teams.card(f"🔴 Major Incident declared · {number}",
+
+
+@activity.defn(name="open_warroom")
+def open_warroom(number: str, lobs: list[str]) -> int:
+    inc = _inc(number)
+    row = db.q1("SELECT impacted_services, title FROM mi_incident WHERE number=%s", (number,)) or {}
+    text = " ".join([row.get("title") or "", " ".join(row.get("impacted_services") or [])]).lower()
+    extra = ["messaging"] if any(k in text for k in ("mail", "exchange", "outlook", "smtp")) else []
+    people = warroom.open_room(number, lobs, extra)
+    link = f"{settings.public_base_url}/#/mi/{number}/warroom"
+    teams.post(teams.card(f"🔴 Major Incident declared · {number} · war room open",
                           [("Title", inc.get("short_description", "")),
                            ("Services", ", ".join(row.get("impacted_services") or [])),
-                           ("Accepted by", decided_by)],
-                          actions=[("Open in MI Cockpit", f"{settings.public_base_url}/#inc={number}")]))
+                           ("Invited", ", ".join(p["name"] for p in people))],
+                          text="Join the war room in the MI Cockpit, or reply in this channel with @MI so the agent captures it.",
+                          actions=[("Join war room", link), ("Open MI workspace", f"{settings.public_base_url}/#/mi/{number}")]))
+    return len(people)
 
 
 @activity.defn(name="reject_mi")
@@ -164,7 +176,7 @@ def run_runbook_agent(number: str, symptoms: str) -> dict:
 @activity.defn(name="commander_merge")
 def commander_merge(number: str, findings: list[dict], rb: dict) -> dict:
     m = commander.merge(findings, rb)
-    events.emit(number, "mi-commander", "hypothesis", m["hypothesis"], evidence=m["evidence"],
+    events.emit(number, "mi-commander", "hypothesis" if m["confidence"] else "investigation_open", m["hypothesis"], evidence=m["evidence"],
                 payload={"confidence": m["confidence"], "ruled_out": m["ruled_out"], "runbook": m["runbook"]})
     return m
 
@@ -266,14 +278,37 @@ def resolve(number: str, hypothesis: str) -> None:
     for child in db.q("SELECT number, sys_id FROM mi_incident WHERE parent=%s", (number,)):
         sn.update("incident", child["sys_id"], {"state": "6", "close_code": "Solved (Permanently)",
                                                 "close_notes": f"Resolved with parent Major Incident {number}."})
-    db.q("UPDATE mi_incident SET stage='RESOLVED' WHERE number=%s OR parent=%s", (number, number))
+    db.q("UPDATE mi_incident SET stage='RESOLVED', resolved_at=now() WHERE number=%s OR parent=%s", (number, number))
+    db.q("UPDATE mi_incident SET root_cause=%s WHERE number=%s", (hypothesis, number))
     events.emit(number, "mi-commander", "resolved", f"Incident resolved in ServiceNow; children closed. Cause: {hypothesis}")
     teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis))
 
 
+@activity.defn(name="rca_report")
+def rca_report(number: str) -> dict:
+    body = rca.save(number, rca.build(number))
+    inc = _inc(number)
+    prb = _sn().create("problem", {
+        "short_description": f"RCA for {number}: {(body['root_cause']['statement'] or '')[:120]}",
+        "cmdb_ci": (inc or {}).get("cmdb_ci", ""), "state": "101", "first_reported_by_task": number,
+        "description": body["narrative"],
+        "u_open_actions": "; ".join(f"{p['action']} ({p['owner']}, {p['due_days']} days)" for p in body["preventive_actions"]),
+        "u_external_id": f"rca-{number}"})
+    body["problem"] = prb.get("number")
+    rca.save(number, body)
+    if inc:
+        _sn().work_note("incident", inc["sys_id"], f"[MI-AI] RCA draft ready; problem {prb.get('number')} raised for preventive actions.")
+    events.emit(number, "agent-rca", "rca_drafted",
+                f"RCA draft ready ({len(body['five_whys'])} whys, {len(body['preventive_actions'])} preventive actions); "
+                f"problem {prb.get('number')} raised", payload={"problem": prb.get("number")})
+    teams.post(teams.card(f"📄 RCA draft · {number}", text=body["narrative"],
+                          actions=[("Open report", f"{settings.public_base_url}/reports/{number}")]), channel="exec")
+    return {"problem": prb.get("number")}
+
+
 @activity.defn(name="record_event")
-def record_event(number: str, actor: str, kind: str, text: str) -> None:
-    events.emit(number, actor, kind, text, actor_type="system")
+def record_event(number: str, actor: str, kind: str, text: str, actor_type: str = "system") -> None:
+    events.emit(number, actor, kind, text, actor_type=actor_type)
 
 
 # ------------------------------------------------------------------ pollers (API pull, watermark kept in workflow)
@@ -315,4 +350,4 @@ async def poll_opsramp(watermark: str) -> str:
 
 ALL = [set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
-       verify, resolve, record_event, poll_itsm, poll_opsramp]
+       verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report]
