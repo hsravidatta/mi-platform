@@ -346,22 +346,71 @@ async def _publish(subject: str, items: list[dict]) -> None:
         await nc.close()
 
 
+ITSM_STATUS = "itsm:intake"      # Redis hash: what the MI intake agent last did (Agents page, health check)
+
+
+def _itsm_status(**kw: Any) -> None:
+    try:
+        import redis
+        r = redis.Redis.from_url(settings.redis_url, decode_responses=True)
+        r.hset(ITSM_STATUS, mapping={k: (json.dumps(v, default=str) if not isinstance(v, str) else v) for k, v in kw.items()})
+        r.expire(ITSM_STATUS, 7 * 24 * 3600)
+    except Exception:
+        pass
+
+
+def _sweep_due(seconds: int = 60) -> bool:
+    try:
+        import redis
+        return bool(redis.Redis.from_url(settings.redis_url).set("itsm:sweep", "1", nx=True, ex=seconds))
+    except Exception:
+        return True
+
+
+def sweep_major_incidents(sn: ServiceNow | None = None) -> list[dict]:
+    """Every open major incident by the configured query: P1s and MIM Workbench proposed/accepted ones."""
+    sn = sn or _sn()
+    return sn.query("incident", f"{settings.snow_mi_query}^ORDERBYDESCsys_updated_on", limit=200, display="all")
+
+
 @activity.defn(name="poll_itsm")
 async def poll_itsm(watermark: str) -> str:
-    """Watermark = raw UTC sys_updated_on (sysparm_display_value=all), never the display value: on a real instance the
-    display value is in the integration user's time zone and date format, which breaks 'changed since' queries."""
-    sn = _sn()
-    rows, offset = [], 0
-    while True:
-        page = sn.query("incident", f"sys_updated_on>={watermark}^ORDERBYsys_updated_on", limit=100, offset=offset,
-                        display="all")
-        rows += page
-        if len(page) < 100:
-            break
-        offset += 100
-    await _publish("events.itsm", rows)
-    raw = [str(r.get("_raw_sys_updated_on") or r.get("sys_updated_on") or "") for r in rows]
-    return max([watermark] + [x for x in raw if len(x) == 19 and x[4] == "-"])
+    """MI intake agent. Two reads, both routed by the intake router (events.itsm):
+    1. every change since the watermark (raw UTC sys_updated_on with sysparm_display_value=all; 2 minutes of overlap,
+       duplicates are dropped by the router), and
+    2. once a minute and at start-up, a sweep of every open major incident (settings.snow_mi_query), so MIs that
+       existed before the platform started, P2s promoted in the MIM Workbench, or changes missed because of a time-zone
+       mismatch on the integration user are still picked up."""
+    now = dt.datetime.now(dt.timezone.utc)
+    try:
+        sn = _sn()
+        since = watermark
+        try:
+            since = (dt.datetime.strptime(watermark, "%Y-%m-%d %H:%M:%S") - dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            pass
+        rows, offset = [], 0
+        while True:
+            page = sn.query("incident", f"sys_updated_on>={since}^ORDERBYsys_updated_on", limit=100, offset=offset,
+                            display="all")
+            rows += page
+            if len(page) < 100 or offset >= 2000:
+                break
+            offset += 100
+        swept: list[dict] = []
+        if _sweep_due():
+            swept = sweep_major_incidents(sn)
+            _itsm_status(last_sweep=now.isoformat(), open_mis=len(swept),
+                         open_mi_numbers=[r.get("number") for r in swept][:20])
+        seen = {r.get("number") for r in rows}
+        await _publish("events.itsm", rows + [r for r in swept if r.get("number") not in seen])
+        raw = [str(r.get("_raw_sys_updated_on") or r.get("sys_updated_on") or "") for r in rows]
+        new_wm = max([watermark] + [x for x in raw if len(x) == 19 and x[4] == "-"])
+        _itsm_status(last_poll=now.isoformat(), changed=len(rows), watermark=new_wm, ok="1", error="")
+        return new_wm
+    except Exception as exc:
+        _itsm_status(last_poll=now.isoformat(), ok="0", error=str(exc)[:300])
+        raise
 
 
 @activity.defn(name="poll_opsramp")

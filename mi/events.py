@@ -25,6 +25,11 @@ def _r() -> redis.Redis:
 def emit(incident: str | None, actor: str, kind: str, summary: str,
          evidence: list[Any] | None = None, payload: dict | None = None,
          actor_type: str = "agent") -> dict:
+    try:
+        from mi import runtime
+        summary = runtime.brand(summary)
+    except Exception:
+        pass
     row = db.q1(
         "INSERT INTO mi_event (incident, actor_type, actor, kind, summary, evidence, payload) "
         "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id, ts",
@@ -46,7 +51,7 @@ def emit(incident: str | None, actor: str, kind: str, summary: str,
 MIRROR = {"finding", "hypothesis", "approval_requested", "approval_decided", "action_executed", "verify",
           "state_change", "change_created", "resolved", "rca_drafted", "step_skipped", "investigation_open",
           "awaiting_manual", "manual_resolution"}
-ACTOR_NAME = {"mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent",
+ACTOR_NAME = {"mi-intake": "MI intake agent", "mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent",
               "agent-erp": "ERP agent", "agent-network": "Network agent", "agent-security": "Security agent",
               "agent-cloud": "Cloud agent", "agent-summary": "Summary agent", "agent-rca": "RCA agent"}
 

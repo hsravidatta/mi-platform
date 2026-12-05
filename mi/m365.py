@@ -396,7 +396,7 @@ def card_html(card: dict) -> str:
 
 
 def enqueue(incident: str | None, purpose: str, card: dict | None = None, text: str | None = None) -> None:
-    h = card_html(card) if card else f"<p><b>[MI Agent]</b> {html.escape(text or '')}</p>"
+    h = runtime.brand(card_html(card) if card else f"<p><b>[MI Agent]</b> {html.escape(text or '')}</p>")
     db.q("INSERT INTO mi_teams_outbox (incident, purpose, html, card) VALUES (%s,%s,%s,%s)",
          (incident, purpose, h, db.j(card) if card else None))
 

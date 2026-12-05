@@ -1,7 +1,7 @@
 """A subset of ServiceNow encoded-query syntax, enough for the MI platform.
 
 Supported: field=value, !=, >, >=, <, <=, IN a,b, NOT IN, LIKE, STARTSWITH, ISEMPTY, ISNOTEMPTY,
-'^' (AND), '^OR' (OR with previous term), ORDERBY<field>, ORDERBYDESC<field>.
+'^' (AND), '^OR' (OR with previous term), '^NQ' (new query: OR of whole groups), ORDERBY<field>, ORDERBYDESC<field>.
 """
 from __future__ import annotations
 
@@ -66,6 +66,9 @@ def apply(rows: list[dict], query: str) -> list[dict]:
             order.append((raw[11:], True))
         elif raw.startswith("ORDERBY"):
             order.append((raw[7:], False))
+        elif raw.startswith("NQ"):
+            groups.append(current)
+            current = [_term(raw[2:])]
         elif raw.startswith("OR") and current:
             # 'a^ORb': the last AND term becomes (last OR b)
             prev = current.pop()

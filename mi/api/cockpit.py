@@ -19,6 +19,8 @@ STAGES = ["DETECTED", "QUALIFYING", "DECLARED", "INVESTIGATING", "MITIGATING", "
 
 INTERNAL = [
     # id, display name, role, autonomy, runs in
+    ("mi-intake", "MI intake agent (ServiceNow)", "Watches ServiceNow for major incidents and starts one durable MI workflow per incident",
+     "read-only (raises P1s from correlated alerts)", "worker + intake (Temporal ITSMSync)"),
     ("mi-commander", "MI Commander", "Single MI SPOC: triage, impact, proposes and runs the MI, merges findings", "orchestrates; no writes", "worker (Temporal)"),
     ("agent-runbook", "Runbook agent", "Finds the matching runbook, runs read-only diagnostics, proposes remediation", "read-only", "worker"),
     ("agent-summary", "Summary agent", "Versioned MI summary and exec updates (Teams, ServiceNow work notes)", "read-only", "worker"),
@@ -27,6 +29,14 @@ INTERNAL = [
     ("svc-executor", "Executor", "The only component that writes: runs approved remediation steps", "write, approval-gated", "worker"),
 ]
 FUNCTIONS = {
+    "mi-intake": ["Reads every ServiceNow incident change every 5 seconds (Table API, watermark on sys_updated_on)",
+                  "Sweeps all open major incidents every minute and at start-up: active P1s and anything proposed or "
+                  "accepted in the MIM Workbench (query set in Admin → Integrations → ServiceNow)",
+                  "Starts the MI workflow; skips the second declaration when ServiceNow already accepted the MI",
+                  "Relays MIM Workbench accept/reject to the pending declaration; links related P2/P3s as children; "
+                  "puts other P2s in watch mode",
+                  "Raises a P1 in ServiceNow when OpsRamp alerts correlate and there is no MI yet",
+                  "Keeps polling through ServiceNow outages (backs off) and reports the last error here"],
     "mi-commander": ["Single point of contact for every MI", "Triage: impact from CMDB, correlated alerts, similar past MIs",
                      "Selects investigating agents from the registry by their triggers", "Proposes and runs the MI "
                      "lifecycle in the editable workflow", "Merges findings into one hypothesis and remediation plan"],
@@ -149,6 +159,27 @@ async def _pollers() -> dict:
         return {"ok": False, "error": type(exc).__name__}
 
 
+def intake_status() -> dict:
+    """What the MI intake agent (ITSMSync + intake router) last did, from Redis."""
+    import json as _json
+
+    import redis as _redis
+    try:
+        h = _redis.Redis.from_url(settings.redis_url, decode_responses=True).hgetall("itsm:intake")
+    except Exception:
+        h = {}
+    out = {"last_poll": h.get("last_poll"), "last_sweep": h.get("last_sweep"), "changed": int(h.get("changed") or 0),
+           "open_mis": int(h.get("open_mis") or 0), "watermark": h.get("watermark"), "error": h.get("error") or "",
+           "open_mi_numbers": _json.loads(h["open_mi_numbers"]) if h.get("open_mi_numbers") else [],
+           "query": settings.snow_mi_query}
+    age = None
+    if out["last_poll"]:
+        age = (_now() - dt.datetime.fromisoformat(out["last_poll"])).total_seconds()
+    out["age_s"] = round(age) if age is not None else None
+    out["state"] = ("never" if age is None else "failing" if h.get("ok") == "0" else "stalled" if age > 120 else "ok")
+    return out
+
+
 async def agents() -> dict:
     if _fleet_cache["v"] and time.time() - _fleet_cache["t"] < 8:
         return _fleet_cache["v"]
@@ -177,12 +208,18 @@ async def agents() -> dict:
 
     fleet = []
     worker_up = pollers.get("ok") and pollers.get("activity", 0) > 0
+    intake = intake_status()
     for aid, name, role, autonomy, runs in INTERNAL:
         health = "up" if (runs == "api" or worker_up) else "down"
+        extra = {}
+        if aid == "mi-intake":
+            if intake["state"] in ("failing", "stalled", "never"):
+                health = "down"
+            extra = {"intake": intake}
         fleet.append({"id": aid, "name": name, "kind": "platform", "owner": "MI platform team", "role": role,
                       "functions": FUNCTIONS.get(aid, []), "in_workflow": True, "enabled": True, "hosting": "platform",
                       "autonomy": autonomy, "runs_in": runs, "health": health, "protocol": "in-process",
-                      "version": "0.2.0", **activity(aid)})
+                      "version": "0.3.0", **activity(aid), **extra})
     for a, p in zip(regs, probes[:-1]):
         card = p.get("card") or a.get("card") or {}
         in_wf = a["enabled"] and workflowdef.agent_enabled(wf, a["id"])

@@ -60,6 +60,9 @@ class Settings:
     m365_default_warroom: str = field(default_factory=lambda: _env("M365_DEFAULT_WARROOM_LINK", ""))
     m365_default_exec: str = field(default_factory=lambda: _env("M365_DEFAULT_EXEC_LINK", ""))
     # SolarWinds Orion (SWIS REST, Basic auth). Real servers: https://<orion>:17774
+    snow_mi_query: str = field(default_factory=lambda: _env(
+        "SNOW_MI_QUERY", "active=true^major_incident_state=proposed^ORmajor_incident_state=accepted"
+                         "^NQactive=true^priority=1"))
     solarwinds_url: str = field(default_factory=lambda: _env("SOLARWINDS_URL", "http://localhost:8700"))
     solarwinds_user: str = field(default_factory=lambda: _env("SOLARWINDS_USER", "mi-readonly"))
     solarwinds_password: str = field(default_factory=lambda: _env("SOLARWINDS_PASSWORD", "demo"))

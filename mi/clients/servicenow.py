@@ -94,7 +94,8 @@ class ServiceNow:
         return r.json()["result"]
 
     def work_note(self, table: str, sys_id: str, note: str) -> None:
-        self.update(table, sys_id, {"work_notes": f"[MI-AI] {note}"})
+        from mi import runtime
+        self.update(table, sys_id, {"work_notes": f"[MI-AI] {runtime.brand(note)}"})
 
     def emergency_change(self, data: dict) -> dict:
         r = _ok(self.c.request("POST", "/api/sn_chg_rest/change/emergency", json=data))

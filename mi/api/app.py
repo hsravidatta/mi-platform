@@ -149,7 +149,8 @@ def cockpit(request: Request):
 @app.get("/api/me")
 def me(request: Request) -> dict:
     u = need_user(request)
-    return {**u, "permissions": access.permissions(u["role"])}
+    from mi import runtime
+    return {**u, "permissions": access.permissions(u["role"]), "aliases": runtime.aliases()}
 
 
 @app.get("/api/access")

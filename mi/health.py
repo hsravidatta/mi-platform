@@ -184,6 +184,26 @@ def diag_servicenow(deep: bool = True) -> dict:
         st.add("Read incidents", OK, f"{r.headers.get('x-total-count', '?')} incidents visible", _ms(t))
         if not deep:
             return st.result()
+        t = time.time()
+        r = c.get("/api/now/table/incident", params={"sysparm_query": settings.snow_mi_query, "sysparm_limit": 50,
+                                                      "sysparm_fields": "number,priority,major_incident_state",
+                                                      "sysparm_display_value": "true"})
+        if r.status_code >= 400:
+            st.add("Major incidents query", FAIL, explain(r), _ms(t), hint="check 'Which incidents are major incidents'")
+        else:
+            rows = r.json().get("result", [])
+            st.add("Major incidents query", OK, f"{len(rows)} open: " + (", ".join(
+                f"{x.get('number')} ({x.get('major_incident_state') or 'P' + str(x.get('priority', '?'))[:1]})" for x in rows[:6])
+                or "none right now"), _ms(t))
+        from mi.api.cockpit import intake_status
+        i = intake_status()
+        st.add("MI intake agent", {"ok": OK, "stalled": WARN}.get(i["state"], FAIL),
+               {"ok": f"polling: last read {i['age_s']} s ago, {i['open_mis']} open MI(s) at the last sweep",
+                "stalled": f"last read {i['age_s']} s ago", "failing": i["error"] or "last read failed",
+                "never": "has not polled yet"}[i["state"]],
+               hint={"ok": "", "stalled": "is the worker running? (Agents page → Temporal workers)",
+                     "failing": "it keeps retrying with back-off; fix the cause above",
+                     "never": "start it: mi start-pollers (make up does this)"}[i["state"]])
         if mode == "pdi":
             def field_exists(table: str, element: str) -> bool | None:
                 rr = c.get("/api/now/table/sys_dictionary", params={

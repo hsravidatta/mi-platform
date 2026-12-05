@@ -74,6 +74,46 @@ After any `.env` change: `docker compose up -d` (Compose recreates the services 
 accepts names; a real instance expects sys_ids in `parent`/`child` and a relationship-type reference. On a PDI,
 either create the few relationships by hand (*CI Relationship Editor*) or wait for the seed's lookup step.
 
+### 1.1 How major incidents are picked up from ServiceNow (MI intake agent)
+
+The **MI intake agent** (Agents page; Temporal workflow `itsm-sync` + the intake router) reads ServiceNow; nothing
+needs to be pushed from ServiceNow:
+
+| Read | How often | What |
+|---|---|---|
+| Changes | every 5 s | every incident with `sys_updated_on` after the watermark (raw UTC, 2 minutes of overlap) |
+| **Major-incident sweep** | every minute and at start-up | every incident matching *Which incidents are major incidents* (Admin ▸ Integrations ▸ ServiceNow). Default `active=true^major_incident_state=proposed^ORmajor_incident_state=accepted^NQactive=true^priority=1`: open P1s **and** anything proposed or accepted in the MIM Workbench, whatever its priority |
+
+What happens to each incident:
+
+| In ServiceNow | In the Cockpit |
+|---|---|
+| P1, or *proposed* in the MIM Workbench | MI workflow starts: triage, then the declaration approval (Cockpit, Teams or accepting it in ServiceNow) |
+| **Accepted** in the MIM Workbench (any priority) | MI workflow starts **already declared** by that ServiceNow user: no second approval; war room, agents and comms start at once |
+| Accepted / rejected while the Cockpit waits for the declaration | the pending declaration is approved / rejected |
+| P2/P3 on the same CI or service as a running MI | linked as a child |
+| Other P2 | watch mode |
+| Rejected or watched in the Cockpit, later accepted in ServiceNow | reopened as a declared MI |
+
+Because of the sweep, MIs that already existed before the platform started, P2s promoted in the MIM Workbench and
+changes missed because of a time-zone mismatch on the integration user are still picked up within a minute.
+If ServiceNow cannot be read (hibernating PDI, network, password), the agent keeps retrying with back-off instead
+of stopping, and shows the error on the Agents page and in *Test & health* (steps **Major incidents query** and
+**MI intake agent**). The Cockpit's demo **Reset** closes the demo MIs it was running in ServiceNow, so the sweep
+doesn't bring them back.
+
+If your company uses another rule for "major" (an assignment group, a category, a custom flag), change the query,
+for example `active=true^u_major=true`. Test it in ServiceNow's incident list first: an unknown field in an
+encoded query can match every incident.
+
+### 1.2 Calling ServiceNow by your own name (alias)
+
+Every integration has a **Display name (alias)** under Admin ▸ Integrations ▸ <product> ▸ Configuration, for example
+ServiceNow → `IRIS` or `DSNow`, Microsoft Teams → your chat app's internal name. It replaces the product name
+everywhere people read it: Cockpit pages, the timeline and ticker, agent names, Teams posts and ServiceNow work
+notes. Admin keeps both (`IRIS (ServiceNow)`) so the connection is still recognisable. Up to 30 letters, digits,
+spaces and `. & ( ) / + -`. Text written before the alias was set keeps the old name in the stored timeline.
+
 ## 2. Teams: cards, exec channel and the war room
 
 > **New in 0.9:** the recommended path is Teams per MI with each MIM manager's Microsoft 365 (delegated) token.

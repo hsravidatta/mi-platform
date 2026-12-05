@@ -82,42 +82,69 @@ async def on_alert(client: Client, a: dict) -> None:
                 evidence=[f"alert:{m.split('|')[0]}" for m in members[:6]], actor_type="system")
 
 
+MI_STATES = ("proposed", "accepted")
+
+
+def _mim_state(inc: dict) -> str:
+    """MIM Workbench state (display value with sysparm_display_value=all: 'Accepted', 'Proposed', ...)."""
+    return str(inc.get("major_incident_state") or "").strip().lower()
+
+
+async def _start_mi(client: Client, inc: dict, declared_by: str | None = None) -> None:
+    number = inc["number"]
+    inp = {"number": number, "speed": settings.demo_speed}
+    if declared_by:
+        inp["declared_by"] = declared_by          # already a major incident in ServiceNow: no second declaration
+    await client.start_workflow("MajorIncidentWorkflow", inp, id=f"mi-{number}", task_queue=settings.task_queue,
+                                start_signal="itsm_change", start_signal_args=[inc])
+
+
 async def on_itsm(client: Client, inc: dict) -> None:
     number = inc.get("number")
     if not number:
         return
-    stamp = f"itsm:{number}:{inc.get('sys_updated_on')}"
+    mis = _mim_state(inc)
+    stamp = f"itsm:{number}:{inc.get('_raw_sys_updated_on') or inc.get('sys_updated_on')}:{mis}"
     if not R.set(stamp, "1", nx=True, ex=3600):
         return  # already processed this version
-    active = str(inc.get("active", "true")).lower() == "true"
+    active = str(inc.get("active", "true")).lower() in ("true", "1")
     prio = _prio(inc.get("priority"))
-    mis = str(inc.get("major_incident_state", "")).lower()
     row = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,))
+    running = bool(row and row["mode"] == "mi" and row["stage"] not in ("RESOLVED", "REJECTED", "WATCH"))
+    by = f"servicenow:{inc.get('sys_updated_by') or 'mim.manager'}"
 
-    # MIM Workbench acceptance in ServiceNow → approval decision
-    if mis == "accepted" and row and row["mode"] == "mi":
+    # MIM Workbench decisions on an MI the platform is already running → approval signal
+    if running and mis in ("accepted", "rejected", "canceled", "cancelled"):
         try:
             await client.get_workflow_handle(f"appr-{number}-declare").signal(
-                "decide", {"decision": "approve", "by": f"servicenow:{inc.get('sys_updated_by', 'mim.manager')}"})
+                "decide", {"decision": "approve" if mis == "accepted" else "reject", "by": by})
         except RPCError:
             pass
+    if running:
+        try:                                        # keep the running MI's view of the record fresh
+            await client.get_workflow_handle(f"mi-{number}").signal("itsm_change", inc)
+        except RPCError:
+            pass
+        return
     if not active or (row and row["mode"] == "child"):
         return
     if inc.get("parent_incident"):
         return
+    is_mi = prio == 1 or mis in MI_STATES
     related = _related_mi(inc)
-    if related and (prio > 1 or row is None):
+    if related and (not is_mi or (row is None and mis != "accepted")):   # same CI/service as a running MI → child
         await asyncio.to_thread(activities.link_child, related["number"], inc)
         return
-    if prio == 1:
-        if row and row["stage"] in ("REJECTED", "WATCH", "RESOLVED"):
+    if is_mi:
+        if row and row["stage"] == "RESOLVED":
             return
-        await client.start_workflow("MajorIncidentWorkflow", {"number": number, "speed": settings.demo_speed},
-                                    id=f"mi-{number}", task_queue=settings.task_queue,
-                                    start_signal="itsm_change", start_signal_args=[inc])
-        if row is None:
-            events.emit(number, "mi-intake", "intake", f"P1 picked up from ServiceNow: {inc.get('short_description')}",
-                        actor_type="system")
+        if row and row["stage"] in ("REJECTED", "WATCH") and mis != "accepted":
+            return                                  # a human (or triage) already said no; only ServiceNow acceptance reopens it
+        await _start_mi(client, inc, declared_by=by if mis == "accepted" else None)
+        why = ("accepted as a major incident in ServiceNow" if mis == "accepted" else
+               "proposed as a major incident in ServiceNow" if mis == "proposed" else "P1")
+        events.emit(number, "mi-intake", "intake", f"Major incident picked up from ServiceNow ({why}): "
+                    f"{inc.get('short_description')}", actor_type="system")
     elif prio == 2 and row is None:
         db.q("INSERT INTO mi_incident (number, sys_id, title, priority, mode, stage, service, ci) "
              "VALUES (%s,%s,%s,2,'watch','WATCH',%s,%s) ON CONFLICT DO NOTHING",

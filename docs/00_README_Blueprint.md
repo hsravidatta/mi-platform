@@ -53,6 +53,8 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D26 | **SolarWinds Orion** via SWIS REST (read-only account) for network device health | 14 §2 |
 | D27 | **Agent registry**: investigating agents are data, not code: registered at runtime from their A2A card, hosted anywhere, each with triggers, a tool allow-list and its own keys | 14 §3 |
 | D28 | **Versioned MI workflow definition**, editable by admin / `workflow_admin`; a running MI keeps its version; human approvals cannot be removed | 14 §4 |
+| D29 | **MI intake agent** pulls ServiceNow (changes every 5 s + a sweep of open major incidents every minute and at start-up); MIM Workbench *accepted* starts an already-declared MI; pollers survive ServiceNow outages | 12 §1.1 |
+| D30 | **Aliases** for integrations (e.g. ServiceNow = IRIS / DSNow) shown everywhere people read text | 12 §1.2 |
 | D8 | Separation of duties: no LLM agent executes changes; a deterministic **executor** runs approved runbooks after an OPA check and re-validation | 01 §9, 03 §7.7 |
 
 ## As built (v0.7) vs blueprint

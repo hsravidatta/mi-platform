@@ -261,7 +261,7 @@ const ST = {ok: ["✓", "Healthy"], warning: ["!", "Warning"], critical: ["✕",
 const st = s => `<span class="st ${s}"><i aria-hidden="true">${ST[s][0]}</i>${ST[s][1]}</span>`;
 const STAGES = ["DETECTED", "QUALIFYING", "DECLARED", "INVESTIGATING", "MITIGATING", "MONITORING", "RESOLVED"];
 const STAGE_LABEL = {DETECTED: "Detected", QUALIFYING: "Qualifying", DECLARED: "Declared", INVESTIGATING: "Investigating", MITIGATING: "Mitigating", MONITORING: "Monitoring", RESOLVED: "Resolved"};
-const AGENT_NAME = {"mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent", "agent-summary": "Summary agent",
+const AGENT_NAME = {"mi-intake": "MI intake agent", "mi-coordinator": "Incident Coordinator", "mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent", "agent-summary": "Summary agent",
   "agent-erp": "ERP agent", "agent-network": "Network agent", "agent-security": "Security agent", "agent-cloud": "Cloud agent", "agent-scribe": "Scribe", "agent-rca": "RCA agent"};
 const KIND_ICON = {state_change: "➜", finding: "🔎", diagnostic: "🧪", runbook_match: "📘", hypothesis: "💡", approval_requested: "✋", approval_decided: "✅",
   approval_escalated: "⏰", action_executed: "⚙️", verify: "📈", resolved: "🏁", summary_updated: "📝", mi_proposed: "📣", mi_declared: "🚨", change_created: "📄",
@@ -272,8 +272,20 @@ const canDo = a => PERM().can.includes(a);
 const canApprove = a => a.tier <= PERM().approve_max_tier && PERM().approve_domains.includes(a.domain || "application");
 
 /* ---------------------------------------------------------------- toasts + action tracker */
+/* Company aliases for products (Admin → Integrations → Display name), e.g. ServiceNow → "IRIS". Applied to rendered text. */
+let ALIAS = {};
+const _reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function brandHtml(html) {
+  if (!html || !Object.keys(ALIAS).length) return html;
+  for (const [name, a] of Object.entries(ALIAS)) {
+    html = html.replace(new RegExp(`\\b${_reEsc(name)}\\b`, "g"), esc(a));
+    if (name === "Microsoft Teams") html = html.replace(/\bTeams\b/g, esc(a));
+  }
+  return html;
+}
+const alias = name => ALIAS[name] || name;
 function toast(html, kind = "", ms = 5000) {
-  const t = document.createElement("div"); t.className = `toast ${kind}`; t.innerHTML = html;
+  const t = document.createElement("div"); t.className = `toast ${kind}`; t.innerHTML = brandHtml(html);
   $("#toasts").appendChild(t); if (ms) setTimeout(() => t.remove(), ms); return t;
 }
 const TRACKERS = [];
@@ -320,7 +332,7 @@ function ticker(e) {
   if (e.actor_type === "human" && e.kind === "scenario") return;
   const who = AGENT_NAME[e.actor] || e.actor;
   const span = document.createElement("span");
-  span.innerHTML = `${KIND_ICON[e.kind] || "•"} <b>${esc(who)}</b>${e.incident ? ` · <a href="#/mi/${esc(e.incident)}">${esc(e.incident)}</a>` : ""} · ${esc(String(e.summary).slice(0, 110))}`;
+  span.innerHTML = brandHtml(`${KIND_ICON[e.kind] || "•"} <b>${esc(who)}</b>${e.incident ? ` · <a href="#/mi/${esc(e.incident)}">${esc(e.incident)}</a>` : ""} · ${esc(String(e.summary).slice(0, 110))}`);
   const t = $("#ticker"); if (t.firstChild?.classList?.contains("dim")) t.innerHTML = "";
   t.prepend(span); while (t.children.length > 6) t.lastChild.remove();
 }
@@ -361,7 +373,7 @@ async function render(soft = false) {
   const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: document.activeElement?.id} : null;
   try {
     const html = await (VIEWS[ROUTE.r] || VIEWS.dash)();
-    if (html !== undefined) v.innerHTML = html;
+    if (html !== undefined) v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html);
     AFTER[ROUTE.r]?.();
   } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
   if (keep) {
@@ -923,6 +935,15 @@ VIEWS.agents = async () => {
       ${ME.admin ? `<h4>Admin</h4><a href="#/admin/agents">Register / manage agents</a>` : ""}</nav>
     <div>${agentDetail(sel)}</div></div>`;
 };
+function intakeBox(i) {
+  const stTxt = {ok: ["ok", "Polling"], failing: ["fail", "Can't read ServiceNow"], stalled: ["warn", "Stalled"], never: ["unknown", "Not started"]}[i.state] || ["unknown", i.state];
+  return `<div class="card" style="margin-top:10px;background:var(--panel2)"><div class="row">${stPill(stTxt[0], stTxt[1])}
+      <span class="small muted">last read ${i.age_s != null ? `${i.age_s} s ago` : "never"} · ${i.changed} changed incident(s) in the last read · last sweep ${i.last_sweep ? tm(i.last_sweep) : "—"}</span></div>
+    ${i.error ? `<div class="small" style="color:var(--crit);margin-top:6px">${esc(i.error)}</div>` : ""}
+    ${i.state === "never" ? `<div class="small muted" style="margin-top:6px">The polling workflow is not running. On the host: <span class="mono">mi start-pollers</span> (or <span class="mono">make up</span>).</div>` : ""}
+    <div class="small" style="margin-top:6px"><b>${i.open_mis}</b> open major incident(s) in ServiceNow by the sweep${i.open_mi_numbers.length ? ": " + i.open_mi_numbers.map(n => `<a href="#/mi/${esc(n)}">${esc(n)}</a>`).join(", ") : ""}</div>
+    <div class="small dim mono" style="margin-top:4px">${esc(i.query)}</div></div>`;
+}
 function agentDetail(a) {
   if (!a) return `<div class="empty">No agents.</div>`;
   const tr = a.triggers || {};
@@ -931,6 +952,7 @@ function agentDetail(a) {
       ${a.in_workflow ? '<span class="pill" style="border-color:var(--ok-line)">in the active workflow</span>' : '<span class="pill">not in the workflow</span>'}
       <span class="spacer"></span>${a.health === "disabled" ? st("maintenance").replace("Maintenance", "Disabled") : a.health === "down" ? st("critical").replace("Critical", "Down") : a.status === "busy" ? `<span class="pill" style="border-color:var(--accent)">busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a></span>` : `<span class="pill">idle</span>`}</div>
     <p class="muted" style="margin:8px 0 4px">${esc(a.role)}</p>
+    ${a.intake ? intakeBox(a.intake) : ""}
     <h3 style="margin-top:14px">What it does</h3><ul style="margin:0 0 6px 18px;padding:0">${(a.functions || []).map(f => `<li>${esc(f)}</li>`).join("") || "<li class='dim'>—</li>"}</ul>
     ${a.kind !== "platform" ? `<h3 style="margin-top:14px">When it is called</h3><div class="small">${[
         (tr.keywords || []).length ? `Incident mentions: ${tr.keywords.map(k => `<span class="pill">${esc(k)}</span>`).join(" ")}` : "",
@@ -1189,8 +1211,10 @@ VIEWS.admin = async () => {
   let body = "";
   const pubBase = (by("general").find(s => s.key === "public_base_url") || {}).value || "";
   if (tab === "integrations") {
-    const [title, cids, intro] = GROUPS[sub], g = sub;
-    const tabs = `<div class="ptabs" role="tablist">${INTEGRATIONS.map(k => `<a role="tab" href="#/admin/integrations/${k}/${pane}" class="${k === sub ? "on" : ""}" aria-selected="${k === sub}">${dotSt(worst(GROUPS[k][1]))}${esc(GROUPS[k][0])}</a>`).join("")}</div>`;
+    const [title0, cids, intro] = GROUPS[sub], g = sub;
+    const aliasOf = k => (by(k).find(x => x.key === `alias_${k}`) || {}).value || "";
+    const title = aliasOf(g) ? `${aliasOf(g)} (${title0})` : title0;
+    const tabs = `<div class="ptabs" role="tablist">${INTEGRATIONS.map(k => `<a role="tab" href="#/admin/integrations/${k}/${pane}" class="${k === sub ? "on" : ""}" aria-selected="${k === sub}">${dotSt(worst(GROUPS[k][1]))}${aliasOf(k) ? `${esc(aliasOf(k))} <span class="dim small">${esc(GROUPS[k][0])}</span>` : esc(GROUPS[k][0])}</a>`).join("")}</div>`;
     const healthRow = c => { const h = hmap[c]; if (!h) return ""; return `<tr><td><b>${esc(h.name)}</b>${h.critical ? ' <span class="pill small">critical</span>' : ""}</td><td>${stPill(h.status)}${h.failures ? `<div class="small dim">${h.failures} failed in a row</div>` : ""}</td>
       <td class="small">${tm(h.last_ts)}</td><td class="small">${h.latency_ms ?? "—"} ms</td><td><div class="hdots">${h.history.map(x => `<span class="${x.status}" title="${esc(x.status)} · ${tm(x.ts)} · ${x.ms} ms"></span>`).join("")}</div></td>
       <td class="small" style="max-width:320px">${esc(h.message || "")}</td></tr>`; };
@@ -1405,7 +1429,7 @@ AFTER.admin = () => {
 
 /* ---------------------------------------------------------------- boot */
 (async () => {
-  ME = await api("/api/me");
+  ME = await api("/api/me"); ALIAS = ME.aliases || {};
   initMenu(); await loadProfile();
   CACHE.myName = ME.display || ME.name;
   if (canDo("presenter")) {

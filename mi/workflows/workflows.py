@@ -9,8 +9,10 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 SHORT = dict(start_to_close_timeout=timedelta(seconds=60), retry_policy=RetryPolicy(maximum_attempts=5))
+POLL = dict(start_to_close_timeout=timedelta(seconds=90), retry_policy=RetryPolicy(maximum_attempts=2))
 LONG = dict(start_to_close_timeout=timedelta(seconds=180), retry_policy=RetryPolicy(maximum_attempts=3))
 
 
@@ -115,15 +117,20 @@ class MajorIncidentWorkflow:
 
         # 1. triage
         t = await workflow.execute_activity("triage", args=[number, wf], **LONG)
-        if not t["recommend_mi"]:
+        declared_by = inp.get("declared_by")       # already accepted as an MI in ServiceNow (MIM Workbench)
+        if not t["recommend_mi"] and not declared_by:
             await self._stage(number, "WATCH", "MI criteria not met")
             return {"number": number, "result": "watch"}
 
-        # 2. propose and wait for the human decision (MI Cockpit, Teams, ServiceNow MIM Workbench)
-        await workflow.execute_activity("propose_mi", args=[number, t["narrative"]], **SHORT)
-        d = await self._approve(number, speed, f"{number}-declare", int(conf("declare", "tier", 2)),
-                                f"Declare Major Incident {number}",
-                                t["narrative"], blast="Mobilises LOB on-call, opens war room, starts comms cadence")
+        # 2. propose and wait for the human decision (MI Cockpit, Teams, ServiceNow MIM Workbench), unless a human
+        #    already declared it in ServiceNow
+        if declared_by:
+            d = {"decision": "approve", "by": declared_by}
+        else:
+            await workflow.execute_activity("propose_mi", args=[number, t["narrative"]], **SHORT)
+            d = await self._approve(number, speed, f"{number}-declare", int(conf("declare", "tier", 2)),
+                                    f"Declare Major Incident {number}",
+                                    t["narrative"], blast="Mobilises LOB on-call, opens war room, starts comms cadence")
         if d.get("decision") != "approve":
             await workflow.execute_activity("reject_mi", args=[number, d.get("by", "human")], **SHORT)
             return {"number": number, "result": "rejected"}
@@ -215,13 +222,20 @@ class MajorIncidentWorkflow:
 
 @workflow.defn(name="ITSMSyncWorkflow")
 class ITSMSyncWorkflow:
-    """Pulls changed incidents from ServiceNow (Table API) with a watermark kept in workflow state."""
+    """MI intake agent: pulls changed incidents and sweeps open major incidents from ServiceNow (Table API), with a
+    watermark kept in workflow state. A ServiceNow outage (hibernating PDI, network) never ends it: it backs off and
+    keeps trying, and the error is shown on the Agents page and in the ServiceNow health check."""
 
     @workflow.run
     async def run(self, watermark: str) -> None:
+        fails = 0
         for _ in range(300):
-            watermark = await workflow.execute_activity("poll_itsm", watermark, **SHORT)
-            await workflow.sleep(timedelta(seconds=5))
+            try:
+                watermark = await workflow.execute_activity("poll_itsm", watermark, **POLL)
+                fails = 0
+            except ActivityError:
+                fails += 1
+            await workflow.sleep(timedelta(seconds=5 if not fails else min(300, 15 * fails)))
         workflow.continue_as_new(watermark)
 
 
@@ -232,7 +246,10 @@ class OpsRampPollWorkflow:
     @workflow.run
     async def run(self, watermark: str) -> None:
         for _ in range(300):
-            watermark = await workflow.execute_activity("poll_opsramp", watermark, **SHORT)
+            try:
+                watermark = await workflow.execute_activity("poll_opsramp", watermark, **POLL)
+            except ActivityError:
+                await workflow.sleep(timedelta(seconds=30))
             await workflow.sleep(timedelta(seconds=5))
         workflow.continue_as_new(watermark)
 

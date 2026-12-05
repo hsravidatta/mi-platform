@@ -43,12 +43,33 @@ async def start_pollers() -> None:
             print(f"{wid}: already running ({type(exc).__name__})")
 
 
+def _close_demo_incidents() -> None:
+    """The MI intake agent sweeps every open major incident in ServiceNow, so a demo MI left open there would come
+    back after a reset. Close the ones this platform was running (and their children) before forgetting them."""
+    try:
+        rows = db.q("SELECT number, sys_id FROM mi_incident WHERE sys_id IS NOT NULL AND stage <> 'RESOLVED'")
+    except Exception:
+        return
+    if not rows:
+        return
+    from mi.clients.servicenow import ServiceNow
+    sn = ServiceNow()
+    for r in rows:
+        try:
+            sn.update("incident", r["sys_id"], {"state": "7", "close_code": "Closed/Resolved by Caller",
+                                                "close_notes": "Closed by MI platform demo reset",
+                                                "work_notes": "[MI-AI] Demo reset: closed so it is not picked up again."})
+        except Exception as exc:
+            print(f"could not close {r['number']} in ServiceNow: {exc}")
+
+
 def reset() -> None:
     from mi.lab import labctl
     try:
         labctl.reset()
     except Exception as exc:
         print("lab reset failed:", exc)
+    _close_demo_incidents()
     db.q("TRUNCATE mi_event, mi_incident, mi_approval, mi_summary, mi_tool_call, mi_api_call, opsramp_alert, "
          "mi_warroom_member, mi_warroom_msg, mi_report, mi_teams_binding, mi_teams_meeting, mi_teams_outbox, mi_transcript")
     try:

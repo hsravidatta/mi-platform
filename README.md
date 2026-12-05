@@ -41,6 +41,10 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
   the **Tier-3/Tier-2 remediation approvals**. The Executor cancels the billing job, restarts the dialog work
   processes, reschedules the job and replays the CPI messages. Verification passes, the incident is resolved in
   ServiceNow, its children are closed, and the summary is versioned (v1 to v4).
+- **MI intake agent**: watches ServiceNow (changes every 5 s, plus a sweep of every open major incident each minute
+  and at start-up), so P1s, MIM Workbench proposed/accepted incidents and MIs that existed before start-up are all
+  picked up; an MI accepted in ServiceNow starts already declared. Integrations can carry your own **alias**
+  (e.g. ServiceNow shown as *IRIS*).
 - **Several P1/P2s at once.** Each P1 gets its own Temporal workflow `mi-<INC>`. P2s are watched, and related
   incidents are linked as children.
 - **MI Cockpit**: local sign-in (3 roles), live everywhere (SSE).

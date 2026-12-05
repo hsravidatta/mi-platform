@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 
+import json
+
 import httpx
 
 from mi.clients import record_call
@@ -41,6 +43,7 @@ def post_webhook(url: str, payload: dict) -> None:
     from mi import runtime
     started, status = time.time(), None
     try:
+        payload = json.loads(runtime.brand(json.dumps(payload)))
         r = httpx.post(url, json=payload, timeout=10, verify=runtime.verify(), follow_redirects=False)
         status = r.status_code
         if r.status_code in (301, 302, 303, 307, 401, 403):

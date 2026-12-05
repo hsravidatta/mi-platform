@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -107,6 +108,9 @@ DEFS: list[Def] = [
     Def("snow_user", "servicenow", "Integration user", "str", "snow_user", "SNOW_USER", "Basic auth user, e.g. mi.integration"),
     Def("snow_password", "servicenow", "Password", "secret", "snow_password", "SNOW_PASSWORD"),
     Def("snow_timeout", "servicenow", "Timeout (s)", "int", "snow_timeout", "SNOW_TIMEOUT", "per request", default=20),
+    Def("snow_mi_query", "servicenow", "Which incidents are major incidents", "str", "snow_mi_query", "SNOW_MI_QUERY",
+        "encoded query the MI intake agent sweeps every minute (and at start-up), on top of watching every change; "
+        "default: active P1s and anything proposed/accepted in the MIM Workbench"),
     # OpsRamp
     Def("opsramp_url", "opsramp", "API base URL", "url", "opsramp_url", "OPSRAMP_BASE_URL", "https://<tenant>.api.opsramp.com"),
     Def("opsramp_tenant", "opsramp", "Tenant ID", "str", "opsramp_tenant", "OPSRAMP_TENANT_ID"),
@@ -171,7 +175,47 @@ DEFS: list[Def] = [
     Def("health_fail_threshold", "health", "Failures before alerting", "int", "health_fail_threshold", "HEALTH_FAIL_THRESHOLD", "consecutive failed checks", default=2),
     Def("health_notify_teams", "health", "Post integration alerts to Teams", "bool", "health_notify_teams", "HEALTH_NOTIFY_TEAMS", "", default=True),
 ]
+# What people call each integration in this company (e.g. ServiceNow = "DSNow" or "IRIS"). Shown everywhere instead
+# of the product name: Cockpit, timeline, Teams posts, work notes. Blank = the product name.
+PRODUCTS = {"servicenow": "ServiceNow", "teams": "Microsoft Teams", "opsramp": "OpsRamp", "solarwinds": "SolarWinds",
+            "litellm": "LiteLLM", "salesforce": "Salesforce"}
+DEFS += [Def(f"alias_{g}", g, "Display name (alias)", "str", None, f"ALIAS_{g.upper()}",
+             f"what people here call {name}, e.g. {'DSNow or IRIS' if g == 'servicenow' else 'a short internal name'}; "
+             f"shown everywhere instead of '{name}'. Blank = {name}") for g, name in PRODUCTS.items()]
+ALIAS_RE = r"^[\w][\w .&()/+\-]{0,29}$"
 BY_KEY = {d.key: d for d in DEFS}
+
+
+_alias_cache: dict = {"t": 0.0, "v": {}}
+
+
+def aliases() -> dict[str, str]:
+    """{product name: alias} for the integrations that have one (cached 10 s; cleared when settings change)."""
+    if time.time() - _alias_cache["t"] < 10:
+        return _alias_cache["v"]
+    try:
+        raw = _raw()
+    except Exception:
+        return {}
+    out = {}
+    for g, name in PRODUCTS.items():
+        a = (get(f"alias_{g}", raw) or "").strip()
+        if a and a != name:
+            out[name] = a
+    _alias_cache.update(t=time.time(), v=out)
+    return out
+
+
+def brand(text: str, al: dict[str, str] | None = None) -> str:
+    """Replace product names with the company's aliases in human-readable text."""
+    if not text:
+        return text
+    al = aliases() if al is None else al
+    for name, a in al.items():
+        text = re.sub(rf"\b{re.escape(name)}\b", a, text)
+        if name == "Microsoft Teams":
+            text = re.sub(r"\bTeams\b", a, text)
+    return text
 INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-solarwinds,mock-graph," \
                     "lab-sap,lab-sfdc,lab-monitor,agent-erp,agent-network,agent-security,agent-cloud,nginx"
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
@@ -295,6 +339,7 @@ def audit(actor: str, area: str, item: str, change: str) -> None:
 
 
 def notify() -> None:
+    _alias_cache["t"] = 0.0
     try:
         import redis
         redis.Redis.from_url(settings.redis_url).publish("mi:config", "changed")
