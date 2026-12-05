@@ -75,6 +75,9 @@ def post(incident: str, author: str, source: str, text: str, team: str | None = 
     row = db.q1("INSERT INTO mi_warroom_msg (incident, author, team, source, text, tags) VALUES (%s,%s,%s,%s,%s,%s) "
                 "RETURNING *", (incident, author, team, source, text, db.j(tags)))
     _pub({"incident": incident, "event": "message", "message": row})
+    if source in ("cockpit", "agent"):            # Teams users see what is said in the Cockpit war room
+        from mi import m365
+        m365.mirror_text(incident, author + (" (MI Cockpit)" if source == "cockpit" else ""), text, team or "")
     if source != "agent":
         if author not in ("MI Commander",):
             join(incident, author, team)

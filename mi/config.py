@@ -48,6 +48,21 @@ class Settings:
 
     # OpsRamp (emulator or real tenant; same v2 API)
     opsramp_url: str = field(default_factory=lambda: _env("OPSRAMP_BASE_URL", "http://localhost:8200"))
+    # Microsoft 365 / Teams via the MIM manager's delegated token (mi/m365.py). emulator = built-in Graph emulator
+    m365_mode: str = field(default_factory=lambda: _env("M365_MODE", "emulator"))
+    graph_url: str = field(default_factory=lambda: _env("GRAPH_URL", "http://localhost:8600/v1.0"))
+    m365_read_messages: bool = field(default_factory=lambda: _env("M365_READ_MESSAGES", "true").lower() == "true")
+    m365_read_transcripts: bool = field(default_factory=lambda: _env("M365_READ_TRANSCRIPTS", "true").lower() == "true")
+    m365_scopes_at_signin: bool = field(default_factory=lambda: _env("M365_SCOPES_AT_SIGNIN", "false").lower() == "true")
+    m365_sn_field_warroom: str = field(default_factory=lambda: _env("M365_SN_FIELD_WARROOM", "u_teams_warroom_url"))
+    m365_sn_field_exec: str = field(default_factory=lambda: _env("M365_SN_FIELD_EXEC", "u_teams_exec_url"))
+    m365_sn_field_meeting: str = field(default_factory=lambda: _env("M365_SN_FIELD_MEETING", "u_teams_meeting_url"))
+    m365_default_warroom: str = field(default_factory=lambda: _env("M365_DEFAULT_WARROOM_LINK", ""))
+    m365_default_exec: str = field(default_factory=lambda: _env("M365_DEFAULT_EXEC_LINK", ""))
+    # SolarWinds Orion (SWIS REST, Basic auth). Real servers: https://<orion>:17774
+    solarwinds_url: str = field(default_factory=lambda: _env("SOLARWINDS_URL", "http://localhost:8700"))
+    solarwinds_user: str = field(default_factory=lambda: _env("SOLARWINDS_USER", "mi-readonly"))
+    solarwinds_password: str = field(default_factory=lambda: _env("SOLARWINDS_PASSWORD", "demo"))
     opsramp_tenant: str = field(default_factory=lambda: _env("OPSRAMP_TENANT_ID", "northwind"))
     opsramp_client_id: str = field(default_factory=lambda: _env("OPSRAMP_CLIENT_ID", "mi-demo-key"))
     opsramp_client_secret: str = field(default_factory=lambda: _env("OPSRAMP_CLIENT_SECRET", "mi-demo-secret"))

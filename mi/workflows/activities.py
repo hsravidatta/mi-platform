@@ -51,20 +51,29 @@ def set_stage(number: str, stage: str, note: str = "") -> None:
 
 
 @activity.defn(name="triage")
-def triage(number: str) -> dict:
+def triage(number: str, wf: dict | None = None) -> dict:
+    from mi import workflowdef
     inc = _inc(number)
     _upsert_incident(number, sys_id=inc.get("sys_id"), title=inc.get("short_description"),
                      priority=_prio(inc.get("priority")), mode="mi", service=inc.get("business_service"),
                      ci=inc.get("cmdb_ci"), stage="QUALIFYING")
     events.emit(number, "mi-commander", "state_change", "Stage → QUALIFYING: triage started", actor_type="system",
                 payload={"stage": "QUALIFYING"})
-    t = commander.triage(number)
+    allowed = None
+    if wf:
+        m = dict(workflowdef.cfg(wf, "investigate", "agents", {}) or {})
+        m["__default__"] = bool(workflowdef.cfg(wf, "investigate", "default_new_agents", True))
+        allowed = m
+    t = commander.triage(number, allowed)
     _upsert_incident(number, impacted_cis=t["impacted_cis"], impacted_services=t["impacted_services"])
     events.emit(number, "mi-commander", "triage", t["narrative"], evidence=t["evidence"],
-                payload={"lobs": t["lobs"], "impacted_services": t["impacted_services"], "alerts": len(t["alerts"]),
-                         "similar": t["similar"], "kb": t["kb"], "recommend_mi": t["recommend_mi"]})
+                payload={"lobs": t["lobs"], "agent_reasons": t.get("agent_reasons", {}),
+                         "impacted_services": t["impacted_services"], "alerts": len(t["alerts"]),
+                         "similar": t["similar"], "kb": t["kb"], "recommend_mi": t["recommend_mi"],
+                         "workflow_version": (wf or {}).get("version")})
     _link_existing_children(number, t["impacted_cis"], t["impacted_services"])
     return {k: t[k] for k in ("lobs", "recommend_mi", "impacted_cis", "impacted_services", "narrative", "evidence")} | {
+        "agent_reasons": t.get("agent_reasons", {}),
         "symptoms": " ".join([inc.get("short_description", "")] + [a["subject"] for a in t["alerts"][:6]])}
 
 
@@ -114,13 +123,22 @@ def open_warroom(number: str, lobs: list[str]) -> int:
     text = " ".join([row.get("title") or "", " ".join(row.get("impacted_services") or [])]).lower()
     extra = ["messaging"] if any(k in text for k in ("mail", "exchange", "outlook", "smtp")) else []
     people = warroom.open_room(number, lobs, extra)
+    from mi import m365
+    if m365.mode() != "off":
+        try:
+            if inc:
+                m365.bind_from_servicenow(number, inc)
+            m365.bind_defaults(number)
+        except Exception as exc:
+            events.emit(number, "mi-commander", "teams_bind_failed", f"Teams channels not set: {exc}", actor_type="system")
     link = f"{settings.public_base_url}/#/mi/{number}/warroom"
     teams.post(teams.card(f"🔴 Major Incident declared · {number} · war room open",
                           [("Title", inc.get("short_description", "")),
                            ("Services", ", ".join(row.get("impacted_services") or [])),
                            ("Invited", ", ".join(p["name"] for p in people))],
                           text="Join the war room in the MI Cockpit, or reply in this channel with @MI so the agent captures it.",
-                          actions=[("Join war room", link), ("Open MI workspace", f"{settings.public_base_url}/#/mi/{number}")]))
+                          actions=[("Join war room", link), ("Open MI workspace", f"{settings.public_base_url}/#/mi/{number}")]),
+               incident=number)
     return len(people)
 
 
@@ -144,7 +162,8 @@ def summarize(number: str, post_exec: bool = False) -> dict:
     if inc:
         _sn().work_note("incident", inc["sys_id"], f"MI Summary v{body['version']}: {body['exec']}")
     if post_exec:
-        teams.post(teams.card(f"Exec update · {number} · v{body['version']}", text=body["exec"]), channel="exec")
+        teams.post(teams.card(f"Exec update · {number} · v{body['version']}", text=body["exec"]), channel="exec",
+                   incident=number)
     return {"version": body["version"]}
 
 
@@ -197,7 +216,7 @@ def create_approval(req: dict) -> None:
                            ("Blast radius", req.get("blast_radius") or "—"), ("Rollback", req.get("rollback") or "—")]
                           + ([("Change", req["change_number"])] if req.get("change_number") else []),
                           actions=[("Approve", f"{link}?d=approve"), ("Reject", f"{link}?d=reject"),
-                                   ("Open in MI Cockpit", f"{settings.public_base_url}/#inc={req['incident']}")]))
+                                   ("Open in MI Cockpit", f"{settings.public_base_url}/#inc={req['incident']}")]), incident=req["incident"])
 
 
 @activity.defn(name="escalate_approval")
@@ -206,7 +225,8 @@ def escalate_approval(approval_id: str, level: int, to: str) -> None:
     if row:
         events.emit(row["incident"], "mi-commander", "approval_escalated",
                     f"{approval_id} not decided in time → escalated to {to}", actor_type="system")
-        teams.post(teams.card(f"⏰ Escalation: {approval_id} still pending", text=f"{row['title']} — escalated to {to}"))
+        teams.post(teams.card(f"⏰ Escalation: {approval_id} still pending", text=f"{row['title']} — escalated to {to}"),
+                   incident=row.get("incident"))
 
 
 @activity.defn(name="record_decision")
@@ -281,7 +301,8 @@ def resolve(number: str, hypothesis: str) -> None:
     db.q("UPDATE mi_incident SET stage='RESOLVED', resolved_at=now() WHERE number=%s OR parent=%s", (number, number))
     db.q("UPDATE mi_incident SET root_cause=%s WHERE number=%s", (hypothesis, number))
     events.emit(number, "mi-commander", "resolved", f"Incident resolved in ServiceNow; children closed. Cause: {hypothesis}")
-    teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis))
+    teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), incident=number)
+    teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), channel="exec", incident=number)
 
 
 @activity.defn(name="rca_report")
@@ -302,7 +323,8 @@ def rca_report(number: str) -> dict:
                 f"RCA draft ready ({len(body['five_whys'])} whys, {len(body['preventive_actions'])} preventive actions); "
                 f"problem {prb.get('number')} raised", payload={"problem": prb.get("number")})
     teams.post(teams.card(f"📄 RCA draft · {number}", text=body["narrative"],
-                          actions=[("Open report", f"{settings.public_base_url}/reports/{number}")]), channel="exec")
+                          actions=[("Open report", f"{settings.public_base_url}/reports/{number}")]), channel="exec",
+               incident=number)
     return {"problem": prb.get("number")}
 
 
@@ -352,6 +374,23 @@ async def poll_opsramp(watermark: str) -> str:
     return dt.datetime.fromisoformat(latest).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")
 
 
+@activity.defn(name="load_workflow_def")
+def load_workflow_def(number: str) -> dict:
+    """The active workflow definition, recorded in this MI's history (a running MI keeps its version)."""
+    from mi import workflowdef
+    wf = workflowdef.active()
+    wf.pop("created_at", None)
+    events.emit(number, "mi-commander", "workflow_loaded", f"Workflow definition v{wf['version']} loaded",
+                payload={"version": wf["version"]}, actor_type="system")
+    return wf
+
+
+@activity.defn(name="teams_sync")
+def teams_sync() -> dict:
+    from mi import m365
+    return m365.sync()
+
+
 @activity.defn(name="health_checks")
 def health_checks() -> int:
     """Run every connector's quick check, store results, alert on state changes. Returns the next interval (s)."""
@@ -360,6 +399,6 @@ def health_checks() -> int:
     return max(15, int(settings.health_interval_s))
 
 
-ALL = [health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
+ALL = [teams_sync, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
        verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report]

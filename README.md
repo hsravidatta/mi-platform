@@ -61,8 +61,18 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
   factors, SME notes from the war room, approvals, timeline, preventive actions) and raises a ServiceNow problem.
 - **Scenario S1 (Email)** runs alongside S3 to show two P1s at once. No runbook matches, so engineers fix it in
   the war room and the MIM manager clicks *Mark resolved*.
-- **Teams without admin.** Adaptive Cards go to a *Workflows* webhook URL that you create in your own channel.
-  An *outgoing webhook* (HMAC) accepts `status`, `summary <INC>`, `approve <ID>` and `reject <ID> <reason>`.
+- **Teams per MI with the MIM manager's Microsoft 365 token.** ServiceNow writes each MI's war-room, exec and
+  bridge-meeting links into the incident; the Cockpit binds them (or people paste them on the MI's *Teams channels*
+  tab). Agents post updates, summaries and the RCA link through Microsoft Graph as that manager, read channel replies
+  and meeting transcripts back into the war room (for the Summary and RCA), and accept uploaded transcripts when
+  reading is not consented. Posting needs no admin; reading needs admin consent. A Graph emulator runs the whole
+  flow in the lab. Fallback: *Workflows* webhook (trigger set to **Anyone**) and an *outgoing webhook* (HMAC) for
+  `status`, `summary <INC>`, `approve <ID>`, `reject <ID> <reason>`. See [`docs/14`](docs/14_Teams_Agents_and_Workflow.md).
+- **SolarWinds Orion** (SWIS REST): device, interface and alert health for the network agent, Landscape and health
+  checks; emulator in the lab.
+- **Agent registry and workflow editor.** Register any A2A agent, hosted anywhere, with its triggers, tool
+  allow-list and keys (Admin ▸ Agent registry). The **Workflow** page shows how agents are called; admins and
+  `workflow_admin` roles edit it as new versions. Each MI shows its *Workflow run* trace.
 - **LLM optional.** `LLM_MODE=rules` runs with no model at all. `live` uses **your LiteLLM server**
   (OpenAI-compatible). `record` and `replay` give a deterministic demo.
 
@@ -75,6 +85,7 @@ Internet, local models (Laya, Qwen3) and the resilience extras from `docs/11`.
 **What to configure for real systems** (ServiceNow PDI, Teams channels and war room, agents, roster, landscape,
 LiteLLM, Entra ID): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Guide.md).
 **Tools and technologies used, and why:** [`docs/13_Technology_Stack.md`](docs/13_Technology_Stack.md).
+**Teams per MI, SolarWinds, agent registry, workflow editor:** [`docs/14_Teams_Agents_and_Workflow.md`](docs/14_Teams_Agents_and_Workflow.md).
 
 ## Deploy, step by step
 
@@ -121,7 +132,7 @@ Roles / Sign-in**, which also maps **Entra ID** sign-ins (by UPN, app role or gr
 
 ### 4. Preflight
 ```bash
-make preflight        # checks Docker, ports 80/443/8000/8100/8200/8233/8300/8400/8501-8504, RAM, disk
+make preflight        # checks Docker, ports 80/443/8000/8100/8200/8233/8300/8400/8501-8504/8600/8700, RAM, disk
 ```
 
 ### 5. Start everything
@@ -134,6 +145,7 @@ make status
 - Temporal UI: http://localhost:8233
 - ServiceNow emulator: http://localhost:8100/api/now/table/incident
 - SAP lab: http://localhost:8300/lab/status · Salesforce/CPI lab: http://localhost:8400/lab/status
+- Teams (Graph) emulator: http://localhost:8600/lab/state · SolarWinds emulator: http://localhost:8700/lab/reset (POST) and SWIS query path
 
 ### 6. Run the demo
 Sign in to the Cockpit at https://<this-host> as `priya.nair`, pick **S1 + S3 together** in the top bar and press

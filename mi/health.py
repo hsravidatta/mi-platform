@@ -248,6 +248,38 @@ def diag_opsramp(deep: bool = True) -> dict:
     return st.result()
 
 
+# ------------------------------------------------------------------ SolarWinds
+def diag_solarwinds(deep: bool = True) -> dict:
+    st = Steps()
+    url = settings.solarwinds_url.rstrip("/")
+    emulated = any(h in url for h in ("localhost", "mock-solarwinds", "127.0.0.1"))
+    st.add("Mode", OK, f"{'emulator' if emulated else 'Orion'} → {url}")
+    if not emulated and ":17774" not in url:
+        st.add("Port", WARN, "SWIS REST normally listens on 17774", hint="use https://<orion-server>:17774")
+    if not network_steps(st, url):
+        return st.result()
+    from mi.clients.solarwinds import SolarWinds
+    t = time.time()
+    try:
+        nodes = SolarWinds().nodes()
+    except Exception as exc:
+        st.add("SWQL query (Orion.Nodes)", FAIL, f"{type(exc).__name__}: {exc}", _ms(t), net_hint(exc) or
+               "401 = wrong Orion user/password; the account needs read access to SWIS")
+        return st.result()
+    bad = [n for n in nodes if n.get("Status") != 1]
+    st.add("SWQL query (Orion.Nodes)", OK, f"{len(nodes)} nodes, {len(bad)} not up", _ms(t))
+    if deep:
+        t = time.time()
+        try:
+            from mi.clients.solarwinds import SolarWinds as SW
+            al = SW().alerts()
+            st.add("Active alerts (Orion.AlertActive)", OK, f"{len(al)} active", _ms(t))
+        except Exception as exc:
+            st.add("Active alerts (Orion.AlertActive)", WARN, str(exc)[:200], _ms(t),
+                   "the user may lack alert read rights; node health still works")
+    return st.result()
+
+
 # ------------------------------------------------------------------ LiteLLM
 def diag_litellm(deep: bool = True) -> dict:
     st = Steps()
@@ -294,11 +326,14 @@ def _diag_teams_url(url: str, label: str, deep: bool, send: bool) -> dict:
     if send:
         from mi.clients import teams
         t = time.time()
-        with _client() as c:
-            r = c.post(url, json=teams.card("✅ MI Cockpit connection test", text="If you can read this, the Workflows "
-                                                                                    "webhook works."))
-        st.add("Send test card", OK if r.status_code < 300 else FAIL, f"HTTP {r.status_code}", _ms(t),
-               "" if r.status_code < 300 else "the flow may be off or deleted; recreate it in the channel")
+        try:
+            teams.post_webhook(url, teams.card("✅ MI Cockpit connection test",
+                                               text="If you can read this, the Workflows webhook works."))
+            st.add("Send test card", OK, "posted", _ms(t))
+        except Exception as exc:
+            st.add("Send test card", FAIL, str(exc)[:300], _ms(t),
+                   "Use Microsoft Teams (per-MI channels with the MIM manager's token) instead, or set the flow's "
+                   "'Who can trigger' to Anyone" if "sign-in" in str(exc) else "the flow may be off or deleted")
     else:
         st.add("Send test card", SKIP, "use 'Send test card' to post a card to the channel")
     return st.result()
@@ -325,6 +360,54 @@ def diag_teams_outgoing(deep: bool = True) -> dict:
     st.add("Approver mapping", OK if n else WARN, f"{n} Teams name(s) mapped to Cockpit logins")
     last = db.q1("SELECT ts FROM mi_event WHERE kind='teams_message' ORDER BY id DESC LIMIT 1")
     st.add("Last message from Teams", OK if last else SKIP, str(last["ts"])[:19] if last else "none yet")
+    return st.result()
+
+
+# ------------------------------------------------------------------ Microsoft 365 (delegated Graph)
+def diag_m365(deep: bool = True) -> dict:
+    from mi import m365
+    st = Steps()
+    mode = m365.mode()
+    if mode == "off":
+        st.add("Teams integration", SKIP, "off: only the Workflows webhook fallback is used")
+        return {"status": SKIP, "steps": st.items}
+    st.add("Mode", OK, f"{mode} · Graph {m365.graph_url()}")
+    if mode == "live":
+        for name, val in (("Entra app (tenant / client / secret)", settings.entra_tenant_id and settings.entra_client_id
+                           and settings.entra_client_secret),):
+            st.add(name, OK if val else FAIL, "set" if val else "missing: Admin → Sign-in (SSO)",
+                   hint="" if val else "the same app registration is used for sign-in and Teams")
+        st.add("Redirect URI to add in the app registration", OK, m365.redirect_uri(),
+               hint="Authentication → Web → add this URI next to the sign-in one")
+        st.add("Delegated permissions to add", OK, ", ".join(m365.scopes()),
+               hint="ChannelMessage.Read.All and OnlineMeetingTranscript.Read.All need an admin to grant consent once")
+        if not network_steps(st, "https://graph.microsoft.com"):
+            return st.result()
+    else:
+        if not network_steps(st, m365.graph_url().removesuffix("/v1.0")):
+            return st.result()
+    rows = db.q("SELECT login, display, scopes, expires_at, last_error FROM mi_m365_token")
+    senders = [r for r in rows if "ChannelMessage.Send" in (r["scopes"] or "")]
+    st.add("Connected people", OK if senders else WARN,
+           f"{len(rows)} connected, {len(senders)} can post" + (": " + ", ".join(r["display"] or r["login"] for r in senders[:5]) if senders else ""),
+           hint="" if senders else "a MIM manager clicks 'Connect Microsoft 365' (header menu or MI workspace → Teams)")
+    errs = [r for r in rows if r["last_error"]]
+    if errs:
+        st.add("Token refresh", WARN, f"{errs[0]['display'] or errs[0]['login']}: {errs[0]['last_error'][:160]}",
+               hint="that person connects again")
+    if senders and deep:
+        t = time.time()
+        try:
+            me = m365.graph_get(senders[0]["login"], "/me")
+            st.add("Graph /me with a stored token", OK, f"{me.get('displayName')} <{me.get('userPrincipalName')}>", _ms(t))
+            teams_ = m365.graph_get(senders[0]["login"], "/me/joinedTeams").get("value", [])
+            st.add("Teams visible", OK, f"{len(teams_)} team(s)")
+        except Exception as exc:
+            st.add("Graph /me with a stored token", FAIL, str(exc)[:240], _ms(t), net_hint(exc))
+    fails = db.q1("SELECT count(*) AS n, max(error) AS e FROM mi_teams_outbox WHERE error IS NOT NULL "
+                  "AND created_at > now() - interval '1 hour'")
+    if fails and fails["n"]:
+        st.add("Posting (last hour)", WARN, f"{fails['n']} message(s) with errors: {(fails['e'] or '')[:160]}")
     return st.result()
 
 
@@ -370,8 +453,10 @@ def diag_entra(deep: bool = True) -> dict:
 
 # ------------------------------------------------------------------ internal and A2A
 def diag_agents(deep: bool = True) -> dict:
+    from mi.agents import registry as agent_registry
     st = Steps()
-    for lob, url in settings.agent_urls.items():
+    regs = [(a["id"], a["url"].rstrip("/")) for a in agent_registry.agents(include_disabled=False)]
+    for lob, url in regs or settings.agent_urls.items():
         t = time.time()
         try:
             r = httpx.get(f"{url}/.well-known/agent-card.json", timeout=4)
@@ -444,10 +529,14 @@ CONNECTORS: dict[str, dict] = {
                    "critical": True},
     "opsramp": {"name": "OpsRamp", "group": "opsramp", "diag": diag_opsramp, "quick": lambda: diag_opsramp(False),
                 "critical": True},
+    "solarwinds": {"name": "SolarWinds Orion", "group": "solarwinds", "diag": diag_solarwinds,
+                   "quick": lambda: diag_solarwinds(False), "critical": True},
     "litellm": {"name": "LiteLLM", "group": "litellm", "diag": diag_litellm, "quick": lambda: diag_litellm(False)},
-    "teams_warroom": {"name": "Teams: war-room channel", "group": "teams", "diag": diag_teams_warroom,
+    "m365": {"name": "Microsoft Teams (per-MI channels)", "group": "teams", "diag": diag_m365,
+             "quick": lambda: diag_m365(False), "critical": False},
+    "teams_warroom": {"name": "Teams: war-room webhook (fallback)", "group": "teams", "diag": diag_teams_warroom,
                       "quick": lambda: diag_teams_warroom(False)},
-    "teams_exec": {"name": "Teams: exec channel", "group": "teams", "diag": diag_teams_exec,
+    "teams_exec": {"name": "Teams: exec webhook (fallback)", "group": "teams", "diag": diag_teams_exec,
                    "quick": lambda: diag_teams_exec(False)},
     "teams_outgoing": {"name": "Teams: @MI outgoing webhook", "group": "teams", "diag": diag_teams_outgoing,
                        "quick": lambda: diag_teams_outgoing(False)},

@@ -99,6 +99,34 @@ def _live(s: dict, lab: dict) -> dict:
     return _synthetic(s)
 
 
+SW_STATUS = {1: "ok", 3: "warning", 14: "critical", 2: "critical", 12: "critical", 9: "maintenance"}
+
+
+def _solarwinds_devices(active: list[dict]) -> list[dict]:
+    """Network devices straight from SolarWinds (live in the demo emulator and on a real Orion server)."""
+    try:
+        from mi.clients.solarwinds import SolarWinds
+        nodes = SolarWinds().nodes()
+    except Exception:
+        return []
+    out = []
+    for n in nodes:
+        st = SW_STATUS.get(n.get("Status"), "unknown")
+        note = ""
+        if st != "ok":
+            note = f"{n.get('StatusDescription', '')} loss {n.get('PercentLoss')}%, response {n.get('ResponseTime')} ms".strip()
+        mis = [a["number"] for a in active if n["Caption"] in (a["impacted_cis"] or [])]
+        out.append({"id": n["Caption"], "name": n.get("MachineType") or "", "family": "Network devices (SolarWinds)",
+                    "product": n.get("MachineType") or "", "sid": str(n["NodeID"]), "env": "PRD",
+                    "region": n.get("Location") or "", "criticality": "1 - most critical", "owner": "Network-Ops",
+                    "ci": n["Caption"], "host": n.get("IPAddress"), "monitor": "solarwinds", "status": st, "note": note,
+                    "metrics": {"cpu_pct": n.get("CPULoad"), "mem_used_pct": n.get("PercentMemoryUsed"),
+                                "response_ms": n.get("ResponseTime"), "packet_loss_pct": n.get("PercentLoss"),
+                                "orion_status": n.get("StatusText")},
+                    "source": "live (SolarWinds)", "major_incidents": mis})
+    return out
+
+
 def snapshot() -> dict:
     try:
         from mi.lab import labctl
@@ -112,6 +140,7 @@ def snapshot() -> dict:
         mis = [a["number"] for a in active if s["ci"] in (a["impacted_cis"] or [])]
         out.append({**s, **h, "source": "live (lab)" if s["monitor"].startswith("lab:") else "synthetic",
                     "major_incidents": mis})
+    out += _solarwinds_devices(active)
     out.sort(key=lambda x: (ORDER[x["status"]], x["family"], x["id"]))
     counts = {k: sum(1 for x in out if x["status"] == k) for k in ORDER}
     fam: dict[str, dict] = {}
@@ -121,4 +150,5 @@ def snapshot() -> dict:
         f[x["status"]] += 1
     return {"total": len(out), "counts": counts, "families": sorted(fam.values(), key=lambda f: f["family"]),
             "sap_total": sum(1 for x in out if x["family"].startswith("SAP")),
-            "salesforce_total": sum(1 for x in out if x["family"] == "Salesforce"), "systems": out}
+            "salesforce_total": sum(1 for x in out if x["family"] == "Salesforce"),
+            "network_total": sum(1 for x in out if x["family"].startswith("Network")), "systems": out}

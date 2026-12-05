@@ -31,8 +31,13 @@ app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_s
 from mi.api.admin import router as admin_router  # noqa: E402
 from mi.api.entra import router as entra_router  # noqa: E402
 
+from mi.api.agents_api import router as agents_router  # noqa: E402
+from mi.api.m365_api import router as m365_router  # noqa: E402
+
 app.include_router(entra_router)
+app.include_router(m365_router)
 app.include_router(admin_router)
+app.include_router(agents_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()
@@ -398,7 +403,10 @@ async def demo_reset(request: Request) -> dict:
 # ------------------------------------------------------------------ agent tool API (governed)
 @app.post("/tools/{tool}")
 def call_tool(tool: str, body: dict = Body(default={}), x_agent_key: str = Header("")) -> JSONResponse:
-    agent = next((a for a, k in settings.agent_keys.items() if hmac.compare_digest(k, x_agent_key)), None)
+    from mi.agents import registry as agent_registry
+    reg = agent_registry.agent_for_tool_key(x_agent_key) if x_agent_key else None
+    agent = f"agent-{reg['id']}" if reg else next(
+        (a for a, k in settings.agent_keys.items() if x_agent_key and hmac.compare_digest(k, x_agent_key)), None)
     if not agent:
         raise HTTPException(401, "unknown agent key")
     try:

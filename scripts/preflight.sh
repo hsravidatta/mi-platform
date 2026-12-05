@@ -10,7 +10,7 @@ mem=$(awk '/MemTotal/ {print int($2/1024/1024)}' /proc/meminfo)
 [ "$mem" -ge 14 ] && p PASS "memory ${mem} GB" || p WARN "memory ${mem} GB (16 GB+ recommended)"
 disk=$(df -BG --output=avail . | tail -1 | tr -dc 0-9)
 [ "$disk" -ge 20 ] && p PASS "disk ${disk} GB free" || p WARN "disk ${disk} GB free (20 GB+ recommended)"
-for port in ${HTTP_PORT:-80} ${HTTPS_PORT:-443} 8000 8100 8200 8233 8300 8400 8501 8502 8503 8504; do
+for port in ${HTTP_PORT:-80} ${HTTPS_PORT:-443} 8000 8100 8200 8233 8300 8400 8501 8502 8503 8504 8600 8700; do
   (ss -ltn 2>/dev/null | grep -q ":$port ") && p WARN "port $port already in use" || true
 done
 [ -f docker/nginx/certs/mi.crt ] && p PASS "TLS certificate present" || p WARN "TLS certificate missing (make certs; make up also creates it)"

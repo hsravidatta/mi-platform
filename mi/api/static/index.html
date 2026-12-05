@@ -43,10 +43,10 @@ header{position:sticky;top:0;z-index:20;background:rgba(10,16,32,.96);backdrop-f
 .top .row{flex-wrap:nowrap}.top a.small{white-space:nowrap}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;white-space:nowrap}
 .brand .logo{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#22d3ee,#a78bfa);display:grid;place-items:center;color:#04121a;font-size:13px;font-weight:800}
-nav{display:flex;gap:2px;flex-wrap:nowrap;overflow-x:auto;min-width:0}
-nav a{color:var(--muted);padding:6px 9px;border-radius:7px;font-weight:500;white-space:nowrap}
-nav a:hover{color:var(--text);background:#13203a;text-decoration:none}
-nav a.on{color:var(--text);background:#18284a}
+header nav{display:flex;gap:2px;flex-wrap:nowrap;overflow-x:auto;min-width:0}
+header nav a{color:var(--muted);padding:6px 9px;border-radius:7px;font-weight:500;white-space:nowrap}
+header nav a:hover{color:var(--text);background:#13203a;text-decoration:none}
+header nav a.on{color:var(--text);background:#18284a}
 .badge{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--crit);color:#2a0710;font-size:11px;font-weight:700;margin-left:4px}
 .badge.zero{display:none}
 .live{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
@@ -101,7 +101,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .chip.on{background:#18284a;color:var(--text);border-color:var(--accent)}
 
 /* war room */
-.wr{display:grid;grid-template-columns:220px minmax(0,1fr) 300px;gap:14px;height:calc(100vh - 300px);min-height:460px}
+.wr{display:grid;grid-template-columns:190px minmax(0,1fr) 260px;gap:14px;height:calc(100vh - 300px);min-height:460px}
 @media(max-width:1100px){.wr{grid-template-columns:1fr;height:auto}}
 .chat{display:flex;flex-direction:column;min-height:0}
 .msgs{flex:1;overflow:auto;padding-right:6px;display:flex;flex-direction:column;gap:10px}
@@ -139,6 +139,20 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .empty{color:var(--dim);padding:18px;text-align:center;border:1px dashed var(--line2);border-radius:10px}
 .chart{position:relative}.chart svg{display:block;width:100%;height:160px}
 .tip{position:absolute;pointer-events:none;background:#0b1222;border:1px solid var(--line2);border-radius:6px;padding:5px 8px;font-size:12px;display:none;white-space:nowrap}
+.two{display:grid;grid-template-columns:230px minmax(0,1fr);gap:18px;align-items:start;margin-top:14px}
+@media(max-width:900px){.two{grid-template-columns:1fr}}
+.side{position:sticky;top:120px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:8px}
+.side h4{margin:10px 8px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.side a{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:7px;color:var(--muted);font-weight:500;font-size:13.5px}
+.side a:hover{background:#13203a;color:var(--text);text-decoration:none}.side a.on{background:#18284a;color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+.side a .c{margin-left:auto;font-size:11px;color:var(--dim)}.side .dot{width:8px;height:8px}
+.wf{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:10px;overflow-x:auto;padding-bottom:6px}
+.wf .col h4{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 8px;text-align:center}
+.wf .stp{background:var(--panel);border:1px solid var(--line2);border-radius:9px;padding:9px;margin-bottom:8px;font-size:12.5px;position:relative}
+.wf .stp.off{opacity:.45}.wf .stp.done{border-color:#1f6f53}.wf .stp.cur{border-color:var(--accent);box-shadow:0 0 0 3px rgba(34,211,238,.12)}
+.wf .stp b{font-size:13px}.wf .kind{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
+.agentchip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line2);font-size:11.5px;margin:2px 3px 0 0}
+.agentchip.on{border-color:#1f6f53;background:#0f2a21}.agentchip.off{opacity:.5;text-decoration:line-through}
 .intbanner{background:#3b0f1b;border-top:1px solid #7f2a3a;color:#fecdd3;padding:7px 20px;font-size:13px}
 .intbanner a{color:#fff;text-decoration:underline}
 .form{display:grid;grid-template-columns:minmax(160px,240px) 1fr;gap:8px 14px;align-items:start}
@@ -164,6 +178,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
       <a href="#/approvals" data-r="approvals">Approvals<span class="badge zero" id="b-appr">0</span></a>
       <a href="#/landscape" data-r="landscape">Landscape<span class="badge zero" id="b-land">0</span></a>
       <a href="#/agents" data-r="agents">Agents</a>
+      <a href="#/workflow" data-r="workflow">Workflow</a>
       <a href="#/history" data-r="history">History</a>
       <a href="#/governance" data-r="governance">Governance</a>
       <a href="#/admin" data-r="admin" id="nav-admin" style="display:none">Admin<span class="badge zero" id="b-adm">0</span></a>
@@ -289,7 +304,8 @@ function parse() {
   const h = location.hash.replace(/^#\/?/, "").split("/");
   if (!h[0]) return {r: "dash"};
   if (h[0] === "mi") return {r: "mi", id: h[1], tab: h[2] || "overview"};
-  if (h[0] === "admin") return {r: "admin", tab: h[1] || "connections"};
+  if (h[0] === "admin") return {r: "admin", tab: h[1] || "connections", sub: h[2] || ""};
+  if (h[0] === "agents") return {r: "agents", id: h[1] || ""};
   return {r: h[0]};
 }
 async function render(soft = false) {
@@ -479,9 +495,13 @@ VIEWS.mi = async () => {
   const w = await api(`/api/mi/${encodeURIComponent(ROUTE.id)}`); CACHE.ws = w;
   const i = w.incident, tab = ROUTE.tab;
   const pending = w.approvals.filter(a => a.status === "pending");
-  const tabs = [["overview", "Overview"], ["warroom", `War room${i.war_room.invited ? ` (${i.war_room.joined}/${i.war_room.invited})` : ""}`], ["timeline", `Timeline (${w.events.length})`],
-    ["investigation", "Investigation"], ["actions", `Actions & approvals${pending.length ? ` (${pending.length})` : ""}`], ["summary", `Summary${w.summary ? ` v${w.summary.version}` : ""}`], ["report", "RCA report"]];
-  const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions, summary: wsSummary, report: wsReport}[tab] || wsOverview;
+  const tabs = [["Incident", [["overview", "Overview"], ["warroom", "War room", i.war_room.invited ? `${i.war_room.joined}/${i.war_room.invited}` : ""], ["teams", "Teams channels"],
+      ["timeline", "Timeline", w.events.length]]],
+    ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""]]],
+    ["Communications", [["summary", "Summary", w.summary ? "v" + w.summary.version : ""], ["report", "RCA report", w.report ? "✓" : ""]]]];
+  const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions,
+    summary: wsSummary, report: wsReport, teams: () => `<div id="teamspane"><div class="muted small"><span class="spin"></span> Loading Teams…</div></div>`,
+    run: () => `<div id="runpane"><div class="muted small"><span class="spin"></span> Loading workflow run…</div></div>`}[tab] || wsOverview;
   return `
   <div class="wshead"><a href="#/" class="small">← Dashboard</a></div>
   <div class="wshead" style="margin-top:6px"><div style="flex:1;min-width:300px">
@@ -495,8 +515,9 @@ VIEWS.mi = async () => {
       ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div>
   ${i.mode === "mi" ? `<div class="card" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
   <div style="margin-top:12px">${nowBox(i.now, false, pending)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
-  <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<a role="tab" href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>
-  ${body(w)}`;
+  <div class="two"><nav class="side" aria-label="MI sections">${tabs.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) =>
+    `<a href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}${c !== undefined && c !== "" ? `<span class="c">${esc(c)}</span>` : ""}</a>`).join("")}`).join("")}</nav>
+  <div>${body(w)}</div></div>`;
 };
 AFTER.mi = () => {
   const i = CACHE.ws?.incident; if (!i) return;
@@ -518,6 +539,8 @@ AFTER.mi = () => {
     } catch (e) { toast(esc(e.message), "err"); }
   });
   if (ROUTE.tab === "warroom") wrInit();
+  if (ROUTE.tab === "teams") teamsPane(i.number);
+  if (ROUTE.tab === "run") runPane(i.number);
 };
 
 function wsOverview(w) {
@@ -697,13 +720,17 @@ function sysDrawer(id) {
 function closeDrawer() { $("#drawer").classList.remove("open"); }
 async function accessDrawer() {
   const a = await api("/api/access"), p = PERM();
-  const CAN = {declare: "Declare / reject an MI", pause: "Pause and resume agents", resolve: "Mark a human-led MI resolved", warroom_post: "Post in war rooms", presenter: "Demo controls"};
+  const CAN = {declare: "Declare / reject an MI", pause: "Pause and resume agents", resolve: "Mark a human-led MI resolved", warroom_post: "Post in war rooms", presenter: "Demo controls", workflow_admin: "Edit the workflow"};
+  let m = {}; try { m = await api("/api/m365/me"); } catch {}
   $("#drawer").innerHTML = `<div class="row"><h2>Your access</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
     <p style="margin:10px 0 4px"><b>${esc(ME.display || ME.name)}</b> · ${esc(ME.team || "")}</p>
     <div class="small muted">Signed in with ${esc(ME.auth)}${ME.upn ? ` as ${esc(ME.upn)}` : ""}${ME.role_source ? ` · role from ${esc(ME.role_source)}` : ""}</div>
     <div class="card" style="margin-top:12px"><b>${esc(p.label)}</b><div class="small muted">${esc(p.description)}</div>
       <div class="small" style="margin-top:8px">Approves: ${p.approve_max_tier ? `Tier 1–${p.approve_max_tier} · ${esc(p.approve_domains.join(", "))}` : "nothing (read-only)"}</div>
       <div class="small">Can: ${p.can.map(c => esc(CAN[c] || c)).join(" · ") || "view only"}</div></div>
+    <div class="card" style="margin-top:12px"><b>Microsoft 365 / Teams</b>
+      <div class="small muted">${m.connected ? `Connected as ${esc(m.display)} (${esc(m.upn)}) · post: ${m.can_send ? "yes" : "no"} · read channels: ${m.can_read ? "yes" : "no"} · transcripts: ${m.can_transcripts ? "yes" : "no"}` : "Not connected: the agent can't post to Teams on your behalf."}</div>
+      ${m.mode === "off" ? '<div class="small dim">Teams integration is off.</div>' : m.connected ? `<button class="ghost" style="margin-top:8px" onclick="post('/api/m365/disconnect').then(accessDrawer)">Disconnect</button>` : `<a href="/auth/m365/connect?next=${encodeURIComponent(location.pathname + location.hash)}"><button class="primary" style="margin-top:8px">Connect Microsoft 365</button></a>`}</div>
     <h3 class="muted small" style="margin-top:16px">ALL ROLES</h3>
     <table class="small"><tr><th>Role</th><th>Approves</th><th>Also</th></tr>${Object.values(a.roles).map(r => `<tr><td><b>${esc(r.label)}</b></td>
       <td>${r.approve_max_tier ? `≤ T${r.approve_max_tier}: ${esc(r.approve_domains.join(", "))}` : "—"}</td><td>${r.can.map(c => esc(CAN[c] || c)).join(", ") || "read-only"}</td></tr>`).join("")}</table>
@@ -713,26 +740,169 @@ async function accessDrawer() {
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 
 /* ---------------------------------------------------------------- agents */
+/* ---------------------------------------------------------------- agents (everyone) */
 VIEWS.agents = async () => {
-  const d = await api("/api/agents");
-  const groups = [["platform", "Platform agents (mi-platform repo)"], ["LOB (A2A)", "LOB agents: each in its own repository, called over A2A"]];
+  const d = await api("/api/agents"); CACHE.fleet = d;
+  const groups = [["Platform agents", d.agents.filter(a => a.kind === "platform")], ["Investigating agents (A2A)", d.agents.filter(a => a.kind !== "platform")]];
+  const sel = d.agents.find(a => a.id === ROUTE.id) || d.agents[0];
+  const dotc = a => a.health === "disabled" ? "" : a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up";
   return `<div class="row"><h1>Agents</h1><span class="spacer"></span><span class="pill">${d.up}/${d.total} healthy</span><span class="pill">${d.busy} busy</span>
-    <span class="pill">Temporal workers: ${d.workers.ok ? `${d.workers.activity} activity / ${d.workers.workflow} workflow pollers` : "unreachable"}</span></div>
-  ${groups.map(([k, l]) => `<h2 style="margin:18px 0 8px">${l}</h2><div class="mis">${d.agents.filter(a => a.kind === k).map(a => `
-    <div class="card"><div class="row"><span class="dot ${a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up"}"></span><b style="font-size:15px">${esc(a.name)}</b>
-      <span class="spacer"></span>${a.health === "down" ? st("critical").replace("Critical", "Down") : a.status === "busy" ? `<span class="pill" style="border-color:var(--accent)">busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a></span>` : `<span class="pill">idle</span>`}</div>
-      <div class="small muted" style="margin:6px 0">${esc(a.role)}</div>
-      <table class="small">
-        <tr><td class="muted">Owner</td><td>${esc(a.owner)}</td><td class="muted">Autonomy</td><td>${esc(a.autonomy)}</td></tr>
-        <tr><td class="muted">Runs in</td><td>${esc(a.runs_in)}</td><td class="muted">Protocol</td><td>${esc(a.protocol)}</td></tr>
-        <tr><td class="muted">Version</td><td class="mono">${esc(a.version || "—")}</td><td class="muted">${a.endpoint ? "Probe" : "Health"}</td><td>${a.endpoint ? (a.latency_ms != null ? `${a.latency_ms} ms` : "no answer") : esc(a.health)}</td></tr>
-        <tr><td class="muted">Events 24h</td><td>${a.events_24h}</td><td class="muted">Tool calls 24h</td><td>${a.tool_calls_24h}${a.denied_24h ? ` <span style="color:var(--crit)">(${a.denied_24h} denied)</span>` : ""}${a.avg_tool_ms ? ` · ${a.avg_tool_ms} ms avg` : ""}</td></tr>
-      </table>
-      ${a.endpoint ? `<div class="small dim mono" style="margin-top:6px">${esc(a.endpoint)}/.well-known/agent-card.json</div>` : ""}
-      ${a.skills?.length ? `<div class="chips" style="margin-top:6px">${a.skills.map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div>` : ""}
-      <div class="small" style="margin-top:8px">${a.last_action ? `<span class="dim">Last (${tm(a.last_seen)}):</span> ${esc(a.last_action.slice(0, 140))}` : '<span class="dim">No activity yet</span>'}</div></div>`).join("")}</div>`).join("")}
-  <p class="small dim" style="margin-top:14px">Health: LOB agents are probed live through their A2A agent card; platform agents are healthy when the Temporal worker is polling. Busy = acted on a running MI in the last 90 s. Every tool call is checked against the agent's allow-list and logged (Governance).</p>`;
+    <span class="pill">Temporal workers: ${d.workers.ok ? `${d.workers.activity} polling` : "unreachable"}</span><a href="#/workflow" class="small">See how they're called →</a></div>
+  <div class="two"><nav class="side" aria-label="Agents">${groups.map(([h, list]) => `<h4>${h}</h4>${list.map(a => `<a href="#/agents/${esc(a.id)}" class="${a.id === sel.id ? "on" : ""}">
+      <span class="dot ${dotc(a)}" style="${a.health === "disabled" ? "background:#475569" : ""}"></span>${esc(a.name)}${a.kind !== "platform" && !a.in_workflow ? '<span class="c">off</span>' : a.status === "busy" ? '<span class="c">busy</span>' : ""}</a>`).join("")}`).join("")}
+      ${ME.admin ? `<h4>Admin</h4><a href="#/admin/agents">Register / manage agents</a>` : ""}</nav>
+    <div>${agentDetail(sel)}</div></div>`;
 };
+function agentDetail(a) {
+  if (!a) return `<div class="empty">No agents.</div>`;
+  const tr = a.triggers || {};
+  return `<div class="card"><div class="row"><span class="dot ${a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up"}"></span><h2 style="font-size:18px">${esc(a.name)}</h2>
+      ${a.kind === "platform" ? '<span class="pill">platform</span>' : `<span class="pill">${esc(a.hosting === "external" ? "external, registered" : "LOB repo")}</span>`}
+      ${a.in_workflow ? '<span class="pill" style="border-color:#1f6f53">in the active workflow</span>' : '<span class="pill">not in the workflow</span>'}
+      <span class="spacer"></span>${a.health === "disabled" ? st("maintenance").replace("Maintenance", "Disabled") : a.health === "down" ? st("critical").replace("Critical", "Down") : a.status === "busy" ? `<span class="pill" style="border-color:var(--accent)">busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a></span>` : `<span class="pill">idle</span>`}</div>
+    <p class="muted" style="margin:8px 0 4px">${esc(a.role)}</p>
+    <h3 style="margin-top:14px">What it does</h3><ul style="margin:0 0 6px 18px;padding:0">${(a.functions || []).map(f => `<li>${esc(f)}</li>`).join("") || "<li class='dim'>—</li>"}</ul>
+    ${a.kind !== "platform" ? `<h3 style="margin-top:14px">When it is called</h3><div class="small">${[
+        (tr.keywords || []).length ? `Incident mentions: ${tr.keywords.map(k => `<span class="pill">${esc(k)}</span>`).join(" ")}` : "",
+        (tr.services || []).length ? `Services: ${tr.services.map(esc).join(", ")}` : "", tr.on_every_p1 ? "Every P1 (quick rule-out)" : "", tr.always ? "Every MI" : ""].filter(Boolean).join("<br>") || "never (no trigger)"}</div>
+      <h3 style="margin-top:14px">Tools it may use (read-only)</h3><div class="chips">${(a.tools || []).map(t => `<span class="pill mono">${esc(t)}</span>`).join("")}</div>` : ""}
+    <h3 style="margin-top:14px">Details</h3><table class="small">
+      <tr><td class="muted">Owner</td><td>${esc(a.owner)}</td><td class="muted">Autonomy</td><td>${esc(a.autonomy)}</td></tr>
+      <tr><td class="muted">Runs in</td><td>${esc(a.runs_in)}</td><td class="muted">Protocol</td><td>${esc(a.protocol)}</td></tr>
+      <tr><td class="muted">Version</td><td class="mono">${esc(a.version || "—")}</td><td class="muted">${a.endpoint ? "Probe" : "Health"}</td><td>${a.endpoint ? (a.latency_ms != null ? `${a.latency_ms} ms` : "no answer") : esc(a.health)}</td></tr>
+      <tr><td class="muted">Events 24h</td><td>${a.events_24h}</td><td class="muted">Tool calls 24h</td><td>${a.tool_calls_24h}${a.denied_24h ? ` <span style="color:var(--crit)">(${a.denied_24h} denied)</span>` : ""}</td></tr></table>
+    ${a.endpoint ? `<div class="small dim mono" style="margin-top:6px">${esc(a.endpoint)}/.well-known/agent-card.json</div>` : ""}
+    <div class="small" style="margin-top:10px">${a.last_action ? `<span class="dim">Last (${tm(a.last_seen)}):</span> ${esc(a.last_action.slice(0, 200))}` : '<span class="dim">No activity yet</span>'}</div></div>`;
+}
+
+/* ---------------------------------------------------------------- workflow (everyone sees; workflow admins edit) */
+const WF_STAGES = ["DETECTED", "QUALIFYING", "DECLARED", "INVESTIGATING", "MITIGATING", "MONITORING", "RESOLVED"];
+function wfDiagram(wf, agents, opts = {}) {
+  const edit = opts.edit, trace = opts.trace, canSeeAll = opts.all;
+  const done = id => trace && trace.steps[id], selected = id => trace && trace.selected && trace.selected[id];
+  const card = s => {
+    const off = s.enabled === false, isDone = done(s.id);
+    let extra = "";
+    if (s.id === "declare") extra = edit ? `<div style="margin-top:6px">Tier <select data-wf="declare.tier">${[2, 3].map(t => `<option ${t === s.config.tier ? "selected" : ""}>${t}</option>`).join("")}</select><br>Escalate after (min) <input data-wf="declare.escalation_minutes" value="${esc((s.config.escalation_minutes || []).join(","))}" style="width:90px"></div>`
+      : `<div class="small muted">Tier ${s.config.tier} · escalates ${(s.config.escalation_minutes || []).join(" → ")} min</div>`;
+    if (s.id === "investigate") {
+      const list = agents.filter(a => canSeeAll || a.in_workflow);
+      extra = `<div style="margin-top:6px">${list.map(a => {
+        const on = a.in_workflow, called = trace && trace.agent_calls.find(c => c.agent === "agent-" + a.id);
+        return edit ? `<label class="agentchip ${on ? "on" : ""}" title="${esc((a.functions || [])[0] || "")}"><input type="checkbox" data-wfagent="${esc(a.id)}" ${s.config.agents?.[a.id] ?? s.config.default_new_agents ? "checked" : ""} ${a.enabled ? "" : "disabled"}> ${esc(a.name)}${a.enabled ? "" : " (disabled)"}</label>`
+          : `<span class="agentchip ${on ? "on" : "off"}" title="${esc(selected(a.id) || (a.triggers?.keywords || []).join(", "))}">${called ? (called.status === "root cause" ? "🔴" : "✓") : ""} ${esc(a.name)}</span>`;
+      }).join("")}<span class="agentchip ${s.config.runbook ? "on" : "off"}">${edit ? `<input type="checkbox" data-wf="investigate.runbook" ${s.config.runbook ? "checked" : ""}> ` : ""}Runbook agent</span></div>
+      ${edit ? `<label class="small" style="display:block;margin-top:4px"><input type="checkbox" data-wf="investigate.default_new_agents" ${s.config.default_new_agents ? "checked" : ""}> newly registered agents join automatically</label>` : `<div class="small dim" style="margin-top:4px">Called when their triggers match the incident</div>`}`;
+    }
+    if (s.id === "remediate") extra = edit ? `<label class="small" style="display:block;margin-top:6px"><input type="checkbox" data-wf="remediate.tier3_emergency_change" ${s.config.tier3_emergency_change ? "checked" : ""}> Tier 3 raises an emergency change</label>` : `<div class="small muted">${s.config.tier3_emergency_change ? "Tier 3 → emergency change" : "no automatic change record"}</div>`;
+    if (s.id === "monitor") extra = edit ? `<div style="margin-top:6px">Quiet period <input data-wf="monitor.monitor_minutes" value="${s.config.monitor_minutes}" style="width:50px"> min</div>` : `<div class="small muted">${s.config.monitor_minutes} min quiet period</div>`;
+    const toggle = edit && "enabled" in s && !s.locked ? `<label class="small" style="float:right"><input type="checkbox" data-wfon="${s.id}" ${off ? "" : "checked"}> on</label>` : "";
+    return `<div class="stp ${off ? "off" : ""} ${isDone ? "done" : ""}">${toggle}<div class="kind">${esc(s.kind)}${s.locked ? " · fixed" : ""}</div><b>${esc(s.title)}</b>
+      ${isDone ? `<div class="small" style="color:var(--ok)">✓ ${tm(isDone)}</div>` : ""}<div class="small muted" style="margin-top:3px">${esc(s.desc || "")}</div>${extra}</div>`;
+  };
+  return `<div class="wf">${WF_STAGES.map(stg => `<div class="col"><h4>${STAGE_LABEL[stg]}</h4>${wf.steps.filter(s => s.stage === stg).map(card).join("")}</div>`).join("")}</div>`;
+}
+VIEWS.workflow = async () => {
+  const d = await api("/api/workflow"); CACHE.wf = d;
+  const edit = d.can_edit && CACHE.wfEdit;
+  return `<div class="row"><h1>Major Incident workflow</h1><span class="pill">v${d.workflow.version}</span><span class="spacer"></span>
+    ${d.can_edit ? (edit ? `<input id="wf-note" placeholder="What changed? (kept in history)" style="width:260px"><button class="ghost" id="wf-cancel">Cancel</button><button class="primary" id="wf-save">Save as new version</button>` : `<button class="primary" id="wf-edit">Edit workflow</button>`)
+      : `<span class="small dim">Read-only: workflow admins change it.</span>`}</div>
+  <p class="small muted">How every Major Incident runs, left to right. Agents marked green are active in this workflow; an MI keeps the version it started with. ${d.can_edit ? "" : "You see the agents that are part of the workflow."}</p>
+  <div class="card" style="margin-top:10px">${wfDiagram(d.workflow, d.agents, {edit, all: d.can_edit})}</div>
+  <div class="cols" style="margin-top:14px"><div class="card"><h3>Active agents in this workflow</h3><table><tr><th>Agent</th><th>Owner</th><th>Called when</th></tr>
+    ${d.agents.filter(a => a.in_workflow || d.can_edit).map(a => `<tr><td><a href="#/agents/agent-${esc(a.id)}">${esc(a.name)}</a>${a.in_workflow ? "" : ' <span class="pill">not in workflow</span>'}</td><td class="small">${esc(a.owner)}</td>
+      <td class="small">${[(a.triggers?.keywords || []).slice(0, 6).join(", "), a.triggers?.on_every_p1 ? "every P1" : "", a.triggers?.always ? "every MI" : ""].filter(Boolean).join(" · ")}</td></tr>`).join("")}</table></div>
+    <div class="card"><h3>Version history</h3><table>${d.history.map(h => `<tr><td class="mono">v${h.version}</td><td class="small">${esc(h.note || "")}</td><td class="small">${esc(h.created_by || "")}</td><td class="small">${dt(h.created_at)}</td></tr>`).join("")}</table></div></div>`;
+};
+AFTER.workflow = () => {
+  $("#wf-edit")?.addEventListener("click", () => { CACHE.wfEdit = true; render(true); });
+  $("#wf-cancel")?.addEventListener("click", () => { CACHE.wfEdit = false; render(true); });
+  $("#wf-save")?.addEventListener("click", async () => {
+    const steps = {}, set = (sid, k, v) => { (steps[sid] ||= {config: {}}).config[k] = v; };
+    document.querySelectorAll("[data-wfon]").forEach(el => { (steps[el.dataset.wfon] ||= {config: {}}).enabled = el.checked; });
+    document.querySelectorAll("[data-wf]").forEach(el => {
+      const [sid, k] = el.dataset.wf.split(".");
+      let v = el.type === "checkbox" ? el.checked : el.value;
+      if (k === "tier" || k === "monitor_minutes") v = +v;
+      if (k === "escalation_minutes") v = String(v).split(",").map(x => +x.trim()).filter(Boolean);
+      set(sid, k, v);
+    });
+    const agents = {}; document.querySelectorAll("[data-wfagent]").forEach(el => agents[el.dataset.wfagent] = el.checked);
+    set("investigate", "agents", agents);
+    try { const r = await api("/api/workflow", {method: "PUT", body: JSON.stringify({changes: {steps}, note: $("#wf-note").value})}); toast(`Saved as workflow v${r.version}. New MIs use it; running MIs keep theirs.`, "ok"); CACHE.wfEdit = false; render(true); }
+    catch (e) { toast(esc(e.message), "err"); }
+  });
+};
+
+/* ---------------------------------------------------------------- MI: workflow run */
+async function runPane(n) {
+  const [t, d] = await Promise.all([api(`/api/mi/${encodeURIComponent(n)}/trace`), CACHE.wf ? Promise.resolve(CACHE.wf) : api("/api/workflow")]);
+  CACHE.wf = d;
+  const box = $("#runpane"); if (!box) return;
+  box.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">Workflow run for ${esc(n)}</h3><span class="pill">definition v${esc(t.workflow_version ?? "?")}</span><span class="spacer"></span><a href="#/workflow" class="small">Workflow definition →</a></div>
+    <div style="margin-top:10px">${wfDiagram(d.workflow, d.agents, {trace: t, all: d.can_edit})}</div></div>
+    <div class="card" style="margin-top:14px"><h3>Agents called (A2A) and why</h3><table><tr><th>Agent</th><th>Selected because</th><th>Result</th><th>When</th></tr>
+    ${t.agent_calls.map(c => `<tr><td><b>${esc(AGENT_NAME[c.agent] || c.agent)}</b></td><td class="small">${esc(c.why || "")}</td><td class="small">${esc(c.summary)}</td><td class="small">${tm(c.ts)}</td></tr>`).join("") || `<tr><td colspan="4" class="dim">Not yet: agents are called after the MI is declared.</td></tr>`}</table>
+    ${t.runbook ? `<p class="small" style="margin-top:8px"><b>Runbook agent:</b> ${esc(t.runbook)}</p>` : ""}</div>`;
+}
+
+/* ---------------------------------------------------------------- MI: Teams channels */
+async function teamsPane(n) {
+  let d; try { d = await api(`/api/mi/${encodeURIComponent(n)}/teams`); } catch (e) { $("#teamspane").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const me = d.me, b = d.bindings;
+  const back = encodeURIComponent(`/#/mi/${n}/teams`);
+  const row = (purpose, label, help) => {
+    const x = b[purpose];
+    return `<div class="card" style="margin-bottom:12px" data-purpose="${purpose}"><div class="row"><h3 style="margin:0">${label}</h3>${x ? `<span class="pill">${esc(x.source)}</span>` : '<span class="pill">not set</span>'}<span class="spacer"></span>
+      ${x && x.web_url ? `<a href="${esc(x.web_url)}" target="_blank" class="small">Open in Teams ↗</a>` : ""}${x && purpose === "meeting" ? `<a href="${esc(x.join_url)}" target="_blank" class="small">Join ↗</a>` : ""}</div>
+      ${x ? `<div class="small" style="margin-top:6px">${purpose === "meeting" ? `Bridge meeting ${x.meeting_id ? "found" : "not looked up yet"}${x.last_error ? ` · <span style="color:var(--warn)">${esc(x.last_error)}</span>` : ""}` : `${x.team_name ? `<b>${esc(x.team_name)}</b> / ` : ""}<b>${esc(x.channel_name || x.channel_id)}</b> · set by ${esc(x.bound_by || "")} ${tm(x.bound_at)}${x.read_error ? ` · <span style="color:var(--warn)">read: ${esc(x.read_error)}</span>` : ""}`}</div>` : `<div class="small muted" style="margin-top:6px">${help}</div>`}
+      ${d.can_edit ? `<div class="row" style="margin-top:8px"><input type="text" data-link placeholder="${purpose === "meeting" ? "Paste the meeting join link" : "Paste the channel link (… → Get link to channel)"}" style="flex:1;min-width:260px">
+        ${purpose !== "meeting" && me.connected ? `<button class="ghost" data-pick>Pick from my teams</button>` : ""}<button data-setlink>Set</button>${x ? `<button class="bad" data-unbind>Remove</button>` : ""}</div><div data-picker></div>` : ""}</div>`;
+  };
+  $("#teamspane").innerHTML = `
+    <div class="card" style="margin-bottom:12px"><div class="row"><h3 style="margin:0">Microsoft Teams</h3><span class="pill">${esc(d.mode)}</span><span class="spacer"></span>
+      <button class="ghost" id="t-sync">Sync now</button>${b.warroom ? `<button class="ghost" id="t-test">Send test message</button>` : ""}</div>
+      <div class="small" style="margin-top:8px">${me.connected ? `You're connected as <b>${esc(me.display)}</b> (${esc(me.upn)}) · can post: ${me.can_send ? "yes" : "no"} · read channel: ${me.can_read ? "yes" : "no (admin consent)"} · transcripts: ${me.can_transcripts ? "yes" : "no (admin consent)"} · <a id="t-disc">disconnect</a>`
+        : `You're not connected. <a href="/auth/m365/connect?next=${back}"><button class="primary" style="margin-left:6px">Connect Microsoft 365</button></a> <span class="dim">or enter a work email:</span> <input id="t-hint" placeholder="name@company.com" style="width:200px"> <button class="ghost" id="t-hintgo">Connect as</button>`}</div>
+      <div class="small muted" style="margin-top:6px">Posting for this MI as: <b>${esc(d.poster || "nobody connected (falls back to the Workflows webhook, then Cockpit only)")}</b>.
+        ServiceNow fields read: <span class="mono">${esc(d.sn_fields.warroom)}</span>, <span class="mono">${esc(d.sn_fields.exec)}</span>, <span class="mono">${esc(d.sn_fields.meeting)}</span>.</div></div>
+    ${row("warroom", "War-room channel", "Agent updates are posted here; SMEs' messages here come back into the war room (with read permission).")}
+    ${row("exec", "Exec channel", "Summary versions, resolution and the RCA link are posted here.")}
+    ${row("meeting", "Bridge meeting", "Transcripts of this meeting are read into the war room for the RCA and comms (with transcript permission).")}
+    <div class="cols"><div class="card"><h3>Transcripts</h3>${d.transcripts.map(t => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">${esc(t.name)} · ${t.lines} lines · ${esc(t.source)} · ${esc(t.added_by || "")} ${tm(t.created_at)}</div>`).join("") || '<div class="dim small">None yet</div>'}
+      ${canDo("warroom_post") ? `<div style="margin-top:10px"><input type="file" id="t-file" accept=".vtt,.txt,.docx"> <button id="t-up">Upload transcript</button>
+      <div class="small dim" style="margin-top:4px">Teams .vtt or .docx download, or a text file with "Name: text" lines. Works without any Microsoft permission.</div></div>` : ""}</div>
+    <div class="card"><h3>Sent to Teams</h3>${d.outbox.map(o => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">${o.sent_at ? (o.via && !o.via.startsWith("gave") && o.via !== "cockpit only" ? "✅" : "⚠️") : "⏳"} <b>${esc(o.purpose)}</b> · ${esc(o.via || "pending")} · ${tm(o.created_at)}<div class="dim">${esc((o.preview || "").trim())}</div>${o.error ? `<div style="color:var(--warn)">${esc(o.error)}</div>` : ""}</div>`).join("") || '<div class="dim small">Nothing yet</div>'}</div></div>`;
+  const pane = $("#teamspane");
+  pane.querySelectorAll("[data-setlink]").forEach(btn => btn.onclick = async () => {
+    const card = btn.closest("[data-purpose]"), link = card.querySelector("[data-link]").value.trim();
+    try { await api(`/api/mi/${n}/teams`, {method: "PUT", body: JSON.stringify({purpose: card.dataset.purpose, link})}); toast("Saved.", "ok"); teamsPane(n); } catch (e) { toast(esc(e.message), "err", 8000); }
+  });
+  pane.querySelectorAll("[data-unbind]").forEach(btn => btn.onclick = async () => { await api(`/api/mi/${n}/teams/${btn.closest("[data-purpose]").dataset.purpose}`, {method: "DELETE"}); teamsPane(n); });
+  pane.querySelectorAll("[data-pick]").forEach(btn => btn.onclick = async () => {
+    const card = btn.closest("[data-purpose]"), out = card.querySelector("[data-picker]");
+    out.innerHTML = '<span class="spin"></span>';
+    try {
+      const r = await api("/api/m365/teams");
+      out.innerHTML = `<div class="small" style="margin-top:8px">${r.teams.map(t => `<div style="margin:4px 0"><b>${esc(t.name)}</b>: ${t.channels.map(c => `<a data-ch='${esc(JSON.stringify({team_id: t.id, team_name: t.name, channel_id: c.id, channel_name: c.name, web_url: c.webUrl}))}' style="margin-right:8px;cursor:pointer">#${esc(c.name)}</a>`).join("")}</div>`).join("")}</div>`;
+      out.querySelectorAll("[data-ch]").forEach(a => a.onclick = async () => {
+        try { await api(`/api/mi/${n}/teams`, {method: "PUT", body: JSON.stringify({purpose: card.dataset.purpose, ...JSON.parse(a.dataset.ch)})}); toast("Channel set.", "ok"); teamsPane(n); } catch (e) { toast(esc(e.message), "err"); }
+      });
+    } catch (e) { out.innerHTML = `<div class="small" style="color:var(--warn)">${esc(e.message)}</div>`; }
+  });
+  $("#t-sync")?.addEventListener("click", async () => { const r = await post(`/api/mi/${n}/teams/sync`); toast(`Synced: ${r.sent ?? 0} sent, ${r.pulled ?? 0} read, ${r.transcripts ?? 0} transcript(s).`, "ok"); teamsPane(n); });
+  $("#t-test")?.addEventListener("click", async () => { const r = await post(`/api/mi/${n}/teams/test`, {purpose: "warroom"}); toast(r.last && r.last.via && r.last.via !== "cockpit only" ? `Posted via ${esc(r.last.via)}.` : `Not posted: ${esc((r.last || {}).error || "no route")}`, r.last && r.last.via ? "ok" : "err", 9000); teamsPane(n); });
+  $("#t-disc")?.addEventListener("click", async () => { await post("/api/m365/disconnect"); teamsPane(n); });
+  $("#t-hintgo")?.addEventListener("click", () => { location.href = `/auth/m365/connect?next=${back}&login_hint=${encodeURIComponent($("#t-hint").value)}`; });
+  $("#t-up")?.addEventListener("click", async () => {
+    const f = $("#t-file").files[0]; if (!f) return toast("Choose a file first.");
+    const fd = new FormData(); fd.append("file", f);
+    const r = await fetch(`/api/mi/${n}/transcript`, {method: "POST", body: fd}); const j = await r.json();
+    if (!r.ok) return toast(esc(j.detail || "upload failed"), "err");
+    toast(`Transcript read: ${j.lines} lines, ${j.captured} points captured for the RCA and comms.`, "ok"); teamsPane(n);
+  });
+}
 
 /* ---------------------------------------------------------------- history */
 VIEWS.history = async () => {
@@ -772,9 +942,22 @@ async function intBanner() {
 }
 
 /* ---------------------------------------------------------------- admin */
-const ADM_TABS = [["connections", "Connections"], ["health", "Health"], ["signin", "Sign-in (SSO)"], ["users", "Users"], ["roles", "Roles"], ["network", "Network"], ["audit", "Audit log"]];
-const GROUPS = {servicenow: ["ServiceNow", ["servicenow"]], opsramp: ["OpsRamp", ["opsramp"]], litellm: ["LiteLLM (models)", ["litellm"]],
-  teams: ["Microsoft Teams", ["teams_warroom", "teams_exec", "teams_outgoing"]], salesforce: ["Salesforce Trust + lab", ["lab"]], general: ["General", []]};
+const ADM_NAV = [
+  ["Connections", [["connections/servicenow", "ServiceNow", "servicenow"], ["connections/opsramp", "OpsRamp", "opsramp"], ["connections/solarwinds", "SolarWinds", "solarwinds"],
+    ["connections/teams", "Microsoft Teams", "m365"], ["connections/litellm", "LiteLLM (models)", "litellm"], ["connections/salesforce", "Salesforce + lab", "lab"], ["connections/general", "General"]]],
+  ["Monitoring", [["health", "Integration health"]]],
+  ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
+  ["Agents", [["agents", "Agent registry", "agents"]]],
+  ["Platform", [["network", "Network"], ["audit", "Audit log"]]]];
+const GROUPS = {
+  servicenow: ["ServiceNow", ["servicenow"], `Mode <b>pdi</b> uses your instance with Basic auth (no OAuth app). Test checks network, TLS, proxy, credentials, the integration user's roles and time zone, the MIM plugin, custom fields and the Change API.`],
+  opsramp: ["OpsRamp", ["opsramp"], "Alerts are pulled every 5 seconds (alerts/search). Real OpsRamp needs an API integration (client ID/secret)."],
+  solarwinds: ["SolarWinds Orion", ["solarwinds"], "Network device health through the SWIS REST API (SWQL over Basic auth, port 17774). Used by the network agent, the Landscape page and health checks. Read-only Orion account is enough."],
+  teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `Each MI gets its own war-room and exec channel (from ServiceNow fields, or set in the MI workspace). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b> (Connect Microsoft 365), with the same Entra app as sign-in. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
+  litellm: ["LiteLLM (models)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
+  salesforce: ["Salesforce Trust + lab", ["lab"], ""],
+  general: ["General", [], ""],
+};
 const SRC = s => s.source === "cockpit" ? `saved in Cockpit${s.updated_by ? " by " + esc(s.updated_by) : ""} · <a data-reset="${esc(s.key)}">reset to .env</a>` : s.source === "env" ? "from .env" : "default";
 const stIcon = st => ({ok: "✓", warn: "!", fail: "✕", skip: "–", unknown: "?"})[st] || "?";
 const stPill = (st, label) => `<span class="st ${st === "unknown" ? "unknown" : st}"><i>${stIcon(st)}</i>${esc(label || {ok: "Healthy", warn: "Warning", fail: "Down", skip: "Not used", unknown: "Not checked"}[st] || st)}</span>`;
@@ -822,23 +1005,26 @@ async function adminTest(cid, root, out, send) {
 
 VIEWS.admin = async () => {
   if (!ME.admin) return `<div class="empty">Admin only. An admin can grant access in Admin → Users, or on the host: <span class="mono">mi admin grant-admin ${esc(ME.name)}</span></div>`;
-  const tab = (location.hash.split("/")[2] || "connections");
+  const tab = ROUTE.tab || "connections", sub = ROUTE.sub || "servicenow";
   const [cfg, hs] = await Promise.all([api("/api/admin/settings"), api("/api/admin/health")]);
   CACHE.adm = cfg; CACHE.admHealth = hs.connectors;
   const hmap = Object.fromEntries(hs.connectors.map(c => [c.connector, c]));
   const by = g => cfg.settings.filter(s => s.group === g);
-  const head = `<div class="row"><h1>Admin</h1><span class="spacer"></span><span class="small dim">Changes apply live (about 10 s), except where noted. Secrets are encrypted in the database. Every change is in the audit log.</span></div>
-    <div class="tabs">${ADM_TABS.map(([k, l]) => `<a href="#/admin/${k}" class="${k === tab ? "on" : ""}">${l}</a>`).join("")}</div>`;
+  const cur = tab === "connections" ? `connections/${sub}` : tab;
+  const dotFor = c => { const h = hmap[c]; if (!h) return ""; const col = {ok: "var(--ok)", warn: "var(--warn)", fail: "var(--crit)"}[h.status] || "#475569"; return `<span class="dot" style="background:${col}" title="${esc(h.status)}"></span>`; };
+  const side = `<nav class="side" aria-label="Admin">${ADM_NAV.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) => `<a href="#/admin/${k}" class="${k === cur ? "on" : ""}">${c ? dotFor(c) : ""}${l}</a>`).join("")}`).join("")}
+    <h4>Elsewhere</h4><a href="#/workflow">Workflow editor</a></nav>`;
   let body = "";
   if (tab === "connections") {
-    body = Object.entries(GROUPS).map(([g, [title, cids]]) => `<div class="card" style="margin-bottom:14px" data-group="${g}">
+    const [title, cids, intro] = GROUPS[sub] || GROUPS.servicenow, g = GROUPS[sub] ? sub : "servicenow";
+    body = `<div class="card" data-group="${g}">
       <div class="row"><h2>${title}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
-        ${cids.map(c => `<button data-test="${c}">Test ${cids.length > 1 ? esc(hmap[c]?.name.replace("Teams: ", "") || c) : "connection"}</button>`).join("")}
-        ${g === "teams" ? `<button data-send="teams_warroom">Send test card: war room</button><button data-send="teams_exec">exec</button>` : ""}
+        ${cids.map(c => `<button data-test="${c}">Test ${cids.length > 1 ? esc((hmap[c]?.name || c).replace("Teams: ", "").replace("Microsoft Teams ", "")) : "connection"}</button>`).join("")}
+        ${g === "teams" ? `<button data-send="teams_warroom">Send test card (webhook)</button>` : ""}
         <button class="primary" data-save="${g}">Save</button></div>
-      ${g === "servicenow" ? `<p class="small muted">Mode <b>pdi</b> uses your instance. Basic auth, so no OAuth app is needed. Test checks network, TLS, proxy, credentials, the integration user's roles and time zone, the MIM plugin, custom fields and the Change API.</p>` : ""}
-      ${g === "teams" ? `<p class="small muted">Outgoing webhook callback for Teams: <span class="mono">${esc((by("general").find(s => s.key === "public_base_url") || {}).value || "")}/teams/outgoing</span> (needs public HTTPS).</p>` : ""}
-      <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div><div class="out"></div></div>`).join("");
+      ${intro ? `<p class="small muted">${intro}</p>` : ""}
+      ${g === "teams" ? `<p class="small muted">In a real tenant add to the Entra app registration: redirect URI <span class="mono">${esc((by("general").find(s => s.key === "public_base_url") || {}).value || "")}/auth/m365/callback</span>; delegated permissions User.Read, Team.ReadBasic.All, Channel.ReadBasic.All, ChannelMessage.Send, OnlineMeetings.Read (user consent), plus ChannelMessage.Read.All and OnlineMeetingTranscript.Read.All (admin consent) if reading is on. People connect from the MI workspace → Teams channels, or the header menu → Your access.</p>` : ""}
+      <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div><div class="out"></div></div>`;
   } else if (tab === "network") {
     body = `<div class="card" data-group="network"><div class="row"><h2>Outbound network</h2><span class="spacer"></span><button data-test="servicenow">Test ServiceNow through it</button><button data-test="entra">Test Entra ID</button><button class="primary" data-save="network">Save</button></div>
       <p class="small muted">Use these when this host reaches the internet through a corporate proxy or TLS inspection. Postman on a laptop uses the laptop's proxy and certificate store; containers don't, so set them here. Internal service names are never proxied.</p>
@@ -886,11 +1072,39 @@ VIEWS.admin = async () => {
       <table><tr><th>Role</th><th>Label / description</th><th>Approves up to</th><th>Domains</th><th>Can</th><th>Users</th><th></th></tr>
       ${rr.roles.map(r => roleRow(r, rr)).join("")}</table></div>
       <div class="card" style="margin-top:14px"><h2>Add a custom role</h2><table>${roleRow({id: "", label: "", description: "", approve_max_tier: 0, approve_domains: [], can: ["warroom_post"], users: 0, builtin: false}, rr, true)}</table></div>`;
+  } else if (tab === "agents") {
+    const reg = await api("/api/agents/registry"); CACHE.reg = reg;
+    const tools = reg.tools.map(t => t.name);
+    const form = (a, isNew) => `<div class="form" style="margin-top:10px" data-agentform="${esc(a.id || "")}">
+      ${isNew ? `<label>A2A URL</label><div class="fv"><div class="row"><input type="text" data-a="url" value="" placeholder="https://agent.lob.example.com" style="flex:1"><button class="ghost" data-discover>Read agent card</button></div><span class="src">the agent card is read from &lt;URL&gt;/.well-known/agent-card.json</span></div>
+        <label>Id</label><div class="fv"><input type="text" data-a="id" placeholder="e.g. messaging"><span class="src">short, lowercase; events show as agent-&lt;id&gt;</span></div>` : `<label>A2A URL</label><input type="text" data-a="url" value="${esc(a.url)}">`}
+      <label>Name</label><input type="text" data-a="name" value="${esc(a.name || "")}">
+      <label>Owner team</label><input type="text" data-a="owner" value="${esc(a.owner || "")}">
+      <label>Description</label><input type="text" data-a="description" value="${esc(a.description || "")}">
+      <label>What it does</label><div class="fv"><textarea data-a="functions">${esc((a.functions || []).join("\n"))}</textarea><span class="src">one function per line; shown on the Agents page</span></div>
+      <label>Called when the incident mentions</label><div class="fv"><input type="text" data-a="keywords" value="${esc(((a.triggers || {}).keywords || []).join(", "))}"><span class="src">keywords matched against CIs, services, title and alerts</span></div>
+      <label>…or these services</label><input type="text" data-a="services" value="${esc(((a.triggers || {}).services || []).join(", "))}">
+      <label>Also</label><div class="fv"><label style="padding:0;color:var(--text)"><input type="checkbox" data-a="on_every_p1" ${(a.triggers || {}).on_every_p1 ? "checked" : ""}> call on every P1 (quick rule-out)</label><label style="padding:0;color:var(--text)"><input type="checkbox" data-a="always" ${(a.triggers || {}).always ? "checked" : ""}> call on every MI</label></div>
+      <label>Tools it may use</label><div class="fv" style="flex-direction:row;flex-wrap:wrap;gap:4px 12px">${tools.map(t => `<label style="padding:0;color:var(--text);font-size:12px"><input type="checkbox" data-tool="${esc(t)}" ${(a.tools || []).includes(t) ? "checked" : ""}> <span class="mono">${esc(t)}</span></label>`).join("")}</div>
+      <label>Timeout (s)</label><input type="text" data-a="timeout_s" value="${esc(a.timeout_s || 90)}">
+      ${isNew ? `<label>Key the platform sends</label><div class="fv"><input type="password" data-a="a2a_key" placeholder="leave empty to generate one"><span class="src">sent as X-API-Key on every A2A call</span></div>` : ""}
+    </div>`;
+    body = `<div class="card"><div class="row"><h2>Agent registry</h2><span class="spacer"></span><a href="#/workflow" class="small">Workflow (which agents are active) →</a></div>
+      <p class="small muted">Every investigating agent the MI Commander can call over A2A, wherever it is hosted. Agents only read, through the governed tool API with their own key and allow-list.</p>
+      <table><tr><th>Agent</th><th>Hosting</th><th>Endpoint</th><th>In workflow</th><th>Enabled</th><th></th></tr>
+      ${reg.agents.map(a => `<tr><td><b>${esc(a.name)}</b><div class="small dim mono">${esc(a.id)}</div></td><td class="small">${esc(a.hosting)}${a.repo ? `<div class="dim">${esc(a.repo)}</div>` : ""}</td>
+        <td class="small mono">${esc(a.url)}</td><td>${a.in_workflow ? "✓" : "—"}</td><td><input type="checkbox" data-aen="${esc(a.id)}" ${a.enabled ? "checked" : ""}></td>
+        <td class="row" style="flex-wrap:nowrap"><button data-atest="${esc(a.id)}">Test</button><button class="ghost" data-aedit="${esc(a.id)}">Edit</button><button class="ghost" data-akeys="${esc(a.id)}">New keys</button>${a.hosting !== "platform-repo" ? `<button class="bad" data-adel="${esc(a.id)}">Delete</button>` : ""}</td></tr>
+        <tr><td colspan="6" style="padding:0" data-aout="${esc(a.id)}"></td></tr>`).join("")}</table></div>
+      <div class="card" style="margin-top:14px" id="newagent"><h2>Register an agent</h2><p class="small muted">Any service that speaks A2A (agent card + JSON-RPC message/send) can be registered, inside or outside this platform. You get two keys once: the agent sends <span class="mono">X-Agent-Key</span> to <span class="mono">/tools/&lt;name&gt;</span>, and must accept the platform's <span class="mono">X-API-Key</span>.</p>
+        ${form({}, true)}<div class="row" style="margin-top:10px"><button class="primary" id="a-register">Register</button></div><div id="a-out"></div></div>`;
+    CACHE.agentForm = form;
   } else if (tab === "audit") {
     const a = await api("/api/admin/audit");
     body = `<div class="card"><table><tr><th>When</th><th>Who</th><th>Area</th><th>Item</th><th>Change</th></tr>${a.map(x => `<tr><td class="small">${dt(x.ts)}</td><td>${esc(x.actor)}</td><td>${esc(x.area)}</td><td class="mono small">${esc(x.item)}</td><td class="small">${esc(x.change)}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">No changes yet</td></tr>`}</table></div>`;
   }
-  return head + body;
+  const head = `<div class="row"><h1>Admin</h1><span class="spacer"></span><span class="small dim">Changes apply live (about 10 s). Secrets are encrypted in the database. Every change is in the audit log.</span></div>`;
+  return head + `<div class="two">${side}<div>${body}</div></div>`;
 };
 const mapRow = (k, r) => `<tr><td><input type="text" data-mk value="${esc(k)}" style="width:100%"></td><td><select data-mv>${CACHE.adm.roles.map(x => `<option ${x === r ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></td><td><button class="ghost" data-delrow>✕</button></td></tr>`;
 function roleRow(r, rr, isNew) {
@@ -901,8 +1115,48 @@ function roleRow(r, rr, isNew) {
     <td class="small">${rr.capabilities.map(c => `<label style="display:block"><input type="checkbox" data-cap="${c}" ${r.can.includes(c) ? "checked" : ""}> ${c.replace("_", " ")}</label>`).join("")}</td>
     <td>${r.users}</td><td><button class="primary" data-rsave>${isNew ? "Add" : "Save"}</button>${!r.builtin && !isNew ? ` <button class="bad" data-rdel>Delete</button>` : ""}</td></tr>`;
 }
+function agentBody(root) {
+  const g = k => root.querySelector(`[data-a="${k}"]`), list = v => v.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+  const b = {name: g("name").value, url: g("url").value, owner: g("owner").value, description: g("description").value,
+    functions: g("functions").value.split("\n").map(x => x.trim()).filter(Boolean), timeout_s: +g("timeout_s").value || 90,
+    triggers: {keywords: list(g("keywords").value), services: list(g("services").value), on_every_p1: g("on_every_p1").checked, always: g("always").checked},
+    tools: [...root.querySelectorAll("[data-tool]")].filter(x => x.checked).map(x => x.dataset.tool)};
+  if (g("id")) b.id = g("id").value;
+  if (g("a2a_key") && g("a2a_key").value) b.a2a_key = g("a2a_key").value;
+  return b;
+}
+const keysBox = r => `<div class="now human" style="margin-top:10px"><div><b>Copy these now: they are not shown again.</b><div class="small mono" style="margin-top:6px">Tool key (agent → platform, X-Agent-Key): ${esc(r.tool_key)}<br>A2A key (platform → agent, X-API-Key): ${esc(r.a2a_key)}</div></div></div>`;
 AFTER.admin = () => {
   const v = $("#view");
+  v.querySelector("[data-discover]")?.addEventListener("click", async () => {
+    const root = $("#newagent"), url = root.querySelector('[data-a="url"]').value;
+    try {
+      const r = await post("/api/admin/agents/discover", {url}), sgs = r.suggested;
+      const set = (k, val) => { const el = root.querySelector(`[data-a="${k}"]`); if (el && !el.value) el.value = val; };
+      set("name", sgs.name || ""); set("description", sgs.description || ""); set("functions", (sgs.functions || []).join("\n")); set("keywords", (sgs.triggers.keywords || []).join(", "));
+      const idEl = root.querySelector('[data-a="id"]'); if (!idEl.value) idEl.value = (sgs.name || "").toLowerCase().replace(/agent/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
+      toast(`Found ${esc(r.card.name)} (${r.latency_ms} ms). Review and register.`, "ok");
+    } catch (e) { toast(esc(e.message), "err", 9000); }
+  });
+  $("#a-register")?.addEventListener("click", async () => {
+    try { const r = await post("/api/admin/agents", agentBody($("#newagent"))); $("#a-out").innerHTML = keysBox(r); toast(`Registered ${esc(r.agent.name)}.`, "ok"); }
+    catch (e) { toast(esc(e.message), "err", 9000); }
+  });
+  v.querySelectorAll("[data-aen]").forEach(cb => cb.onchange = async () => { try { await api(`/api/admin/agents/${cb.dataset.aen}`, {method: "PATCH", body: JSON.stringify({enabled: cb.checked})}); toast(`${cb.checked ? "Enabled" : "Disabled"} ${esc(cb.dataset.aen)}.`, "ok"); } catch (e) { toast(esc(e.message), "err"); } });
+  v.querySelectorAll("[data-atest]").forEach(b => b.onclick = async () => {
+    const out = v.querySelector(`[data-aout="${b.dataset.atest}"]`); out.innerHTML = '<div class="small" style="padding:8px"><span class="spin"></span> Testing…</div>';
+    try { const r = await post(`/api/admin/agents/${b.dataset.atest}/test`); out.innerHTML = `<div style="padding:4px 10px">${stepsHtml({...r, name: b.dataset.atest, message: "", ms: ""})}</div>`; } catch (e) { out.innerHTML = `<div class="small" style="padding:8px;color:var(--crit)">${esc(e.message)}</div>`; }
+  });
+  v.querySelectorAll("[data-aedit]").forEach(b => b.onclick = () => {
+    const a = CACHE.reg.agents.find(x => x.id === b.dataset.aedit), out = v.querySelector(`[data-aout="${a.id}"]`);
+    out.innerHTML = `<div style="padding:4px 10px 12px">${CACHE.agentForm(a, false)}<button class="primary" data-asave="${esc(a.id)}" style="margin-top:8px">Save</button></div>`;
+    out.querySelector("[data-asave]").onclick = async () => { try { await api(`/api/admin/agents/${a.id}`, {method: "PATCH", body: JSON.stringify(agentBody(out))}); toast("Saved.", "ok"); render(true); } catch (e) { toast(esc(e.message), "err", 9000); } };
+  });
+  v.querySelectorAll("[data-akeys]").forEach(b => b.onclick = async () => {
+    if (!confirm(`Generate new keys for ${b.dataset.akeys}? The old keys stop working at once.`)) return;
+    try { const r = await post(`/api/admin/agents/${b.dataset.akeys}/rotate-keys`); v.querySelector(`[data-aout="${b.dataset.akeys}"]`).innerHTML = `<div style="padding:0 10px 10px">${keysBox(r)}</div>`; } catch (e) { toast(esc(e.message), "err"); }
+  });
+  v.querySelectorAll("[data-adel]").forEach(b => b.onclick = async () => { if (!confirm(`Delete agent ${b.dataset.adel}?`)) return; try { await api(`/api/admin/agents/${b.dataset.adel}`, {method: "DELETE"}); render(true); } catch (e) { toast(esc(e.message), "err"); } });
   v.querySelectorAll("[data-save]").forEach(b => b.onclick = () => {
     const card = b.closest("[data-group]");
     const keys = CACHE.adm.settings.filter(s => s.group === b.dataset.save).map(s => s.key);

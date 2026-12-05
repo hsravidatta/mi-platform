@@ -112,15 +112,38 @@ DEFS: list[Def] = [
     Def("opsramp_tenant", "opsramp", "Tenant ID", "str", "opsramp_tenant", "OPSRAMP_TENANT_ID"),
     Def("opsramp_client_id", "opsramp", "Client ID (key)", "str", "opsramp_client_id", "OPSRAMP_CLIENT_ID"),
     Def("opsramp_client_secret", "opsramp", "Client secret", "secret", "opsramp_client_secret", "OPSRAMP_CLIENT_SECRET"),
+    # SolarWinds
+    Def("solarwinds_url", "solarwinds", "Orion server URL", "url", "solarwinds_url", "SOLARWINDS_URL", "https://<orion-server>:17774 (SWIS REST)"),
+    Def("solarwinds_user", "solarwinds", "Orion user (read-only)", "str", "solarwinds_user", "SOLARWINDS_USER"),
+    Def("solarwinds_password", "solarwinds", "Password", "secret", "solarwinds_password", "SOLARWINDS_PASSWORD"),
     # LiteLLM
     Def("llm_mode", "litellm", "LLM mode", "select", "llm_mode", "LLM_MODE", "rules = no model calls", ["rules", "live", "record", "replay"]),
     Def("litellm_url", "litellm", "LiteLLM base URL", "url", "litellm_url", "LITELLM_BASE_URL", "without /v1"),
     Def("litellm_key", "litellm", "LiteLLM API key", "secret", "litellm_key", "LITELLM_API_KEY"),
     Def("model_fast", "litellm", "Alias: fast", "str", "model_fast", "LITELLM_MODEL_FAST", "model name or alias in LiteLLM"),
     Def("model_reasoning", "litellm", "Alias: reasoning", "str", "model_reasoning", "LITELLM_MODEL_REASONING"),
-    # Teams
-    Def("teams_url_warroom", "teams", "Workflows URL: war room channel", "secret", "teams_url_warroom", "TEAMS_WORKFLOW_URL_WARROOM", "the URL contains a signature: treated as a secret"),
-    Def("teams_url_exec", "teams", "Workflows URL: exec channel", "secret", "teams_url_exec", "TEAMS_WORKFLOW_URL_EXEC"),
+    # Microsoft 365 / Teams (delegated Graph)
+    Def("m365_mode", "teams", "Teams integration", "select", "m365_mode", "M365_MODE",
+        "live = your tenant via each MIM manager's Microsoft 365 token; emulator = built-in demo Teams; off = webhook only",
+        ["live", "emulator", "off"]),
+    Def("m365_read_messages", "teams", "Read channel messages into the war room", "bool", "m365_read_messages",
+        "M365_READ_MESSAGES", "needs ChannelMessage.Read.All (admin consent once). Turn off if not granted, or Connect fails"),
+    Def("m365_read_transcripts", "teams", "Read bridge-meeting transcripts", "bool", "m365_read_transcripts",
+        "M365_READ_TRANSCRIPTS", "needs OnlineMeetingTranscript.Read.All (admin consent once). Uploading a transcript always works"),
+    Def("m365_scopes_at_signin", "teams", "Ask for Teams permissions at Cockpit sign-in", "bool", "m365_scopes_at_signin",
+        "M365_SCOPES_AT_SIGNIN", "one sign-in for both; if your tenant blocks user consent, sign-in itself would fail"),
+    Def("m365_sn_field_warroom", "teams", "ServiceNow field: war-room channel link", "str", "m365_sn_field_warroom",
+        "M365_SN_FIELD_WARROOM", "on the MI incident; filled by ServiceNow when it creates the Teams channel"),
+    Def("m365_sn_field_exec", "teams", "ServiceNow field: exec channel link", "str", "m365_sn_field_exec", "M365_SN_FIELD_EXEC"),
+    Def("m365_sn_field_meeting", "teams", "ServiceNow field: bridge meeting join link", "str", "m365_sn_field_meeting",
+        "M365_SN_FIELD_MEETING"),
+    Def("m365_default_warroom", "teams", "Default war-room channel link", "str", "m365_default_warroom",
+        "M365_DEFAULT_WARROOM_LINK", "used when ServiceNow gives none and nobody sets one for the MI"),
+    Def("m365_default_exec", "teams", "Default exec channel link", "str", "m365_default_exec", "M365_DEFAULT_EXEC_LINK"),
+    Def("graph_url", "teams", "Emulator Graph URL", "url", "graph_url", "GRAPH_URL", "only used in emulator mode"),
+    # Teams fallbacks
+    Def("teams_url_warroom", "teams", "Fallback Workflows URL: war room", "secret", "teams_url_warroom", "TEAMS_WORKFLOW_URL_WARROOM", "the URL contains a signature: treated as a secret"),
+    Def("teams_url_exec", "teams", "Fallback Workflows URL: exec", "secret", "teams_url_exec", "TEAMS_WORKFLOW_URL_EXEC"),
     Def("teams_hmac", "teams", "Outgoing webhook security token", "secret", "teams_hmac", "TEAMS_OUTGOING_HMAC"),
     Def("teams_approvers", "teams", "Teams name → Cockpit login", "text", "teams_approvers", "TEAMS_APPROVERS", "Priya Nair:priya.nair, Ryan Mitchell:ryan.mitchell"),
     # Salesforce
@@ -149,7 +172,7 @@ DEFS: list[Def] = [
     Def("health_notify_teams", "health", "Post integration alerts to Teams", "bool", "health_notify_teams", "HEALTH_NOTIFY_TEAMS", "", default=True),
 ]
 BY_KEY = {d.key: d for d in DEFS}
-INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp," \
+INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-solarwinds,mock-graph," \
                     "lab-sap,lab-sfdc,lab-monitor,agent-erp,agent-network,agent-security,agent-cloud,nginx"
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
 
@@ -195,6 +218,11 @@ def check_password(pw: str, stored: str | None) -> bool:
 def init() -> None:
     db.q(SCHEMA_SQL)
     _import_access()
+    from mi import m365, workflowdef
+    from mi.agents import registry as agent_registry
+    agent_registry.init()
+    workflowdef.init()
+    m365.init()
 
 
 def _raw() -> dict[str, dict]:

@@ -61,6 +61,9 @@ def _mirror(incident: str, actor: str, kind: str, summary: str) -> None:
                                     "AI agent", summary, db.j([kind])))
         _r().publish(CHANNEL, json.dumps({"type": "warroom", "incident": incident, "event": "message", "message": row},
                                          default=str))
+        from mi import m365
+        if kind in m365.TEAMS_MIRROR:
+            m365.mirror_text(incident, row["author"], summary)
     except Exception as exc:  # the war room mirror must never break the incident
         log.warning("war room mirror failed: %s", exc)
 

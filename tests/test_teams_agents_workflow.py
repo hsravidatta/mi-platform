@@ -1,0 +1,52 @@
+"""Pure tests for the Teams link/transcript parsers, agent selection, workflow definition helpers and the SolarWinds emulator."""
+import copy
+
+from fastapi.testclient import TestClient
+
+from mi import m365, workflowdef
+from mi.agents import registry
+from mi.mocks import solarwinds_app
+
+
+def test_parse_channel_link():
+    link = ("https://teams.microsoft.com/l/channel/19%3Aabc123%40thread.tacv2/MI%20INC0010046%20war%20room"
+            "?groupId=11111111-2222-3333-4444-555555555555&tenantId=t")
+    b = m365.parse_channel_link(link)
+    assert b["channel_id"] == "19:abc123@thread.tacv2"
+    assert b["team_id"] == "11111111-2222-3333-4444-555555555555"
+    assert b["channel_name"] == "MI INC0010046 war room"
+    assert m365.parse_channel_link("https://example.com/nothing") is None
+    assert m365.is_meeting_link("https://teams.microsoft.com/l/meetup-join/19%3ameeting_x/0")
+
+
+def test_parse_vtt_and_plain_text():
+    vtt = "WEBVTT\n\n1\n00:01:02.000 --> 00:01:05.000\n<v Priya Nair>Roll back the transport now.</v>\n"
+    assert m365.parse_vtt(vtt) == [("00:01:02", "Priya Nair", "Roll back the transport now.")]
+    assert m365.parse_vtt("Ravi Kumar: enqueue locks are clearing") == [("", "Ravi Kumar", "enqueue locks are clearing")]
+
+
+def test_registry_select_respects_triggers_and_workflow(monkeypatch):
+    seeded = [dict(id=k, name=v["name"], triggers=v["triggers"], enabled=True) for k, v in registry.SEED.items()]
+    monkeypatch.setattr(registry, "agents", lambda include_disabled=True: seeded)
+    picked = {a["id"]: a for a in registry.select("SAP S/4HANA order posting stuck", [], p1=True)}
+    assert "erp" in picked and picked["erp"]["matched"]
+    assert "network" in picked and not picked["network"]["matched"]      # rule-out on every P1
+    only = registry.select("SAP S/4HANA order posting stuck", [], p1=True, allowed=["erp"])
+    assert [a["id"] for a in only] == ["erp"]
+
+
+def test_workflow_helpers_on_default():
+    d = copy.deepcopy(workflowdef.DEFAULT)
+    assert workflowdef.cfg(d, "declare", "tier") == 2
+    assert workflowdef.enabled(d, "rca")
+    d["steps"][[s["id"] for s in d["steps"]].index("investigate")]["config"]["agents"] = {"cloud": False}
+    assert not workflowdef.agent_enabled(d, "cloud")
+    assert workflowdef.agent_enabled(d, "brand-new-agent")              # default_new_agents
+
+
+def test_solarwinds_emulator_requires_auth_and_answers_swql():
+    c = TestClient(solarwinds_app.app)
+    url = "/SolarWinds/InformationService/v3/Json/Query"
+    assert c.get(url, params={"query": "SELECT Caption FROM Orion.Nodes"}).status_code == 401
+    r = c.get(url, params={"query": "SELECT Caption, Status FROM Orion.Nodes"}, auth=("mi-readonly", "x"))
+    assert r.status_code == 200 and len(r.json()["results"]) >= 10

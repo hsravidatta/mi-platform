@@ -32,7 +32,7 @@ async def start_pollers() -> None:
     itsm_wm = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
     ops_wm = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")
     for wf, wid, arg in (("ITSMSyncWorkflow", "itsm-sync", itsm_wm), ("OpsRampPollWorkflow", "opsramp-poll", ops_wm),
-                         ("HealthCheckWorkflow", "health-check", None)):
+                         ("HealthCheckWorkflow", "health-check", None), ("TeamsSyncWorkflow", "teams-sync", None)):
         try:
             args = [arg] if arg is not None else []
             await client.start_workflow(wf, *args, id=wid, task_queue=settings.task_queue)
@@ -50,7 +50,12 @@ def reset() -> None:
     except Exception as exc:
         print("lab reset failed:", exc)
     db.q("TRUNCATE mi_event, mi_incident, mi_approval, mi_summary, mi_tool_call, mi_api_call, opsramp_alert, "
-         "mi_warroom_member, mi_warroom_msg, mi_report")
+         "mi_warroom_member, mi_warroom_msg, mi_report, mi_teams_binding, mi_teams_meeting, mi_teams_outbox, mi_transcript")
+    try:
+        import httpx
+        httpx.post(settings.graph_url.rstrip("/").removesuffix("/v1.0") + "/lab/reset", timeout=5)
+    except Exception:
+        pass
     from mi import history
     history.seed_history()
     import redis

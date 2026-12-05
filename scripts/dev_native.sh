@@ -17,6 +17,8 @@ start(){
   : > $RUN/pids
   l mock-servicenow $PY -m uvicorn mi.mocks.servicenow_app:app --port 8100
   l mock-opsramp $PY -m uvicorn mi.mocks.opsramp_app:app --port 8200
+  l mock-solarwinds $PY -m uvicorn mi.mocks.solarwinds_app:app --port 8700
+  l mock-graph $PY -m uvicorn mi.mocks.graph_app:app --port 8600
   l lab-sap $PY -m uvicorn mi.lab.sap_app:app --port 8300
   l lab-sfdc $PY -m uvicorn mi.lab.sfdc_app:app --port 8400
   l api $PY -m uvicorn mi.api.app:app --port 8000

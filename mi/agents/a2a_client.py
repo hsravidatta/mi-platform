@@ -11,21 +11,34 @@ from mi.clients import record_call
 from mi.config import settings
 
 
+def _target(agent_id: str) -> tuple[str, str, float]:
+    from mi.agents import registry as agent_registry
+    a = agent_registry.get(agent_id)
+    if a:
+        if not a["enabled"]:
+            raise RuntimeError(f"agent {agent_id} is disabled in the registry")
+        return a["url"].rstrip("/"), agent_registry.a2a_key(a), float(a["timeout_s"])
+    return settings.agent_urls[agent_id], settings.a2a_api_key, 90.0
+
+
 def card(lob: str) -> dict:
-    r = httpx.get(f"{settings.agent_urls[lob]}/.well-known/agent-card.json", timeout=5)
+    url, _, _ = _target(lob)
+    r = httpx.get(f"{url}/.well-known/agent-card.json", timeout=5)
     r.raise_for_status()
     return r.json()
 
 
-def investigate(lob: str, context: dict, timeout: float = 90) -> dict:
-    url = settings.agent_urls[lob]
+def investigate(lob: str, context: dict, timeout: float | None = None) -> dict:
+    from mi import runtime
+    url, key, t_out = _target(lob)
+    timeout = timeout or t_out
     req = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "message/send",
            "params": {"message": {"role": "user", "messageId": uuid.uuid4().hex, "kind": "message",
                                   "parts": [{"kind": "text", "text": f"Investigate {context.get('number')}"},
                                             {"kind": "data", "data": {"skill": "investigate", **context}}]}}}
     started, status = time.time(), None
     try:
-        r = httpx.post(f"{url}/", json=req, headers={"X-API-Key": settings.a2a_api_key}, timeout=timeout)
+        r = httpx.post(f"{url}/", json=req, headers={"X-API-Key": key}, timeout=timeout, verify=runtime.verify())
         status = r.status_code
         r.raise_for_status()
         body = r.json()

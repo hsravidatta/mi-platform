@@ -63,8 +63,18 @@ def _similar(args: dict) -> dict:
                           "state": p.get("state"), "open_actions": p.get("u_open_actions")} for p in probs]}
 
 
+def _sw():
+    from mi.clients.solarwinds import SolarWinds
+    return SolarWinds()
+
+
 SAP, SF = SapLab, SfdcLab
 TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
+    "solarwinds.nodes": (0, lambda a: {"nodes": _sw().nodes(bool(a.get("only_problems", True)), a.get("name"))},
+                         "SolarWinds: network devices and their status (down, warning, loss, response)"),
+    "solarwinds.interfaces": (0, lambda a: {"interfaces": _sw().interfaces(a.get("node"), a.get("busy_pct"))},
+                              "SolarWinds: interface status and utilisation"),
+    "solarwinds.alerts": (0, lambda a: {"alerts": _sw().alerts()}, "SolarWinds: active alerts"),
     # name: (tier, fn, description)   tier 0 = read-only
     "sn.incident.get": (0, lambda a: _sn().find_one("incident", f"number={a['number']}"), "Read an incident"),
     "sn.change.recent": (0, _recent_changes, "Recent changes on a CI"),
@@ -106,6 +116,8 @@ POLICY: dict[str, list[str]] = {
     "agent-summary": READ,
     "agent-rca": READ,
     "agent-scribe": READ,
+    "agent-network": ["opsramp.alerts", "solarwinds.nodes", "solarwinds.interfaces", "solarwinds.alerts",
+                      "sn.change.recent", "sn.cmdb.relationships"],
     "agent-erp": [t for t in READ if t.split(".")[0] in ("sap", "sfdc", "cpi", "sn", "opsramp", "kb")],
     "agent-network": ["opsramp.alerts", "sn.incident.get", "sn.change.recent", "sn.cmdb.relationships", "kb.search"],
     "agent-security": ["opsramp.alerts", "sn.incident.get", "kb.search"],
@@ -119,7 +131,12 @@ def call(agent: str, tool: str, args: dict | None = None, incident: str | None =
     if tool not in TOOLS:
         raise ToolDenied(f"unknown tool {tool}")
     tier = TOOLS[tool][0]
-    allowed = tool in POLICY.get(agent, []) and (tier == 0 or agent == "svc-executor")
+    from mi.agents import registry as agent_registry
+    policy = POLICY.get(agent)
+    reg = agent_registry.tool_policy(agent)
+    if reg is not None:                      # registered agents: their allow-list in Admin → Agents wins
+        policy = reg
+    allowed = tool in (policy or []) and (tier == 0 or agent == "svc-executor")
     reason = "allow" if allowed else ("write actions are executor-only" if tier else "tool not in agent allow-list")
     started = time.time()
     try:

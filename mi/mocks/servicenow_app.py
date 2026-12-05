@@ -120,9 +120,33 @@ async def update_record(table: str, sys_id: str, request: Request) -> dict:
     row = db.q1("SELECT data FROM snow_record WHERE tbl=%s AND sys_id=%s", (table, sys_id))
     if not row:
         raise HTTPException(404, {"error": {"message": "No Record found"}})
-    rec = _apply_fields(table, row["data"], await request.json(), _user(request))
+    data = await request.json()
+    was = row["data"].get("major_incident_state")
+    rec = _apply_fields(table, row["data"], data, _user(request))
+    if table == "incident" and rec.get("major_incident_state") == "accepted" and was != "accepted":
+        _teams_autocreate(rec)
     _save(table, rec)
     return {"result": rec}
+
+
+def _teams_autocreate(rec: dict) -> None:
+    """Like ServiceNow MIM's Microsoft Teams integration: create the MI's Teams channels and bridge meeting and write
+    the links onto the incident (fields u_teams_warroom_url / u_teams_exec_url / u_teams_meeting_url)."""
+    import os
+
+    import httpx
+    if os.environ.get("SN_TEAMS_AUTOCREATE", "true").lower() != "true":
+        return
+    try:
+        r = httpx.post(os.environ.get("GRAPH_LAB_URL", "http://localhost:8600") + "/lab/provision",
+                       json={"incident": rec.get("number"), "title": rec.get("short_description")}, timeout=5)
+        links = r.json()
+        rec["u_teams_warroom_url"], rec["u_teams_exec_url"] = links["warroom"], links["exec"]
+        rec["u_teams_meeting_url"] = links["meeting"]
+        _journal("incident", rec["sys_id"], "work_notes", "Microsoft Teams channels and bridge meeting created for this "
+                 "major incident.", "teams.integration")
+    except Exception:
+        pass
 
 
 @app.post("/api/sn_chg_rest/change/emergency")

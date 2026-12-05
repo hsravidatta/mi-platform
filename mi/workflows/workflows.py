@@ -38,7 +38,9 @@ class ApprovalWorkflow:
     async def run(self, req: dict) -> dict:
         speed = req.get("speed", 30)
         await workflow.execute_activity("create_approval", req, **SHORT)
-        ladder = [(15 * 60, "primary approver (reminder)"), (30 * 60, "secondary approver"), (60 * 60, "Head of IT Ops")]
+        mins = req.get("ladder") or [15, 30, 60]
+        who = ["primary approver (reminder)", "secondary approver", "Head of IT Ops", "CIO office", "CIO office"]
+        ladder = [(m * 60, who[i]) for i, m in enumerate(mins)]
         for level, (wait_s, who) in enumerate(ladder, start=1):
             try:
                 await workflow.wait_condition(lambda: self.decision is not None, timeout=_scaled(wait_s, speed))
@@ -57,6 +59,8 @@ class MajorIncidentWorkflow:
         self.alerts = 0
         self.itsm: dict = {}
         self.paused = False
+        self.ladder: list = [15, 30, 60]
+        self.wf: dict = {}
         self.manual: dict | None = None
         self.awaiting_manual = False
 
@@ -80,7 +84,7 @@ class MajorIncidentWorkflow:
     @workflow.query
     def state(self) -> dict:
         return {"stage": self.stage, "alerts": self.alerts, "paused": self.paused,
-                "waiting_for_manual_resolution": self.awaiting_manual}
+                "waiting_for_manual_resolution": self.awaiting_manual, "workflow_version": self.wf.get("version")}
 
     async def _stage(self, number: str, stage: str, note: str = "") -> None:
         self.stage = stage
@@ -89,63 +93,85 @@ class MajorIncidentWorkflow:
     async def _approve(self, number: str, speed: float, aid: str, tier: int, title: str, why: str,
                        blast: str = "", rollback: str = "", change: str | None = None, step: dict | None = None) -> dict:
         req = {"id": aid, "incident": number, "workflow_id": f"appr-{aid}", "tier": tier, "title": title, "why": why,
-               "blast_radius": blast, "rollback": rollback, "change_number": change, "step": step or {}, "speed": speed}
+               "blast_radius": blast, "rollback": rollback, "change_number": change, "step": step or {}, "speed": speed,
+               "ladder": self.ladder}
         return await workflow.execute_child_workflow(ApprovalWorkflow.run, req, id=f"appr-{aid}")
 
     @workflow.run
     async def run(self, inp: dict) -> dict:
         number, speed = inp["number"], inp.get("speed", 30)
+        wf = self.wf = await workflow.execute_activity("load_workflow_def", number, **SHORT)
+
+        def step(sid: str) -> dict:
+            return next((x for x in wf.get("steps", []) if x["id"] == sid), {})
+
+        def conf(sid: str, key: str, default):
+            return (step(sid).get("config") or {}).get(key, default)
+
+        def on(sid: str) -> bool:
+            return bool(step(sid)) and step(sid).get("enabled", True)
+
+        self.ladder = conf("declare", "escalation_minutes", [15, 30, 60])
 
         # 1. triage
-        t = await workflow.execute_activity("triage", number, **LONG)
+        t = await workflow.execute_activity("triage", args=[number, wf], **LONG)
         if not t["recommend_mi"]:
             await self._stage(number, "WATCH", "MI criteria not met")
             return {"number": number, "result": "watch"}
 
         # 2. propose and wait for the human decision (MI Cockpit, Teams, ServiceNow MIM Workbench)
         await workflow.execute_activity("propose_mi", args=[number, t["narrative"]], **SHORT)
-        d = await self._approve(number, speed, f"{number}-declare", 2, f"Declare Major Incident {number}",
+        d = await self._approve(number, speed, f"{number}-declare", int(conf("declare", "tier", 2)),
+                                f"Declare Major Incident {number}",
                                 t["narrative"], blast="Mobilises LOB on-call, opens war room, starts comms cadence")
         if d.get("decision") != "approve":
             await workflow.execute_activity("reject_mi", args=[number, d.get("by", "human")], **SHORT)
             return {"number": number, "result": "rejected"}
         await workflow.execute_activity("declare_mi", args=[number, d.get("by", "human")], **SHORT)
         await self._stage(number, "DECLARED")
-        await workflow.execute_activity("open_warroom", args=[number, t["lobs"]], **SHORT)
-        await workflow.execute_activity("summarize", args=[number, True], **LONG)
+        if on("warroom"):
+            await workflow.execute_activity("open_warroom", args=[number, t["lobs"]], **SHORT)
+        if on("summary"):
+            await workflow.execute_activity("summarize", args=[number, True], **LONG)
 
         # 3. investigate: LOB agents (A2A, separate repos) + runbook agent in parallel
         await self._stage(number, "INVESTIGATING", f"engaging {', '.join(t['lobs'])}")
         ctx = {"number": number, "impacted_cis": t["impacted_cis"], "impacted_services": t["impacted_services"],
                "symptoms": t["symptoms"]}
         lob_tasks = [workflow.execute_activity("investigate_lob", args=[lob, ctx], **LONG) for lob in t["lobs"]]
-        rb_task = workflow.execute_activity("run_runbook_agent", args=[number, t["symptoms"]], **LONG)
-        results = await asyncio.gather(*lob_tasks, rb_task)
-        findings, rb = list(results[:-1]), results[-1]
+        if conf("investigate", "runbook", True):
+            rb_task = workflow.execute_activity("run_runbook_agent", args=[number, t["symptoms"]], **LONG)
+            results = await asyncio.gather(*lob_tasks, rb_task)
+            findings, rb = list(results[:-1]), results[-1]
+        else:
+            findings = list(await asyncio.gather(*lob_tasks))
+            rb = {"applies": False, "runbook_id": None, "diagnosis": "Runbook agent disabled in the workflow",
+                  "remediation": [], "confidence": 0.0}
         merged = await workflow.execute_activity("commander_merge", args=[number, findings, rb], **SHORT)
-        await workflow.execute_activity("summarize", args=[number, True], **LONG)
+        if on("summary"):
+            await workflow.execute_activity("summarize", args=[number, True], **LONG)
 
         # 4. remediate step by step: approval per tier, emergency change for tier 3, executor only after approval
         if merged["remediation"]:
             await self._stage(number, "MITIGATING", f"runbook {merged['runbook']}")
-        for step in merged["remediation"]:
+        for rstep in merged["remediation"]:
             await workflow.wait_condition(lambda: not self.paused)
-            aid = f"{number}-{step['id']}"
+            aid = f"{number}-{rstep['id']}"
             approval_id = None
-            if step["tier"] >= 2:
+            if rstep["tier"] >= 2:
                 change = None
-                if step["tier"] >= 3:
-                    change = await workflow.execute_activity("create_emergency_change", args=[number, step], **SHORT)
-                d = await self._approve(number, speed, aid, step["tier"], step["name"],
+                if rstep["tier"] >= 3 and conf("remediate", "tier3_emergency_change", True):
+                    change = await workflow.execute_activity("create_emergency_change", args=[number, rstep], **SHORT)
+                d = await self._approve(number, speed, aid, rstep["tier"], rstep["name"],
                                         f"{merged['hypothesis']} (confidence {merged['confidence']})",
-                                        blast="SAP background processing for billing", rollback=str(step.get("rollback", "")),
-                                        change=change, step=step)
+                                        blast="SAP background processing for billing", rollback=str(rstep.get("rollback", "")),
+                                        change=change, step=rstep)
                 if d.get("decision") != "approve":
                     await workflow.execute_activity("record_event", args=[number, "mi-commander", "step_skipped",
-                                                                          f"{step['id']} rejected; continuing with next step"], **SHORT)
+                                                                          f"{rstep['id']} rejected; continuing with next step"], **SHORT)
                     continue
                 approval_id = aid
-            await workflow.execute_activity("execute_step", args=[number, step, approval_id], **SHORT)
+            await workflow.execute_activity("execute_step", args=[number, rstep, approval_id], **SHORT)
             await workflow.sleep(timedelta(seconds=3))
 
         # 4b. no runbook matched: engineers remediate in the war room; the MIM manager marks it resolved
@@ -175,12 +201,15 @@ class MajorIncidentWorkflow:
                     break
                 await workflow.sleep(timedelta(seconds=6))
             await self._stage(number, "MONITORING")
-            await workflow.execute_activity("summarize", args=[number, False], **LONG)
-            await workflow.sleep(_scaled(10 * 60, speed))
+            if on("summary"):
+                await workflow.execute_activity("summarize", args=[number, False], **LONG)
+            await workflow.sleep(_scaled(int(conf("monitor", "monitor_minutes", 10)) * 60, speed))
         await workflow.execute_activity("resolve", args=[number, cause], **SHORT)
         await self._stage(number, "RESOLVED")
-        await workflow.execute_activity("summarize", args=[number, True], **LONG)
-        await workflow.execute_activity("rca_report", number, **LONG)
+        if on("summary"):
+            await workflow.execute_activity("summarize", args=[number, True], **LONG)
+        if on("rca"):
+            await workflow.execute_activity("rca_report", number, **LONG)
         return {"number": number, "result": "resolved", "cause": cause}
 
 
@@ -220,4 +249,17 @@ class HealthCheckWorkflow:
         workflow.continue_as_new()
 
 
-ALL = [HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]
+@workflow.defn(name="TeamsSyncWorkflow")
+class TeamsSyncWorkflow:
+    """Every 10 s: channel bindings from ServiceNow, send the Teams outbox, read channels and transcripts."""
+
+    @workflow.run
+    async def run(self) -> None:
+        for _ in range(500):
+            await workflow.execute_activity("teams_sync", start_to_close_timeout=timedelta(minutes=2),
+                                            retry_policy=RetryPolicy(maximum_attempts=1))
+            await workflow.sleep(timedelta(seconds=10))
+        workflow.continue_as_new()
+
+
+ALL = [TeamsSyncWorkflow, HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]

@@ -57,6 +57,13 @@ def _sign_in(request: Request, ident: dict) -> None:
                 actor_type="human")
 
 
+def _signin_scopes() -> str:
+    from mi import m365
+    if settings.m365_scopes_at_signin and m365.mode() == "live":
+        return " ".join(m365.scopes())          # one sign-in also connects Teams (needs consent for these)
+    return "openid profile email"
+
+
 @router.get("/auth/entra/login")
 def entra_login(request: Request, next: str = "/"):
     if not (settings.auth_entra_enabled and settings.entra_tenant_id and settings.entra_client_id):
@@ -67,7 +74,7 @@ def entra_login(request: Request, next: str = "/"):
     request.session["entra"] = {"state": state, "nonce": nonce, "verifier": verifier,
                                 "next": next if next.startswith("/") else "/"}
     q = {"client_id": settings.entra_client_id, "response_type": "code", "redirect_uri": _redirect_uri(),
-         "response_mode": "query", "scope": "openid profile email", "state": state, "nonce": nonce,
+         "response_mode": "query", "scope": _signin_scopes(), "state": state, "nonce": nonce,
          "code_challenge": challenge, "code_challenge_method": "S256"}
     return RedirectResponse(f"{_authority()}/oauth2/v2.0/authorize?{urlencode(q)}", 303)
 
@@ -82,9 +89,10 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
     from mi import runtime
     async with httpx.AsyncClient(timeout=15, verify=runtime.verify()) as c:
         r = await c.post(f"{_authority()}/oauth2/v2.0/token", data={
-            "client_id": settings.entra_client_id, "client_secret": settings.entra_client_secret,
+            "client_id": settings.entra_client_id,
+            **({"client_secret": settings.entra_client_secret} if settings.entra_client_secret else {}),
             "grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
-            "code_verifier": pending["verifier"], "scope": "openid profile email"})
+            "code_verifier": pending["verifier"], "scope": _signin_scopes()})
     if r.status_code != 200:
         log.warning("Entra token exchange failed: %s %s", r.status_code, r.text[:300])
         return RedirectResponse("/login?err=Entra+ID+token+exchange+failed", 303)
@@ -99,6 +107,13 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
     if not ident:
         return RedirectResponse("/login?err=Your+Entra+account+has+no+MI+Cockpit+role", 303)
     _sign_in(request, ident)
+    tok = r.json()
+    if tok.get("refresh_token") and "ChannelMessage.Send" in tok.get("scope", ""):
+        try:                                       # same token, kept for Teams (delegated Graph)
+            from mi import m365
+            m365.store_tokens(ident["name"], tok, "sign-in")
+        except Exception as exc:
+            log.warning("could not keep Teams token from sign-in: %s", exc)
     return RedirectResponse(pending["next"], 303)
 
 

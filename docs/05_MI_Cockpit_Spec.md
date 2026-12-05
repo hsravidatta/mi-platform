@@ -19,13 +19,14 @@ inside the MI, not across the top of the app.
 |---|---|---|
 | `#/` | **Dashboard** | KPIs (running MIs, **waiting on you**, agents healthy/busy, landscape issues, median time to restore, median detect → declare); a card per running MI (stage bar, *Needs you* / *Waiting on people* / *Agents working* banner, inline Approve, war-room and linked counts, hypothesis); agent fleet; landscape health by family; MI trend (12 weeks); recently resolved with reports |
 | `#/mis` | Incidents | All running MIs as cards + every incident the platform tracks (MI, watched P2, child) |
-| `#/mi/<INC>[/<tab>]` | **MI workspace** | Stage stepper with times; now/next banner; approval cards (why, blast radius, rollback, change, domain, who can decide); tabs: Overview · **War room** · Timeline (filters) · Investigation (LOB verdicts, runbook diagnostics) · Actions & approvals · Summary (versions, what changed) · RCA report |
+| `#/mi/<INC>[/<tab>]` | **MI workspace** | Stage stepper with times; now/next banner; approval cards (why, blast radius, rollback, change, domain, who can decide); **left menu**: *Incident* — Overview · War room · **Teams channels** (bindings, Connect Microsoft 365, sync, test post, transcript upload) · Timeline; *Agents* — Investigation · **Workflow run** (why each agent was called, A2A calls, tool calls) · Actions & approvals; *Communications* — Summary · RCA report |
 | `#/approvals` | Approvals | Pending approvals grouped by MI, with decide buttons only where your role allows; decided history |
 | `#/landscape` | **Landscape** | 42 SAP systems, 7 Salesforce orgs, 6 integrations: status counts, filters (family, environment, status, search, *my team's systems*), tiles outlined red when in a running MI, detail drawer (metrics, owner, CI, host) |
-| `#/agents` | **Agents** | 6 platform + 4 LOB agents: health (live A2A card probe / Temporal pollers), busy/idle and on which MI, owner, autonomy, protocol, version, tool calls and denials (24 h), last action |
+| `#/agents[/<id>]` | **Agents** | Left menu of platform and registered investigating agents; per agent: what it does, when it is called, tools it may use, whether it is in the active workflow, health, busy/idle, version, tool calls (24 h), last action |
+| `#/workflow` | **Workflow** | The MI workflow left to right with active agents; version history; **Edit** for admins and `workflow_admin` (docs/14 §4) |
 | `#/history` | History & reports | Searchable resolved MIs (16 synthetic historical + live), duration, root cause, report link |
 | `#/governance` | Governance | Tool-call ledger (allowed/denied, tier) and outbound API calls (real paths) |
-| `#/admin/<tab>` | **Admin** (admin flag only) | Connections + Test connection, Health (history, diagnose), Sign-in (Entra ID + role mapping), Users, Roles, Network (proxy/CA), Audit log. See docs/12 §9 |
+| `#/admin/<tab>[/<sub>]` | **Admin** (admin flag only) | Left menu: Connections (one page each: ServiceNow, OpsRamp, SolarWinds, Microsoft Teams, LiteLLM, Salesforce, General), Integration health, Sign-in (SSO), Users, Roles, Agent registry, Network, Audit log. See docs/12 §9 |
 | `/reports/<INC>` | RCA report | Printable post-incident report drafted by the RCA agent |
 | `/approvals/<ID>` | Approval deep link | One-click decision page used from Teams cards |
 

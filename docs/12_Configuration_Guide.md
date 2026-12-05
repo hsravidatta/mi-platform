@@ -17,7 +17,10 @@ the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it ne
 | 1 | ServiceNow developer instance (PDI) URL, user, password | `.env`: `ITSM_ADAPTER`, `SNOW_*` | No (you own the PDI) | Real ServiceNow instead of the emulator |
 | 2 | Fields `u_external_id`, `u_open_actions` on the PDI | ServiceNow Studio / Dictionary | No (PDI admin is you) | Idempotent seeding, problem actions |
 | 3 | Teams team + 2 channels: *MI War Room*, *MI Exec Updates* | Teams | No (you can create teams/channels) | Cards, war-room capture |
-| 4 | 2 Workflows webhook URLs | `.env`: `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | No | MI cards, exec updates, RCA link in Teams |
+| 3a | **Teams via Microsoft 365 (recommended):** redirect URI `/auth/m365/callback`, delegated Graph permissions, `M365_MODE=live` | Entra app registration + Admin ▸ Teams | Posting: no. Reading channel messages / transcripts: **admin consent** | Per-MI war-room and exec channels, reading replies and transcripts (docs/14 §1) |
+| 3b | ServiceNow fields `u_teams_warroom_url`, `u_teams_exec_url`, `u_teams_meeting_url` | ServiceNow Dictionary | No (PDI) | Auto-binding each MI to its channels |
+| 4 | *Fallback:* 2 Workflows webhook URLs, trigger *Who can trigger* = **Anyone** | Admin ▸ Teams or `.env`: `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | No | Cards when no M365 token is connected |
+| 4a | SolarWinds Orion URL + read-only account | Admin ▸ SolarWinds or `.env`: `SOLARWINDS_URL`, `SOLARWINDS_USER`, `SOLARWINDS_PASSWORD` | No (Orion read-only account) | Network device health (docs/14 §2) |
 | 5 | Outgoing webhook "MI" + its security token | `.env`: `TEAMS_OUTGOING_HMAC`, `TEAMS_APPROVERS`, `PUBLIC_BASE_URL` | No (team owner), if your tenant allows outgoing webhooks | `@MI` commands and war-room capture from Teams |
 | 6 | Public HTTPS URL for the outgoing webhook | tunnel or reverse proxy with a trusted certificate | Depends on your network | Teams → MI platform calls |
 | 7 | On-call roster | `knowledge/oncall/roster.yaml` | No | Who is invited to each war room |
@@ -73,6 +76,14 @@ either create the few relationships by hand (*CI Relationship Editor*) or wait f
 
 ## 2. Teams: cards, exec channel and the war room
 
+> **New in 0.9:** the recommended path is Teams per MI with each MIM manager's Microsoft 365 (delegated) token.
+> ServiceNow puts each MI's channel links in the incident record, the Cockpit binds them, and agents post and read
+> through Microsoft Graph. That design, its permissions and the app registration are in **docs/14 §1**. What follows
+> (Workflows webhooks, outgoing webhook) still works as a **fallback**.
+>
+> **Webhook returns 302 or 401?** The Workflows trigger is set to a *Who can trigger the flow* option that needs a
+> Microsoft sign-in token. Set it to **Anyone** (the signature in the URL is the authentication), or use the M365 path.
+
 Nothing here needs a Teams admin, provided your tenant allows Workflows and outgoing webhooks for team owners.
 
 ### 2.1 Channels
@@ -81,7 +92,8 @@ Create (or reuse) a team, for example *Major Incidents*, with two standard (not 
 
 ### 2.2 Cards into the channels (Workflows)
 In each channel: **… → Workflows → "Post to a channel when a webhook request is received"** → name it → copy the
-URL. Put the two URLs in `.env`:
+URL. In the trigger, set **Who can trigger the flow = Anyone**; otherwise every POST is redirected to sign-in (302).
+Put the two URLs in Admin ▸ Teams (fallback URLs) or in `.env`:
 ```ini
 TEAMS_WORKFLOW_URL_WARROOM=https://prod-…logic.azure.com/…   # MI declared + "Join war room", resolved
 TEAMS_WORKFLOW_URL_EXEC=https://prod-…logic.azure.com/…      # exec summaries, RCA ready
@@ -242,15 +254,26 @@ UPN, groups and app roles and see the person and role the mapping produces. Keep
 
 ## 9. Admin pages: what is where
 
-| Tab | What you do there | Applies |
-|---|---|---|
-| Connections | ServiceNow (mode mock/pdi, URL, user, password, timeout), OpsRamp, LiteLLM (mode, URL, key, model aliases), Teams (Workflows URLs, outgoing token, name → login map, **Send test card**), Salesforce Trust key, public base URL, demo speed. **Test connection** runs a step-by-step diagnosis with the values in the form, before you save | within ~10 s |
-| Health | Status of every integration, last 30 checks, latency, *Diagnose*, *Run all checks now*; interval, failures-before-alert, Teams alerts | next check |
-| Sign-in (SSO) | Entra ID on/off, tenant/client/secret, simulator, default role, allow unlisted users, app role → role and group → role tables | immediately |
-| Users | Add, edit (name, team, UPN, role), admin flag, enable/disable, set/remove local password, delete | next click |
-| Roles | Per role: highest tier it approves, domains, capabilities (declare, pause, resolve, war room, demo controls); add custom roles | next click |
-| Network | HTTPS/HTTP proxy, no-proxy list, TLS verification, extra CA certificates (PEM) | within ~10 s |
-| Audit log | Who changed which setting, user or role, and every connection test | — |
+Admin has a **left-hand menu**; each integration has its own page with its settings, *Test connection* and live
+health underneath.
+
+| Menu | Page | What you do there | Applies |
+|---|---|---|---|
+| Connections | ServiceNow | mode mock/pdi, URL, user, password, timeout | within ~10 s |
+| | OpsRamp | URL, client, secret | within ~10 s |
+| | **SolarWinds** | Orion URL, read-only user, password (docs/14 §2) | within ~10 s |
+| | **Microsoft Teams** | integration `live`/`emulator`/`off`, read messages/transcripts, ask at sign-in, ServiceNow field names, default channels, fallback Workflows URLs, outgoing token, name → login map, **Send test card** | within ~10 s |
+| | LiteLLM (models) | mode, URL, key, model aliases | within ~10 s |
+| | Salesforce + lab | Trust key, lab URLs | within ~10 s |
+| | General | public base URL, demo speed | within ~10 s |
+| Monitoring | Integration health | status of every integration, last 30 checks, latency, *Diagnose*, *Run all checks now*, interval, alerts | next check |
+| Access | Sign-in (SSO) | Entra ID on/off, tenant/client/secret, simulator, default role, mappings | immediately |
+| | Users | add, edit, admin flag, enable/disable, local password, delete | next click |
+| | Roles | tier, domains, capabilities (declare, pause, resolve, war room, demo, **workflow_admin**) | next click |
+| Agents | **Agent registry** | register (from the agent card), edit triggers/tools, test, rotate keys, enable/disable, delete (docs/14 §3) | next MI |
+| Platform | Network | proxy, no-proxy, TLS verification, extra CAs | within ~10 s |
+| | Audit log | settings, users, roles, agents, workflow versions, connection tests | — |
+| Elsewhere | Workflow editor | top nav ▸ **Workflow** (docs/14 §4) | next MI |
 
 Notes:
 - Secrets are encrypted with a key derived from `SESSION_SECRET` (or `SETTINGS_KEY` if set). If you change that

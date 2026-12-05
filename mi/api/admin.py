@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from mi import access, db, health, runtime
 
 router = APIRouter()
-CAPS = ["declare", "pause", "resolve", "warroom_post", "presenter"]
+CAPS = ["declare", "pause", "resolve", "warroom_post", "presenter", "workflow_admin"]
 DOMAINS = ["mi", "application", "infrastructure", "network", "security"]
 
 

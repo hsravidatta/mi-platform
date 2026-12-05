@@ -14,6 +14,10 @@ x-core: &core
     TEMPORAL_HOST: temporal:7233
     OPSRAMP_BASE_URL: ${OPSRAMP_BASE_URL:-http://mock-opsramp:8200}
     SNOW_INSTANCE_URL: ${SNOW_INSTANCE_URL:-http://mock-servicenow:8100}
+    SOLARWINDS_URL: ${SOLARWINDS_URL:-http://mock-solarwinds:8700}
+    GRAPH_URL: ${GRAPH_URL:-http://mock-graph:8600/v1.0}
+    GRAPH_LAB_URL: http://mock-graph:8600
+    ENTRA_AUTHORITY: ${ENTRA_AUTHORITY:-}
     LAB_SAP_URL: http://lab-sap:8300
     LAB_SFDC_URL: http://lab-sfdc:8400
     MI_API_URL: http://api:8000
@@ -69,6 +73,19 @@ services:
     <<: *core
     command: ["uvicorn", "mi.mocks.opsramp_app:app", "--host", "0.0.0.0", "--port", "8200"]
     ports: ["8200:8200"]
+
+  mock-solarwinds:
+    <<: *core
+    command: ["uvicorn", "mi.mocks.solarwinds_app:app", "--host", "0.0.0.0", "--port", "8700"]
+    ports: ["8700:8700"]
+
+  mock-graph:                                        # Microsoft Graph + sign-in emulator (Teams channels, transcripts)
+    <<: *core
+    command: ["uvicorn", "mi.mocks.graph_app:app", "--host", "0.0.0.0", "--port", "8600"]
+    ports: ["8600:8600"]
+    environment:
+      GRAPH_PUBLIC_URL: ${GRAPH_PUBLIC_URL:-http://localhost:8600}
+      PG_DSN: postgresql://mi:mi@postgres:5432/mi
 
   # ---------------------------------------------------------------- lab (same host)
   lab-sap:

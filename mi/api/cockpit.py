@@ -26,6 +26,20 @@ INTERNAL = [
     ("agent-rca", "RCA agent", "Drafts the RCA/PIR report and raises the ServiceNow problem at resolution", "read-only + problem record", "worker"),
     ("svc-executor", "Executor", "The only component that writes: runs approved remediation steps", "write, approval-gated", "worker"),
 ]
+FUNCTIONS = {
+    "mi-commander": ["Single point of contact for every MI", "Triage: impact from CMDB, correlated alerts, similar past MIs",
+                     "Selects investigating agents from the registry by their triggers", "Proposes and runs the MI "
+                     "lifecycle in the editable workflow", "Merges findings into one hypothesis and remediation plan"],
+    "agent-runbook": ["Finds the runbook that covers the incident's CIs", "Runs its read-only diagnostics",
+                      "Proposes tiered remediation steps and verification checks"],
+    "agent-summary": ["Versioned MI summary at each stage", "Exec update to Teams and ServiceNow work note",
+                      "Includes war-room decisions and customer-impact notes"],
+    "agent-scribe": ["Reads war-room messages (Cockpit, Teams channel, meeting transcripts)",
+                     "Tags decisions, actions, customer impact, hypotheses", "Answers @mi questions"],
+    "agent-rca": ["Drafts the RCA / PIR report at resolution", "Five whys, contributing factors, timeline, preventive actions",
+                  "Raises the ServiceNow problem record"],
+    "svc-executor": ["Runs approved remediation steps only", "Checks approval ID, tier and domain before each write"],
+}
 LOB_META = {"erp": ("ERP agent (SAP + Salesforce)", "ERP-SAP-Basis"), "network": ("Network agent", "Network-Ops"),
             "security": ("Security agent", "SecOps"), "cloud": ("Cloud agent", "Cloud-Platform")}
 
@@ -138,7 +152,11 @@ async def _pollers() -> dict:
 async def agents() -> dict:
     if _fleet_cache["v"] and time.time() - _fleet_cache["t"] < 8:
         return _fleet_cache["v"]
-    probes = await asyncio.gather(*[_probe(lob, url) for lob, url in settings.agent_urls.items()], _pollers())
+    from mi import workflowdef
+    from mi.agents import registry as agent_registry
+    regs = agent_registry.agents()
+    wf = workflowdef.active()
+    probes = await asyncio.gather(*[_probe(a["id"], a["url"].rstrip("/")) for a in regs], _pollers())
     pollers = probes[-1]
     stats = {r["actor"]: r for r in db.q(
         "SELECT actor, count(*) FILTER (WHERE ts > now() - interval '24 hours') AS events_24h, max(ts) AS last_ts, "
@@ -162,17 +180,23 @@ async def agents() -> dict:
     for aid, name, role, autonomy, runs in INTERNAL:
         health = "up" if (runs == "api" or worker_up) else "down"
         fleet.append({"id": aid, "name": name, "kind": "platform", "owner": "MI platform team", "role": role,
+                      "functions": FUNCTIONS.get(aid, []), "in_workflow": True, "enabled": True, "hosting": "platform",
                       "autonomy": autonomy, "runs_in": runs, "health": health, "protocol": "in-process",
                       "version": "0.2.0", **activity(aid)})
-    for (lob, url), p in zip(settings.agent_urls.items(), probes[:-1]):
-        name, owner = LOB_META.get(lob, (lob, lob))
-        card = p.get("card") or {}
-        fleet.append({"id": f"agent-{lob}", "name": card.get("name") or name, "kind": "LOB (A2A)", "owner": owner,
-                      "role": card.get("description") or "", "autonomy": "read-only", "runs_in": f"own repo mi-agent-{lob}",
-                      "health": p["health"], "latency_ms": p["latency_ms"], "endpoint": url, "protocol": "A2A JSON-RPC",
-                      "version": card.get("version"), "skills": [s.get("name") for s in card.get("skills", [])],
-                      **activity(f"agent-{lob}")})
-    v = {"agents": fleet, "workers": pollers, "total": len(fleet), "up": sum(1 for a in fleet if a["health"] == "up"),
+    for a, p in zip(regs, probes[:-1]):
+        card = p.get("card") or a.get("card") or {}
+        in_wf = a["enabled"] and workflowdef.agent_enabled(wf, a["id"])
+        fleet.append({"id": f"agent-{a['id']}", "name": a["name"] or card.get("name"), "kind": "LOB (A2A)",
+                      "owner": a["owner"], "role": a["description"] or card.get("description") or "",
+                      "functions": a["functions"], "autonomy": "read-only",
+                      "runs_in": f"repo {a['repo']}" if a["hosting"] == "platform-repo" else "external (registered)",
+                      "hosting": a["hosting"], "enabled": a["enabled"], "in_workflow": in_wf,
+                      "health": p["health"] if a["enabled"] else "disabled", "latency_ms": p["latency_ms"],
+                      "endpoint": a["url"].rstrip("/"), "protocol": "A2A JSON-RPC", "version": card.get("version"),
+                      "skills": [s.get("name") for s in card.get("skills", [])], "triggers": a["triggers"],
+                      "tools": a["tools"], **activity(f"agent-{a['id']}")})
+    v = {"agents": fleet, "workers": pollers, "workflow_version": wf["version"],
+         "total": sum(1 for a in fleet if a["health"] != "disabled"), "up": sum(1 for a in fleet if a["health"] == "up"),
          "busy": sum(1 for a in fleet if a["status"] == "busy")}
     _fleet_cache.update(t=time.time(), v=v)
     return v

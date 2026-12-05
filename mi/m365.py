@@ -1,0 +1,643 @@
+"""Microsoft 365 / Teams for Major Incidents, using the MIM manager's own delegated Entra ID token (Microsoft Graph).
+
+- Connect: a person connects their M365 account (OAuth code + PKCE, same Entra app as sign-in; or the emulator).
+  Their refresh token is stored encrypted; the platform acts on their behalf (delegated permissions only).
+- Per-MI channels: war room + exec channel (and the bridge meeting) come from ServiceNow fields (ServiceNow creates
+  the Teams channel for the MI) or are set in the MI workspace (paste a link or pick from the person's teams).
+- Out: agent updates → war-room channel, summaries / RCA → exec channel (ChannelMessage.Send), via an outbox so a
+  Graph outage never blocks the MI. Fallback: Workflows webhook, then Cockpit only.
+- In: new channel messages → war room (ChannelMessage.Read.All, admin consent), meeting transcripts →
+  war room (OnlineMeetingTranscript.Read.All, admin consent). Uploaded transcript files work without any consent.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import hashlib
+import html
+import logging
+import re
+import secrets
+import time
+import urllib.parse
+from typing import Any
+
+import httpx
+
+from mi import db, events, runtime
+from mi.config import settings
+
+log = logging.getLogger("mi.m365")
+
+SQL = """
+CREATE TABLE IF NOT EXISTS mi_m365_token (
+  login TEXT PRIMARY KEY,
+  upn TEXT,
+  display TEXT,
+  access_token TEXT,           -- encrypted
+  refresh_token TEXT,          -- encrypted
+  expires_at TIMESTAMPTZ,
+  scopes TEXT,
+  source TEXT,                 -- connect | sign-in | emulator
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_error TEXT
+);
+CREATE TABLE IF NOT EXISTS mi_teams_binding (
+  incident TEXT NOT NULL,
+  purpose TEXT NOT NULL,       -- warroom | exec
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  team_name TEXT,
+  channel_name TEXT,
+  web_url TEXT,
+  source TEXT NOT NULL,        -- servicenow | manual | default
+  bound_by TEXT,
+  poster_login TEXT,
+  bound_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  read_since TIMESTAMPTZ,
+  read_error TEXT,
+  PRIMARY KEY (incident, purpose)
+);
+CREATE TABLE IF NOT EXISTS mi_teams_meeting (
+  incident TEXT PRIMARY KEY,
+  join_url TEXT NOT NULL,
+  meeting_id TEXT,
+  source TEXT,
+  seen_transcripts JSONB NOT NULL DEFAULT '[]',
+  last_error TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mi_teams_outbox (
+  id BIGSERIAL PRIMARY KEY,
+  incident TEXT,
+  purpose TEXT NOT NULL,
+  html TEXT NOT NULL,
+  card JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at TIMESTAMPTZ,
+  via TEXT,
+  message_id TEXT,
+  attempts INT NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS mi_teams_outbox_pending ON mi_teams_outbox (sent_at) WHERE sent_at IS NULL;
+CREATE TABLE IF NOT EXISTS mi_transcript (
+  id BIGSERIAL PRIMARY KEY,
+  incident TEXT NOT NULL,
+  source TEXT NOT NULL,        -- graph | upload
+  name TEXT,
+  content TEXT NOT NULL,
+  lines INT,
+  added_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+"""
+
+BASE_SCOPES = ["openid", "profile", "email", "offline_access", "User.Read", "Team.ReadBasic.All",
+               "Channel.ReadBasic.All", "ChannelMessage.Send", "OnlineMeetings.Read"]
+READ_SCOPE = "ChannelMessage.Read.All"
+TRANSCRIPT_SCOPE = "OnlineMeetingTranscript.Read.All"
+
+
+def init() -> None:
+    db.q(SQL)
+
+
+# ------------------------------------------------------------------ endpoints and scopes
+def mode() -> str:
+    return getattr(settings, "m365_mode", "emulator")
+
+
+def graph_url() -> str:
+    return settings.graph_url.rstrip("/") if mode() == "emulator" else "https://graph.microsoft.com/v1.0"
+
+
+def authority() -> str:
+    if mode() == "emulator":
+        return settings.graph_url.rstrip("/").removesuffix("/v1.0")
+    return f"https://login.microsoftonline.com/{settings.entra_tenant_id or 'organizations'}"
+
+
+def scopes() -> list[str]:
+    s = list(BASE_SCOPES)
+    if getattr(settings, "m365_read_messages", False):
+        s.append(READ_SCOPE)
+    if getattr(settings, "m365_read_transcripts", False):
+        s.append(TRANSCRIPT_SCOPE)
+    return s
+
+
+def redirect_uri() -> str:
+    return settings.public_base_url.rstrip("/") + "/auth/m365/callback"
+
+
+def _client(**kw) -> httpx.Client:
+    return httpx.Client(timeout=kw.pop("timeout", 20), verify=runtime.verify(), trust_env=True, **kw)
+
+
+# ------------------------------------------------------------------ connect (OAuth code + PKCE)
+def _secret() -> dict:
+    """A client secret only if one is configured: a public-client registration (PKCE, no secret) must not send one."""
+    return {"client_secret": settings.entra_client_secret} if settings.entra_client_secret else {}
+
+
+def authorize_url(session: dict, login_hint: str = "", nxt: str = "/") -> str:
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    session["m365"] = {"state": state, "verifier": verifier, "next": nxt if nxt.startswith("/") else "/"}
+    q = {"client_id": settings.entra_client_id, "response_type": "code", "redirect_uri": redirect_uri(),
+         "response_mode": "query", "scope": " ".join(scopes()), "state": state, "code_challenge": challenge,
+         "code_challenge_method": "S256", "prompt": "select_account"}
+    if login_hint:
+        q["login_hint"] = login_hint
+    return f"{authority()}/oauth2/v2.0/authorize?{urllib.parse.urlencode(q)}"
+
+
+def exchange_code(code: str, verifier: str) -> dict:
+    with _client() as c:
+        r = c.post(f"{authority()}/oauth2/v2.0/token", data={
+            "client_id": settings.entra_client_id, **_secret(),
+            "grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri(),
+            "code_verifier": verifier, "scope": " ".join(scopes())})
+    if r.status_code != 200:
+        raise RuntimeError(_aad_error(r))
+    return r.json()
+
+
+def emulator_token(upn: str, consent: list[str]) -> dict:
+    with _client() as c:
+        r = c.post(f"{authority()}/oauth2/v2.0/token", data={"grant_type": "urn:emulator", "upn": upn,
+                                                            "scope": " ".join(scopes()), "consent": " ".join(consent)})
+    r.raise_for_status()
+    return r.json()
+
+
+def _aad_error(r) -> str:
+    try:
+        e = r.json()
+        code = (e.get("error_codes") or [None])[0]
+        hint = {65001: "consent missing: an admin must grant consent for the requested permissions",
+                700016: "app not found in tenant", 7000215: "client secret wrong", 7000222: "client secret expired",
+                90094: "admin approval required for these permissions"}.get(code, "")
+        return f"AADSTS{code}: {hint or e.get('error_description', '')[:240]}"
+    except Exception:
+        return f"HTTP {r.status_code}: {r.text[:200]}"
+
+
+def store_tokens(login: str, tok: dict, source: str) -> dict:
+    me = graph_get(None, "/me", access_token=tok["access_token"])
+    exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(tok.get("expires_in", 3600)) - 60)
+    db.q("INSERT INTO mi_m365_token (login, upn, display, access_token, refresh_token, expires_at, scopes, source, "
+         "connected_at, last_error) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),NULL) ON CONFLICT (login) DO UPDATE SET "
+         "upn=EXCLUDED.upn, display=EXCLUDED.display, access_token=EXCLUDED.access_token, "
+         "refresh_token=COALESCE(EXCLUDED.refresh_token, mi_m365_token.refresh_token), expires_at=EXCLUDED.expires_at, "
+         "scopes=EXCLUDED.scopes, source=EXCLUDED.source, connected_at=now(), last_error=NULL",
+         (login, me.get("userPrincipalName"), me.get("displayName"), runtime.encrypt(tok["access_token"]),
+          runtime.encrypt(tok["refresh_token"]) if tok.get("refresh_token") else None, exp, tok.get("scope", ""), source))
+    events.emit(None, login, "m365_connected", f"{me.get('displayName')} connected Microsoft 365 ({source})",
+                actor_type="human")
+    return me
+
+
+def disconnect(login: str) -> None:
+    db.q("DELETE FROM mi_m365_token WHERE login=%s", (login,))
+
+
+def status(login: str) -> dict:
+    r = db.q1("SELECT login, upn, display, expires_at, scopes, source, connected_at, last_error FROM mi_m365_token "
+              "WHERE login=%s", (login,))
+    if not r:
+        return {"connected": False, "mode": mode()}
+    sc = set((r["scopes"] or "").split())
+    return {"connected": True, "mode": mode(), **r, "can_send": "ChannelMessage.Send" in sc,
+            "can_read": READ_SCOPE in sc, "can_transcripts": TRANSCRIPT_SCOPE in sc}
+
+
+def access_token(login: str) -> str:
+    r = db.q1("SELECT * FROM mi_m365_token WHERE login=%s", (login,))
+    if not r:
+        raise RuntimeError(f"{login} has not connected Microsoft 365")
+    if r["expires_at"] and r["expires_at"] > dt.datetime.now(dt.timezone.utc) and r["access_token"]:
+        return runtime.decrypt(r["access_token"])
+    if not r["refresh_token"]:
+        raise RuntimeError(f"{login}'s Microsoft 365 session expired: connect again")
+    data = {"grant_type": "refresh_token", "refresh_token": runtime.decrypt(r["refresh_token"]),
+            "scope": r["scopes"] or " ".join(scopes())}
+    if mode() != "emulator":
+        data.update(client_id=settings.entra_client_id, **_secret())
+    with _client() as c:
+        resp = c.post(f"{authority()}/oauth2/v2.0/token", data=data)
+    if resp.status_code != 200:
+        err = _aad_error(resp)
+        db.q("UPDATE mi_m365_token SET last_error=%s WHERE login=%s", (err, login))
+        raise RuntimeError(f"token refresh failed for {login}: {err}")
+    tok = resp.json()
+    exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(tok.get("expires_in", 3600)) - 60)
+    db.q("UPDATE mi_m365_token SET access_token=%s, refresh_token=COALESCE(%s, refresh_token), expires_at=%s, "
+         "scopes=COALESCE(NULLIF(%s,''), scopes), last_error=NULL WHERE login=%s",
+         (runtime.encrypt(tok["access_token"]), runtime.encrypt(tok["refresh_token"]) if tok.get("refresh_token") else None,
+          exp, tok.get("scope", ""), login))
+    return tok["access_token"]
+
+
+# ------------------------------------------------------------------ Graph calls
+class GraphError(RuntimeError):
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+
+
+def _graph(method: str, login: str | None, path: str, access_token: str | None = None, **kw) -> Any:
+    tok = access_token or globals()["access_token"](login)
+    url = path if path.startswith("http") else graph_url() + path
+    with _client() as c:
+        r = c.request(method, url, headers={"Authorization": f"Bearer {tok}"}, **kw)
+    if r.status_code >= 400:
+        try:
+            msg = r.json().get("error", {}).get("message", r.text[:200])
+        except Exception:
+            msg = r.text[:200]
+        hint = " (admin consent for this permission is needed)" if r.status_code == 403 and "scope" in msg.lower() else ""
+        raise GraphError(r.status_code, f"Graph {method} {path.split('?')[0]}: HTTP {r.status_code} {msg}{hint}")
+    ctype = r.headers.get("content-type", "")
+    return r.json() if "json" in ctype else r.text
+
+
+def graph_get(login: str | None, path: str, **kw) -> Any:
+    return _graph("GET", login, path, **kw)
+
+
+def joined_teams(login: str) -> list[dict]:
+    teams = graph_get(login, "/me/joinedTeams").get("value", [])
+    out = []
+    for t in teams:
+        try:
+            ch = graph_get(login, f"/teams/{t['id']}/channels").get("value", [])
+        except GraphError:
+            ch = []
+        out.append({"id": t["id"], "name": t.get("displayName"),
+                    "channels": [{"id": c["id"], "name": c.get("displayName"), "webUrl": c.get("webUrl")} for c in ch]})
+    return out
+
+
+# ------------------------------------------------------------------ links
+def parse_channel_link(link: str) -> dict | None:
+    """https://teams.microsoft.com/l/channel/<channelId>/<name>?groupId=<teamId>&tenantId=..."""
+    try:
+        u = urllib.parse.urlsplit(link.strip())
+        parts = u.path.split("/")
+        i = parts.index("channel")
+        channel_id = urllib.parse.unquote(parts[i + 1])
+        name = urllib.parse.unquote(parts[i + 2]) if len(parts) > i + 2 else ""
+        team_id = urllib.parse.parse_qs(u.query).get("groupId", [""])[0]
+        if channel_id and team_id:
+            return {"team_id": team_id, "channel_id": channel_id, "channel_name": name, "web_url": link.strip()}
+    except (ValueError, IndexError):
+        pass
+    return None
+
+
+def is_meeting_link(link: str) -> bool:
+    return "/l/meetup-join/" in (link or "")
+
+
+# ------------------------------------------------------------------ bindings
+def bindings(incident: str) -> dict:
+    rows = {r["purpose"]: r for r in db.q("SELECT * FROM mi_teams_binding WHERE incident=%s", (incident,))}
+    meet = db.q1("SELECT * FROM mi_teams_meeting WHERE incident=%s", (incident,))
+    return {"warroom": rows.get("warroom"), "exec": rows.get("exec"), "meeting": meet}
+
+
+def bind(incident: str, purpose: str, link_or_ids: dict | str, source: str, by: str, poster: str | None = None) -> dict:
+    b = parse_channel_link(link_or_ids) if isinstance(link_or_ids, str) else dict(link_or_ids)
+    if not b:
+        raise ValueError("not a Teams channel link (use 'Get link to channel' in Teams)")
+    db.q("INSERT INTO mi_teams_binding (incident, purpose, team_id, channel_id, team_name, channel_name, web_url, source, "
+         "bound_by, poster_login, read_since) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) "
+         "ON CONFLICT (incident, purpose) DO UPDATE SET team_id=EXCLUDED.team_id, channel_id=EXCLUDED.channel_id, "
+         "team_name=EXCLUDED.team_name, channel_name=EXCLUDED.channel_name, web_url=EXCLUDED.web_url, "
+         "source=EXCLUDED.source, bound_by=EXCLUDED.bound_by, poster_login=COALESCE(EXCLUDED.poster_login, "
+         "mi_teams_binding.poster_login), bound_at=now(), read_error=NULL",
+         (incident, purpose, b["team_id"], b["channel_id"], b.get("team_name"), b.get("channel_name"), b.get("web_url"),
+          source, by, poster))
+    events.emit(incident, by, "teams_bound", f"Teams {purpose} channel set ({source}): "
+                f"{b.get('team_name') or ''} / {b.get('channel_name') or b['channel_id'][:24]}",
+                actor_type="human" if source == "manual" else "system")
+    return b
+
+
+def bind_meeting(incident: str, join_url: str, source: str, by: str) -> None:
+    db.q("INSERT INTO mi_teams_meeting (incident, join_url, source) VALUES (%s,%s,%s) ON CONFLICT (incident) DO UPDATE "
+         "SET join_url=EXCLUDED.join_url, source=EXCLUDED.source, meeting_id=NULL, updated_at=now()",
+         (incident, join_url.strip(), source))
+    events.emit(incident, by, "teams_bound", f"Bridge meeting set ({source})", actor_type="system")
+
+
+def unbind(incident: str, purpose: str) -> None:
+    if purpose == "meeting":
+        db.q("DELETE FROM mi_teams_meeting WHERE incident=%s", (incident,))
+    else:
+        db.q("DELETE FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (incident, purpose))
+
+
+def bind_from_servicenow(incident: str, record: dict) -> list[str]:
+    """ServiceNow (MIM + Teams integration) writes the channel / meeting links onto the MI record."""
+    done = []
+    for purpose, field in (("warroom", settings.m365_sn_field_warroom), ("exec", settings.m365_sn_field_exec)):
+        link = (record.get(field) or "").strip() if field else ""
+        if link and not db.q1("SELECT 1 AS x FROM mi_teams_binding WHERE incident=%s AND purpose=%s AND source='manual'",
+                              (incident, purpose)):
+            cur = db.q1("SELECT web_url FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (incident, purpose))
+            if not cur or cur["web_url"] != link:
+                try:
+                    bind(incident, purpose, link, "servicenow", "ServiceNow")
+                    done.append(purpose)
+                except ValueError:
+                    log.warning("%s: %s is not a Teams channel link", incident, field)
+    link = (record.get(settings.m365_sn_field_meeting) or "").strip() if settings.m365_sn_field_meeting else ""
+    if link and is_meeting_link(link):
+        cur = db.q1("SELECT join_url FROM mi_teams_meeting WHERE incident=%s", (incident,))
+        if not cur or cur["join_url"] != link:
+            bind_meeting(incident, link, "servicenow", "ServiceNow")
+            done.append("meeting")
+    return done
+
+
+def bind_defaults(incident: str) -> None:
+    for purpose, link in (("warroom", settings.m365_default_warroom), ("exec", settings.m365_default_exec)):
+        if link and not db.q1("SELECT 1 AS x FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (incident, purpose)):
+            try:
+                bind(incident, purpose, link, "default", "Admin default")
+            except ValueError:
+                pass
+
+
+# ------------------------------------------------------------------ outbox (agent → channel)
+def card_html(card: dict) -> str:
+    """Our Adaptive-Card-ish dict (mi.clients.teams.card) → simple HTML for a Graph channel message."""
+    try:
+        body = card["attachments"][0]["content"]["body"]
+        acts = card["attachments"][0]["content"].get("actions", [])
+    except (KeyError, IndexError, TypeError):
+        return html.escape(str(card))[:4000]
+    out = ["<p><b>[MI Agent]</b></p>"]
+    for b in body:
+        if b.get("type") == "TextBlock":
+            t = html.escape(b.get("text", ""))
+            out.append(f"<p><b>{t}</b></p>" if b.get("weight") == "Bolder" else f"<p>{t}</p>")
+        elif b.get("type") == "FactSet":
+            out.append("<ul>" + "".join(f"<li><b>{html.escape(f['title'])}:</b> {html.escape(str(f['value']))}</li>"
+                                        for f in b.get("facts", [])) + "</ul>")
+    if acts:
+        out.append("<p>" + " · ".join(f"<a href=\"{html.escape(a.get('url', ''))}\">{html.escape(a.get('title', ''))}</a>"
+                                       for a in acts) + "</p>")
+    return "".join(out)
+
+
+def enqueue(incident: str | None, purpose: str, card: dict | None = None, text: str | None = None) -> None:
+    h = card_html(card) if card else f"<p><b>[MI Agent]</b> {html.escape(text or '')}</p>"
+    db.q("INSERT INTO mi_teams_outbox (incident, purpose, html, card) VALUES (%s,%s,%s,%s)",
+         (incident, purpose, h, db.j(card) if card else None))
+
+
+TEAMS_MIRROR = {"finding", "hypothesis", "investigation_open", "action_executed", "verify", "change_created",
+                "awaiting_manual", "manual_resolution", "step_skipped", "state_change"}
+
+
+def mirror_text(incident: str, author: str, text: str, team: str = "") -> None:
+    """Copy a war-room line to the MI's Teams war-room channel (if one is set)."""
+    try:
+        if mode() == "off" or not db.q1("SELECT 1 AS x FROM mi_teams_binding WHERE incident=%s AND purpose='warroom'",
+                                        (incident,)):
+            return
+        db.q("INSERT INTO mi_teams_outbox (incident, purpose, html) VALUES (%s,'warroom',%s)",
+             (incident, f"<p><b>[MI Agent]</b> <b>{html.escape(author)}</b>{(' · ' + html.escape(team)) if team else ''}: "
+                        f"{html.escape(text)}</p>"))
+    except Exception as exc:
+        log.debug("mirror to Teams skipped: %s", exc)
+
+
+def _poster(incident: str, binding: dict) -> str | None:
+    """Whose token posts for this MI: who bound the channel, else the MIM manager who declared it, else any connected
+    MIM manager."""
+    cands = [binding.get("poster_login"), binding.get("bound_by")]
+    dec = db.q1("SELECT decided_by FROM mi_approval WHERE id=%s", (f"{incident}-declare",))
+    if dec and dec["decided_by"]:
+        cands.append(dec["decided_by"].split(" (")[0])
+    tokens = {r["login"]: r for r in db.q("SELECT login, display, scopes FROM mi_m365_token")}
+    by_display = {r["display"]: r["login"] for r in tokens.values() if r["display"]}
+    for c in cands:
+        if not c:
+            continue
+        login = c if c in tokens else by_display.get(c)
+        if login and "ChannelMessage.Send" in (tokens[login]["scopes"] or ""):
+            return login
+    from mi import access
+    for login, r in tokens.items():
+        if "ChannelMessage.Send" in (r["scopes"] or "") and access.by_login(login)["role"] == "mim_manager":
+            return login
+    return None
+
+
+def flush(limit: int = 30) -> dict:
+    sent = failed = 0
+    rows = db.q("SELECT * FROM mi_teams_outbox WHERE sent_at IS NULL AND attempts < 5 ORDER BY id LIMIT %s", (limit,))
+    for r in rows:
+        via, mid, err = None, None, None
+        b = db.q1("SELECT * FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (r["incident"], r["purpose"])) \
+            if r["incident"] else None
+        if b and mode() != "off":
+            login = _poster(r["incident"], b)
+            if login:
+                try:
+                    msg = _graph("POST", login, f"/teams/{b['team_id']}/channels/{b['channel_id']}/messages",
+                                 json={"body": {"contentType": "html", "content": r["html"]}})
+                    via, mid = f"graph as {login}", msg.get("id")
+                except Exception as exc:
+                    err = str(exc)[:400]
+            else:
+                err = "no connected MIM manager with Teams permission (Connect Microsoft 365)"
+        if not via and r["card"]:
+            from mi.clients import teams
+            url = settings.teams_url_exec if r["purpose"] == "exec" else settings.teams_url_warroom
+            if url:
+                try:
+                    teams.post_webhook(url, r["card"])
+                    via = "workflows webhook"
+                except Exception as exc:
+                    err = ((err + " | ") if err else "") + str(exc)[:300]
+        if via or (not b and not r["card"]):
+            db.q("UPDATE mi_teams_outbox SET sent_at=now(), via=%s, message_id=%s, attempts=attempts+1, error=%s "
+                 "WHERE id=%s", (via or "cockpit only", mid, err, r["id"]))
+            sent += 1 if via else 0
+        else:
+            db.q("UPDATE mi_teams_outbox SET attempts=attempts+1, error=%s, sent_at=CASE WHEN attempts>=4 THEN now() "
+                 "ELSE NULL END, via=CASE WHEN attempts>=4 THEN 'gave up' ELSE NULL END WHERE id=%s",
+                 (err or "no Teams route (no channel set for this MI and no webhook)", r["id"]))
+            failed += 1
+    return {"sent": sent, "failed": failed}
+
+
+# ------------------------------------------------------------------ pull: channel messages → war room
+def _strip_html(h: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", h or ""))).strip()
+
+
+def pull_messages(incident: str) -> int:
+    if not getattr(settings, "m365_read_messages", False):
+        return 0
+    from mi import warroom
+    n = 0
+    for purpose in ("warroom",):
+        b = db.q1("SELECT * FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (incident, purpose))
+        if not b:
+            continue
+        login = _poster(incident, b)
+        if not login:
+            continue
+        try:
+            msgs = graph_get(login, f"/teams/{b['team_id']}/channels/{b['channel_id']}/messages?$top=50").get("value", [])
+        except Exception as exc:
+            db.q("UPDATE mi_teams_binding SET read_error=%s WHERE incident=%s AND purpose=%s", (str(exc)[:300], incident, purpose))
+            continue
+        since = b["read_since"]
+        posted = {r["message_id"] for r in db.q("SELECT message_id FROM mi_teams_outbox WHERE incident=%s AND "
+                                                "message_id IS NOT NULL", (incident,))}
+        newest = since
+        for m in sorted(msgs, key=lambda x: x.get("createdDateTime", "")):
+            ts = dt.datetime.fromisoformat(m["createdDateTime"].replace("Z", "+00:00"))
+            if (since and ts <= since) or m.get("id") in posted:
+                continue
+            text = _strip_html((m.get("body") or {}).get("content", ""))
+            if not text or text.startswith("[MI Agent]"):
+                continue
+            who = ((m.get("from") or {}).get("user") or {}).get("displayName") or "Teams user"
+            warroom.post(incident, who, "teams", text[:2000], team="Teams")
+            n += 1
+            newest = max(newest or ts, ts)
+        db.q("UPDATE mi_teams_binding SET read_since=%s, read_error=NULL WHERE incident=%s AND purpose=%s",
+             (newest or dt.datetime.now(dt.timezone.utc), incident, purpose))
+    return n
+
+
+# ------------------------------------------------------------------ transcripts
+def parse_vtt(text: str) -> list[tuple[str, str, str]]:
+    """WebVTT (Teams) or plain 'Name: text' lines → [(time, speaker, text)]."""
+    out, ts = [], ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line == "WEBVTT" or line.isdigit():
+            continue
+        m = re.match(r"^(\d{2}:\d{2}:\d{2})[.,]\d{3}\s+-->", line)
+        if m:
+            ts = m.group(1)
+            continue
+        v = re.match(r"^<v\s+([^>]+)>(.*?)(</v>)?$", line)
+        if v:
+            out.append((ts, v.group(1).strip(), v.group(2).strip()))
+            continue
+        p = re.match(r"^([A-Z][\w .'\-]{1,40}):\s+(.+)$", line)
+        if p:
+            out.append((ts, p.group(1).strip(), p.group(2).strip()))
+    return [x for x in out if x[2]]
+
+
+def ingest_transcript(incident: str, content: str, source: str, name: str, by: str) -> dict:
+    """Store a transcript and feed it, speaker turn by turn, through the Scribe into the war room."""
+    from mi import warroom
+    from mi.agents import scribe
+    lines = parse_vtt(content)
+    db.q("INSERT INTO mi_transcript (incident, source, name, content, lines, added_by) VALUES (%s,%s,%s,%s,%s,%s)",
+         (incident, source, name, content[:500000], len(lines), by))
+    turns: list[list] = []
+    for ts, who, text in lines:            # merge consecutive lines of the same speaker
+        if turns and turns[-1][1] == who:
+            turns[-1][2] += " " + text
+        else:
+            turns.append([ts, who, text])
+    captured = 0
+    for ts, who, text in turns:
+        tags = scribe.classify(text)
+        if not any(t in tags for t in ("decision", "action", "customer_impact", "hypothesis", "observation")):
+            continue
+        warroom.post(incident, who, "transcript", f"(bridge call {ts}) {text}"[:2000], team="Bridge call")
+        captured += 1
+    events.emit(incident, "agent-scribe", "transcript_ingested",
+                f"Transcript '{name}' ({source}): {len(lines)} lines, {len(turns)} speaker turns, {captured} captured "
+                "for RCA and comms", payload={"lines": len(lines), "captured": captured})
+    return {"lines": len(lines), "turns": len(turns), "captured": captured}
+
+
+def pull_transcripts(incident: str) -> int:
+    if not getattr(settings, "m365_read_transcripts", False):
+        return 0
+    m = db.q1("SELECT * FROM mi_teams_meeting WHERE incident=%s", (incident,))
+    if not m:
+        return 0
+    b = db.q1("SELECT * FROM mi_teams_binding WHERE incident=%s AND purpose='warroom'", (incident,)) or {}
+    login = _poster(incident, b) if b else None
+    if not login:
+        return 0
+    try:
+        mid = m["meeting_id"]
+        if not mid:
+            q = urllib.parse.quote(f"JoinWebUrl eq '{m['join_url']}'")
+            found = graph_get(login, f"/me/onlineMeetings?$filter={q}").get("value", [])
+            if not found:
+                raise RuntimeError("meeting not found for this join link (the connected user must be the organizer "
+                                   "or an attendee)")
+            mid = found[0]["id"]
+            db.q("UPDATE mi_teams_meeting SET meeting_id=%s WHERE incident=%s", (mid, incident))
+        seen = set(m["seen_transcripts"] or [])
+        n = 0
+        for t in graph_get(login, f"/me/onlineMeetings/{mid}/transcripts").get("value", []):
+            if t["id"] in seen:
+                continue
+            content = graph_get(login, f"/me/onlineMeetings/{mid}/transcripts/{t['id']}/content?$format=text/vtt")
+            ingest_transcript(incident, content, "graph", f"bridge transcript {t.get('createdDateTime', '')[:16]}", login)
+            seen.add(t["id"])
+            n += 1
+        db.q("UPDATE mi_teams_meeting SET seen_transcripts=%s, last_error=NULL, updated_at=now() WHERE incident=%s",
+             (db.j(sorted(seen)), incident))
+        return n
+    except Exception as exc:
+        db.q("UPDATE mi_teams_meeting SET last_error=%s, updated_at=now() WHERE incident=%s", (str(exc)[:300], incident))
+        return 0
+
+
+def sync() -> dict:
+    """One pass: bindings from ServiceNow, send the outbox, read channels and transcripts for running MIs."""
+    if mode() == "off":
+        return {"mode": "off"}
+    from mi.clients.servicenow import ServiceNow
+    out = {"bound": 0, "pulled": 0, "transcripts": 0}
+    active = db.q("SELECT number, sys_id FROM mi_incident WHERE mode='mi' AND NOT historical AND declared_at IS NOT NULL "
+                  "AND (stage NOT IN ('RESOLVED','REJECTED') OR resolved_at > now() - interval '30 minutes')")
+    fields = [f for f in (settings.m365_sn_field_warroom, settings.m365_sn_field_exec, settings.m365_sn_field_meeting) if f]
+    for inc in active:
+        if fields:
+            try:
+                rec = ServiceNow().find_one("incident", f"number={inc['number']}") or {}
+                out["bound"] += len(bind_from_servicenow(inc["number"], rec))
+            except Exception as exc:
+                log.debug("SN teams fields: %s", exc)
+        bind_defaults(inc["number"])
+        out["pulled"] += pull_messages(inc["number"])
+        out["transcripts"] += pull_transcripts(inc["number"])
+    out.update(flush())
+    return out
+
+
+def overview(incident: str) -> dict:
+    b = bindings(incident)
+    ob = db.q("SELECT id, purpose, created_at, sent_at, via, attempts, error, left(regexp_replace(html, '<[^>]+>', ' ', 'g'), 140) "
+              "AS preview FROM mi_teams_outbox WHERE incident=%s ORDER BY id DESC LIMIT 20", (incident,))
+    tr = db.q("SELECT id, source, name, lines, added_by, created_at FROM mi_transcript WHERE incident=%s ORDER BY id DESC",
+              (incident,))
+    poster = _poster(incident, b["warroom"] or b["exec"] or {}) if (b["warroom"] or b["exec"]) else None
+    return {"mode": mode(), "bindings": b, "outbox": ob, "transcripts": tr, "poster": poster,
+            "read_messages": getattr(settings, "m365_read_messages", False),
+            "read_transcripts": getattr(settings, "m365_read_transcripts", False),
+            "sn_fields": {"warroom": settings.m365_sn_field_warroom, "exec": settings.m365_sn_field_exec,
+                          "meeting": settings.m365_sn_field_meeting}}

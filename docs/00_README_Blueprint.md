@@ -20,6 +20,7 @@ This set of documents is a **blueprint for generating the code and the applicati
 | `11_Resilience_Patterns.md` | Netflix/Uber-inspired stability: prioritised load shedding, adaptive concurrency, breakers, retry budgets, degradation ladder, automated chaos, canary/shadow, SLOs, dead man's switch | Engineers, SRE |
 | `12_Configuration_Guide.md` | **What to configure** for real systems: ServiceNow PDI, Teams channels + war room, agents, on-call roster, landscape, LiteLLM, sign-in (local + Entra ID) | Whoever deploys it |
 | `13_Technology_Stack.md` | **Every tool and technology** (front end, back end, data, agents, integrations, delivery, security), with purpose and as-built vs target | Everyone |
+| `14_Teams_Agents_and_Workflow.md` | **Teams per MI** with the MIM manager's Microsoft 365 token (channels from ServiceNow, posting, reading replies and transcripts, permissions), **SolarWinds**, the **agent registry** (what each agent does, registering external agents) and the **workflow editor** | Whoever deploys it, agent owners |
 | `07_Multi_Incident_and_A2A.md` | Managing **multiple concurrent P1/P2** incidents (sync, watch mode, Incident Coordinator, fairness) and **A2A without admin or client ID/secret** (API key, tunnels, Copilot Studio steps, admin-free showcase) | Architects, engineers |
 
 ## Key decisions
@@ -48,6 +49,10 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D22 | Cockpit built as **one vanilla-JS page** served by the API (no build chain) for the prototype; Next.js is the target | 13 §1 |
 | D23 | **Settings, users, roles and SSO are managed in the MI Cockpit (Admin)**, stored in Postgres (secrets encrypted), applied live; `.env` and `access.yaml` are only the initial values | 12 §9 |
 | D24 | **Automatic integration health checks** in a durable Temporal workflow, with step-by-step diagnostics, alerts and a banner for everyone | 12 §9–10 |
+| D25 | **Teams per MI through Microsoft Graph with the MIM manager's delegated token** (ServiceNow supplies the channel links; outbox + Temporal sync; posting needs only user consent, reading messages/transcripts needs admin consent; transcript upload as the no-consent path). Workflows webhooks become the fallback. Supersedes D4 for posting | 14 §1 |
+| D26 | **SolarWinds Orion** via SWIS REST (read-only account) for network device health | 14 §2 |
+| D27 | **Agent registry**: investigating agents are data, not code: registered at runtime from their A2A card, hosted anywhere, each with triggers, a tool allow-list and its own keys | 14 §3 |
+| D28 | **Versioned MI workflow definition**, editable by admin / `workflow_admin`; a running MI keeps its version; human approvals cannot be removed | 14 §4 |
 | D8 | Separation of duties: no LLM agent executes changes; a deterministic **executor** runs approved runbooks after an OPA check and re-validation | 01 §9, 03 §7.7 |
 
 ## As built (v0.7) vs blueprint

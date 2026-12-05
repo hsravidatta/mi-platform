@@ -26,6 +26,8 @@ class Triage(TypedDict, total=False):
     similar: dict
     kb: list[dict]
     lobs: list[str]
+    agent_reasons: dict
+    allowed: dict | None
     recommend_mi: bool
     narrative: str
     evidence: list[str]
@@ -70,21 +72,23 @@ def history(s: Triage) -> Triage:
 
 
 def decide(s: Triage) -> Triage:
-    names = " ".join(s["impacted_cis"] + [a.get("resource") or "" for a in s["alerts"]]).lower()
-    lobs = []
-    if any(k in names for k in ("sap", "sfdc", "cpi", "erp")):
-        lobs.append("erp")
-    if any(k in names for k in ("dns", "proxy", "wan", "firewall")):
-        lobs.append("network")
-    if any(k in names for k in ("vm-", "host", "aws", "k8s")):
-        lobs.append("cloud")
+    """Pick investigating agents from the registry by their triggers (keywords, services, rule-out on every P1),
+    limited to the agents enabled in the active workflow definition."""
+    from mi.agents import registry as agent_registry
+    text = " ".join(s["impacted_cis"] + s["impacted_services"] + [str(s["incident"].get("short_description", ""))]
+                    + [f"{a.get('resource') or ''} {a.get('subject') or ''}" for a in s["alerts"]])
     p1 = str(s["incident"].get("priority", "")).startswith("1")
-    if p1:  # cheap rule-outs for every P1 (decision D4 in docs/10)
-        for lob in ("cloud", "network", "security"):
-            if lob not in lobs:
-                lobs.append(lob)
+    allowed = s.get("allowed")
+    picked = agent_registry.select(text, s["impacted_services"], p1)
+    if allowed is not None:
+        picked = [a for a in picked if allowed.get(a["id"], allowed.get("__default__", True))]
+    if not picked:
+        fallback = [a["id"] for a in agent_registry.agents(include_disabled=False)
+                    if allowed is None or allowed.get(a["id"], allowed.get("__default__", True))][:1]
+        picked = [{"id": f, "why": "no trigger matched: default agent"} for f in fallback]
     crit = [a for a in s["alerts"] if a["state"] == "CRITICAL"]
-    return {"lobs": lobs or ["erp"], "recommend_mi": p1 or len(crit) >= 2,
+    return {"lobs": [a["id"] for a in picked], "agent_reasons": {a["id"]: a["why"] for a in picked},
+            "recommend_mi": p1 or len(crit) >= 2,
             "evidence": [f"alert:{a['id']}" for a in crit[:5]] + [f"inc:{i['number']}" for i in s["similar"]["incidents"][:2]]}
 
 
@@ -111,8 +115,8 @@ for a, b in (("load", "impact"), ("impact", "alerts"), ("alerts", "history"), ("
 TRIAGE = _g.compile()
 
 
-def triage(number: str) -> dict:
-    out = TRIAGE.invoke({"number": number})
+def triage(number: str, allowed: dict | None = None) -> dict:
+    out = TRIAGE.invoke({"number": number, "allowed": allowed})
     out.pop("incident", None)
     return dict(out)
 

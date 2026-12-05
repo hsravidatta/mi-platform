@@ -1,4 +1,9 @@
-"""Microsoft Teams without admin: post Adaptive Cards to a Workflows webhook URL."""
+"""Microsoft Teams posting.
+
+post(card, channel, incident): for an MI, the card goes to the outbox and is sent to that MI's Teams channel with the
+connected MIM manager's token (mi.m365), falling back to the Workflows webhook. Without an incident (platform alerts)
+it goes straight to the Workflows webhook.
+"""
 from __future__ import annotations
 
 import logging
@@ -25,21 +30,44 @@ def card(title: str, facts: list[tuple[str, str]] | None = None, text: str = "",
                                                 "content": content}]}
 
 
-def post(payload: dict, channel: str = "warroom") -> bool:
-    """Returns True if posted. With no URL configured the post is skipped (MI Cockpit mirrors everything)."""
+class WebhookError(RuntimeError):
+    pass
+
+
+def post_webhook(url: str, payload: dict) -> None:
+    """POST to a Workflows webhook. 302/401 means the flow only accepts signed-in callers."""
+    import time
+
+    from mi import runtime
+    started, status = time.time(), None
+    try:
+        r = httpx.post(url, json=payload, timeout=10, verify=runtime.verify(), follow_redirects=False)
+        status = r.status_code
+        if r.status_code in (301, 302, 303, 307, 401, 403):
+            raise WebhookError(f"Workflows webhook answered {r.status_code}: the flow's 'Who can trigger' is not "
+                               "'Anyone', so it requires a Microsoft sign-in. Use Microsoft 365 (channel per MI) or "
+                               "set the trigger to 'Anyone'")
+        if r.status_code >= 300:
+            raise WebhookError(f"Workflows webhook HTTP {r.status_code}: {r.text[:160]}")
+    finally:
+        record_call("teams", "POST", "Workflows webhook", status, started, emulated=False)
+
+
+def post(payload: dict, channel: str = "warroom", incident: str | None = None) -> bool:
+    """Queue (MI) or send (no MI). Returns True if queued/posted; the MI Cockpit mirrors everything anyway."""
+    from mi import m365
+    if incident and m365.mode() != "off":
+        try:
+            m365.enqueue(incident, channel, card=payload)
+            return True
+        except Exception as exc:
+            log.warning("teams outbox failed: %s", exc)
     url = settings.teams_url_exec if channel == "exec" else settings.teams_url_warroom
     if not url:
         return False
-    import time
-    started = time.time()
-    status = None
     try:
-        from mi import runtime
-        r = httpx.post(url, json=payload, timeout=10, verify=runtime.verify())
-        status = r.status_code
-        return r.status_code < 300
-    except httpx.HTTPError as exc:
+        post_webhook(url, payload)
+        return True
+    except (httpx.HTTPError, WebhookError) as exc:
         log.warning("teams post failed: %s", exc)
         return False
-    finally:
-        record_call("teams", "POST", "Workflows webhook", status, started, emulated=False)

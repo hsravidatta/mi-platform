@@ -1,0 +1,254 @@
+"""Microsoft Graph + Entra ID token emulator for Teams in the demo (no tenant needed).
+
+Implements the Graph calls the platform makes, with the same paths and permission checks as Microsoft Graph:
+  POST /oauth2/v2.0/token                                   (emulator grant, refresh_token)
+  GET  /v1.0/me, /v1.0/me/joinedTeams, /v1.0/teams/{id}/channels
+  GET|POST /v1.0/teams/{id}/channels/{id}/messages          (Read needs ChannelMessage.Read.All, Send needs ChannelMessage.Send)
+  GET  /v1.0/me/onlineMeetings?$filter=JoinWebUrl eq '...'  (OnlineMeetings.Read)
+  GET  /v1.0/me/onlineMeetings/{id}/transcripts[/{tid}/content]   (OnlineMeetingTranscript.Read.All)
+Admin-consent permissions are only granted if the emulator's consent page ticked them, so both paths can be shown.
+Lab endpoints (/lab/...) let ServiceNow 'create' the MI's channels and let the scenario play people typing in Teams.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import threading
+import urllib.parse
+import uuid
+
+from fastapi import Body, FastAPI, Form, Header, HTTPException, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+app = FastAPI(title="Microsoft Graph emulator")
+LOCK = threading.Lock()
+TENANT = "00000000-0000-4000-8000-00000000c0de"
+ADMIN_CONSENT = {"ChannelMessage.Read.All", "OnlineMeetingTranscript.Read.All"}
+PEOPLE = {
+    "priya.nair@northwind.example": "Priya Nair", "ryan.mitchell@northwind.example": "Ryan Mitchell",
+    "maxwell.okafor@northwind.example": "Maxwell Okafor", "ravi.kumar@northwind.example": "Ravi Kumar",
+    "rahul.iyer@northwind.example": "Rahul Iyer", "sofia.martins@northwind.example": "Sofia Martins",
+    "kavya.rao@northwind.example": "Kavya Rao", "meera.pillai@northwind.example": "Meera Pillai",
+}
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _cid() -> str:
+    return f"19:{uuid.uuid4().hex}@thread.tacv2"
+
+
+def _link(tid: str, cid: str, name: str) -> str:
+    return (f"https://teams.microsoft.com/l/channel/{urllib.parse.quote(cid, safe='')}/{urllib.parse.quote(name)}"
+            f"?groupId={tid}&tenantId={TENANT}")
+
+
+def _seed() -> dict:
+    t1, t2 = "6f1e2d3c-0000-4000-8000-00000000a001", "6f1e2d3c-0000-4000-8000-00000000a002"
+    st = {"teams": {t1: {"name": "Major Incidents", "channels": {}}, t2: {"name": "IT Operations", "channels": {}}},
+          "meetings": {}}
+    for tid, names in ((t1, ["General"]), (t2, ["General", "MI Exec Updates"])):
+        for n in names:
+            cid = _cid()
+            st["teams"][tid]["channels"][cid] = {"name": n, "messages": []}
+    return st
+
+
+STATE = _seed()
+
+
+# ------------------------------------------------------------------ tokens
+def _tok(payload: dict) -> str:
+    return "emu." + base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+
+
+def _read(tok: str) -> dict:
+    try:
+        raw = tok.split(".", 1)[1]
+        return json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    except Exception:
+        raise HTTPException(401, "invalid token")
+
+
+@app.post("/oauth2/v2.0/token")
+def token(grant_type: str = Form(...), upn: str = Form(""), scope: str = Form(""), consent: str = Form(""),
+          refresh_token: str = Form("")) -> dict:
+    if grant_type == "refresh_token":
+        p = _read(refresh_token)
+    elif grant_type == "urn:emulator":
+        req = set(scope.split())
+        granted = sorted((req - ADMIN_CONSENT) | (req & set(consent.split())))
+        p = {"upn": upn.lower(), "scp": granted}
+    else:
+        raise HTTPException(400, "unsupported_grant_type (the emulator uses urn:emulator)")
+    return {"token_type": "Bearer", "expires_in": 3600, "scope": " ".join(p["scp"]),
+            "access_token": _tok({**p, "kind": "access"}), "refresh_token": _tok({**p, "kind": "refresh"})}
+
+
+def _who(authorization: str, need: str | None = None) -> dict:
+    if not authorization.lower().startswith("bearer "):
+        raise HTTPException(401, "InvalidAuthenticationToken")
+    p = _read(authorization[7:])
+    if need and need not in p.get("scp", []):
+        raise HTTPException(403, detail={"error": {"code": "Forbidden", "message":
+                            f"Missing scope permissions on the request. API requires one of '{need}'."}})
+    return p
+
+
+@app.exception_handler(HTTPException)
+async def graph_errors(request: Request, exc: HTTPException):
+    body = exc.detail if isinstance(exc.detail, dict) else {"error": {"code": str(exc.status_code), "message": exc.detail}}
+    return JSONResponse(body, status_code=exc.status_code)
+
+
+# ------------------------------------------------------------------ Graph
+@app.get("/v1.0/me")
+def me(authorization: str = Header("")) -> dict:
+    p = _who(authorization, "User.Read")
+    return {"id": uuid.uuid5(uuid.NAMESPACE_DNS, p["upn"]).hex, "userPrincipalName": p["upn"], "mail": p["upn"],
+            "displayName": PEOPLE.get(p["upn"]) or p["upn"].split("@")[0].replace(".", " ").title()}
+
+
+@app.get("/v1.0/me/joinedTeams")
+def joined(authorization: str = Header("")) -> dict:
+    _who(authorization, "Team.ReadBasic.All")
+    return {"value": [{"id": tid, "displayName": t["name"]} for tid, t in STATE["teams"].items()]}
+
+
+@app.get("/v1.0/teams/{tid}/channels")
+def channels(tid: str, authorization: str = Header("")) -> dict:
+    _who(authorization, "Channel.ReadBasic.All")
+    t = STATE["teams"].get(tid) or {}
+    return {"value": [{"id": cid, "displayName": c["name"], "webUrl": _link(tid, cid, c["name"])}
+                      for cid, c in t.get("channels", {}).items()]}
+
+
+def _channel(tid: str, cid: str) -> dict:
+    c = (STATE["teams"].get(tid) or {}).get("channels", {}).get(cid)
+    if not c:
+        raise HTTPException(404, "Channel not found")
+    return c
+
+
+@app.get("/v1.0/teams/{tid}/channels/{cid}/messages")
+def list_messages(tid: str, cid: str, authorization: str = Header(""), top: int = 50) -> dict:
+    _who(authorization, "ChannelMessage.Read.All")
+    with LOCK:
+        return {"value": list(reversed(_channel(tid, cid)["messages"]))[:top]}
+
+
+@app.post("/v1.0/teams/{tid}/channels/{cid}/messages", status_code=201)
+def send_message(tid: str, cid: str, body: dict = Body(...), authorization: str = Header("")) -> dict:
+    p = _who(authorization, "ChannelMessage.Send")
+    with LOCK:
+        m = _msg(p["upn"], (body.get("body") or {}).get("content", ""), (body.get("body") or {}).get("contentType", "text"))
+        _channel(tid, cid)["messages"].append(m)
+    return m
+
+
+def _msg(upn: str, content: str, ctype: str = "text") -> dict:
+    return {"id": str(int(dt.datetime.now().timestamp() * 1000)) + uuid.uuid4().hex[:4], "createdDateTime": _now(),
+            "from": {"user": {"id": uuid.uuid5(uuid.NAMESPACE_DNS, upn).hex, "userPrincipalName": upn,
+                              "displayName": PEOPLE.get(upn) or upn.split("@")[0].replace(".", " ").title()}},
+            "body": {"contentType": ctype, "content": content}}
+
+
+@app.get("/v1.0/me/onlineMeetings")
+def find_meeting(request: Request, authorization: str = Header("")) -> dict:
+    _who(authorization, "OnlineMeetings.Read")
+    f = request.query_params.get("$filter", "")
+    url = f.split("eq", 1)[-1].strip().strip("'") if "JoinWebUrl" in f else ""
+    with LOCK:
+        return {"value": [{"id": mid, "joinWebUrl": m["join_url"], "subject": m["subject"]}
+                          for mid, m in STATE["meetings"].items() if m["join_url"] == url]}
+
+
+@app.get("/v1.0/me/onlineMeetings/{mid}/transcripts")
+def transcripts(mid: str, authorization: str = Header("")) -> dict:
+    _who(authorization, "OnlineMeetingTranscript.Read.All")
+    m = STATE["meetings"].get(mid) or {}
+    return {"value": [{"id": t["id"], "createdDateTime": t["created"]} for t in m.get("transcripts", [])]}
+
+
+@app.get("/v1.0/me/onlineMeetings/{mid}/transcripts/{tid}/content")
+def transcript_content(mid: str, tid: str, authorization: str = Header("")) -> PlainTextResponse:
+    _who(authorization, "OnlineMeetingTranscript.Read.All")
+    m = STATE["meetings"].get(mid) or {}
+    t = next((t for t in m.get("transcripts", []) if t["id"] == tid), None)
+    if not t:
+        raise HTTPException(404, "transcript not found")
+    return PlainTextResponse(t["vtt"], media_type="text/vtt")
+
+
+# ------------------------------------------------------------------ lab (demo staging)
+@app.post("/lab/provision")
+def provision(body: dict = Body(...)) -> dict:
+    """What ServiceNow's Teams integration does when an MI is accepted: create channels + a bridge meeting."""
+    inc, title = body["incident"], body.get("title", "")
+    tid = next(iter(STATE["teams"]))
+    with LOCK:
+        out = {}
+        for purpose, name in (("warroom", f"{inc} War Room"), ("exec", f"{inc} Exec Updates")):
+            cid = _cid()
+            STATE["teams"][tid]["channels"][cid] = {"name": name, "messages": [
+                _msg("servicenow@northwind.example", f"Channel created by ServiceNow for {inc}: {title}")]}
+            out[purpose] = _link(tid, cid, name)
+        mid = uuid.uuid4().hex
+        join = f"https://teams.microsoft.com/l/meetup-join/19%3ameeting_{mid}%40thread.v2/0?context=%7b%22Tid%22%3a%22{TENANT}%22%7d"
+        STATE["meetings"][mid] = {"join_url": join, "subject": f"{inc} bridge", "transcripts": []}
+        out["meeting"] = join
+    return out
+
+
+@app.post("/lab/message")
+def lab_message(body: dict = Body(...)) -> dict:
+    """Someone types in a Teams channel (link or ids)."""
+    from mi.m365 import parse_channel_link
+    b = parse_channel_link(body["channel_link"]) if body.get("channel_link") else body
+    upn = body.get("upn") or (body.get("from", "someone").lower().replace(" ", ".") + "@northwind.example")
+    PEOPLE.setdefault(upn, body.get("from") or upn)
+    with LOCK:
+        m = _msg(upn, body["text"])
+        _channel(b["team_id"], b["channel_id"])["messages"].append(m)
+    return m
+
+
+@app.post("/lab/transcript")
+def lab_transcript(body: dict = Body(...)) -> dict:
+    """Add a transcript to the meeting with this join URL: lines = [[hh:mm:ss, speaker, text], ...]."""
+    with LOCK:
+        mid = next((k for k, m in STATE["meetings"].items() if m["join_url"] == body["join_url"]), None)
+        if not mid:
+            raise HTTPException(404, "meeting not found")
+        vtt = ["WEBVTT", ""]
+        for i, (ts, who, text) in enumerate(body["lines"], 1):
+            vtt += [str(i), f"{ts}.000 --> {ts}.900", f"<v {who}>{text}</v>", ""]
+        STATE["meetings"][mid]["transcripts"].append({"id": uuid.uuid4().hex, "created": _now(), "vtt": "\n".join(vtt)})
+    return {"ok": True, "meeting": mid}
+
+
+@app.get("/lab/state")
+def lab_state() -> dict:
+    with LOCK:
+        return {"teams": {tid: {"name": t["name"], "channels": {cid: {"name": c["name"], "messages": len(c["messages"]),
+                                                                      "link": _link(tid, cid, c["name"])}
+                                                                for cid, c in t["channels"].items()}}
+                          for tid, t in STATE["teams"].items()},
+                "meetings": {k: {"join_url": m["join_url"], "transcripts": len(m["transcripts"])}
+                             for k, m in STATE["meetings"].items()}}
+
+
+@app.post("/lab/reset")
+def lab_reset() -> dict:
+    global STATE
+    with LOCK:
+        STATE = _seed()
+    return {"ok": True}
+
+
+@app.get("/healthz")
+def healthz() -> dict:
+    return {"ok": True}

@@ -62,7 +62,7 @@ async def run_s3() -> None:
     for i in range(4, 7):
         await asyncio.to_thread(_user_incident, sn, i)
     events.emit(None, "presenter", "scenario", "Scenario S3 timeline complete", actor_type="human")
-    await _chatter("SAP S/4HANA Order-to-Cash", S3_CHATTER)
+    await _chatter("SAP S/4HANA Order-to-Cash", S3_CHATTER, S3_BRIDGE)
 
 
 # ---------------------------------------------------------------- synthetic SMEs in the war room
@@ -89,8 +89,12 @@ S1_CHATTER = [
 ]
 
 
-async def _chatter(service: str, lines: list[tuple]) -> None:
-    from mi import db, warroom
+async def _chatter(service: str, lines: list[tuple], bridge: list[tuple] | None = None) -> None:
+    """SMEs talk. If the MI has a Teams war-room channel (emulator), they type there and the agent reads it in;
+    otherwise they post in the Cockpit war room. A bridge-call transcript is added to the MI's meeting."""
+    import httpx
+
+    from mi import db, m365, warroom
     number = None
     for _ in range(900):       # wait (up to 30 min) for a human to declare the MI
         row = db.q1("SELECT number FROM mi_incident WHERE mode='mi' AND NOT historical AND (service=%s OR "
@@ -101,9 +105,43 @@ async def _chatter(service: str, lines: list[tuple]) -> None:
         await asyncio.sleep(2)
     if not number:
         return
+    await asyncio.sleep(3)
+    b = m365.bindings(number)
+    lab = settings.graph_url.rstrip("/").removesuffix("/v1.0")
+    in_teams = m365.mode() == "emulator" and b["warroom"] is not None
     for wait, author, team, text in lines:
         await asyncio.sleep(wait)
+        if in_teams and not text.startswith("@mi"):
+            try:
+                await asyncio.to_thread(httpx.post, f"{lab}/lab/message", json={
+                    "channel_link": b["warroom"]["web_url"], "from": author, "text": text}, timeout=5)
+                continue
+            except Exception:
+                pass
         await asyncio.to_thread(warroom.post, number, author, "cockpit", text, team)
+    if bridge and b["meeting"] and m365.mode() == "emulator":
+        try:
+            await asyncio.to_thread(httpx.post, f"{lab}/lab/transcript", json={
+                "join_url": b["meeting"]["join_url"], "lines": [list(x) for x in bridge]}, timeout=5)
+        except Exception:
+            pass
+
+
+S3_BRIDGE = [
+    ("00:00:12", "Priya Nair", "Okay everyone, this is the bridge for the SAP order outage. Ravi, what do you see?"),
+    ("00:00:31", "Ravi Kumar", "All twenty dialog work processes are busy. They're waiting on enqueue locks held by the billing job."),
+    ("00:00:58", "Sofia Martins", "From the business side, customers can't get order confirmations and the sales team is calling us."),
+    ("00:01:20", "Ravi Kumar", "I think the root cause is the change to ZBILL_MONTHEND yesterday, it now runs with thirty two tasks."),
+    ("00:01:44", "Priya Nair", "Decision: we cancel the billing job now and rerun it tonight with eight tasks."),
+    ("00:02:05", "Anita Desai", "I will replay the failed CPI messages once SAP accepts orders again."),
+]
+S1_BRIDGE = [
+    ("00:00:09", "Priya Nair", "Bridge for the outbound email delay. Kavya, go ahead."),
+    ("00:00:25", "Kavya Rao", "The outbound queue on the mail gateway is at eighteen thousand and growing."),
+    ("00:00:47", "Meera Pillai", "Customer impact: invoices to customers are not going out, finance is escalating."),
+    ("00:01:10", "Kavya Rao", "Looks like the new DLP transport rule from this morning loops on encrypted mail."),
+    ("00:01:31", "Priya Nair", "Decision: roll the DLP rule back now, security agreed to review it tomorrow."),
+]
 
 
 async def run_s1() -> None:
@@ -118,7 +156,7 @@ async def run_s1() -> None:
         "short_description": "Outbound email delayed 1h+ for all users (mail gateway queue growing)", "impact": "1",
         "urgency": "1", "cmdb_ci": "mail-gw-01", "business_service": "Corporate Email", "caller_id": "meera.pillai",
         "u_external_id": "demo-s1-p1"})
-    await _chatter("Corporate Email", S1_CHATTER)
+    await _chatter("Corporate Email", S1_CHATTER, S1_BRIDGE)
 
 
 async def run_both() -> None:
