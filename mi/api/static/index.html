@@ -796,6 +796,17 @@ async function accessDrawer() {
   $("#drawer").classList.add("open");
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-startpollers]"); if (!b) return;
+  b.disabled = true; b.textContent = "Starting…";
+  try {
+    const r = await post("/api/admin/pollers/start");
+    const NAMES = {"itsm-sync": "ServiceNow intake", "opsramp-poll": "OpsRamp", "health-check": "Health checks", "teams-sync": "Teams sync"};
+    toast(Object.entries(r).map(([k, v]) => `${NAMES[k] || k}: <b>${esc(v)}</b>`).join("<br>"), Object.values(r).some(v => v.startsWith("error")) ? "err" : "ok", 9000);
+    setTimeout(() => render(true), 8000);
+  } catch (x) { toast(esc(x.message), "err"); }
+  b.disabled = false; b.textContent = "Start pollers";
+});
 
 /* ---------------------------------------------------------------- profile: photo, theme, menu */
 let PROFILE = {theme: "dark"};
@@ -940,7 +951,7 @@ function intakeBox(i) {
   return `<div class="card" style="margin-top:10px;background:var(--panel2)"><div class="row">${stPill(stTxt[0], stTxt[1])}
       <span class="small muted">last read ${i.age_s != null ? `${i.age_s} s ago` : "never"} · ${i.changed} changed incident(s) in the last read · last sweep ${i.last_sweep ? tm(i.last_sweep) : "—"}</span></div>
     ${i.error ? `<div class="small" style="color:var(--crit);margin-top:6px">${esc(i.error)}</div>` : ""}
-    ${i.state === "never" ? `<div class="small muted" style="margin-top:6px">The polling workflow is not running. On the host: <span class="mono">mi start-pollers</span> (or <span class="mono">make up</span>).</div>` : ""}
+    ${i.state !== "ok" ? `<div class="row" style="margin-top:8px">${ME.admin ? `<button class="primary" data-startpollers>Start pollers</button>` : ""}<span class="small muted">${i.state === "never" ? "The polling workflow is not running." : "Polling is not healthy."} ${ME.admin ? "" : "Ask an admin to start the pollers, or "}on the host: <span class="mono">docker compose exec api mi start-pollers</span></span></div>` : ""}
     <div class="small" style="margin-top:6px"><b>${i.open_mis}</b> open major incident(s) in ServiceNow by the sweep${i.open_mi_numbers.length ? ": " + i.open_mi_numbers.map(n => `<a href="#/mi/${esc(n)}">${esc(n)}</a>`).join(", ") : ""}</div>
     <div class="small dim mono" style="margin-top:4px">${esc(i.query)}</div></div>`;
 }
@@ -1229,7 +1240,7 @@ VIEWS.admin = async () => {
         <p class="small dim" style="margin-top:12px">Tests on the next tab use the values in this form, including changes you haven't saved yet.</p></div>
       <div data-panel="test" ${pane === "test" ? "" : "hidden"}>
         <div class="row" style="margin-top:4px">${cids.map(c => `<button class="primary" data-test="${c}">Test ${cids.length > 1 ? esc((hmap[c]?.name || c).replace("Teams: ", "").replace("Microsoft Teams ", "")) : "connection"}</button>`).join("")}
-          ${g === "teams" ? `<button data-send="teams_warroom">Send test card (webhook)</button>` : ""}<span class="spacer"></span><button class="ghost" id="hrun">Run all checks now</button></div>
+          ${g === "teams" ? `<button data-send="teams_warroom">Send test card (webhook)</button>` : ""}<span class="spacer"></span>${["servicenow", "opsramp", "teams"].includes(g) ? `<button data-startpollers title="Start the polling workflows that are not running">Start pollers</button>` : ""}<button class="ghost" id="hrun">Run all checks now</button></div>
         <div class="out"></div>
         <h3 style="margin-top:18px">Automatic health checks</h3>
         <table><tr><th>Check</th><th>Status</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th></tr>${cids.map(healthRow).join("") || '<tr><td colspan="6" class="dim">No automatic check for this integration.</td></tr>'}</table></div>

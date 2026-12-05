@@ -20,8 +20,15 @@ from mi import db, seed
 from mi.config import settings
 
 
-async def start_pollers() -> None:
-    client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
+POLLERS = (("ITSMSyncWorkflow", "itsm-sync"), ("OpsRampPollWorkflow", "opsramp-poll"),
+           ("HealthCheckWorkflow", "health-check"), ("TeamsSyncWorkflow", "teams-sync"))
+
+
+async def ensure_pollers(client: Client | None = None, quiet: bool = False) -> dict[str, str]:
+    """Start every polling workflow that is not running (idempotent). A poller that failed, was terminated or
+    never started is started again. Called by `mi start-pollers`, by each worker at start-up and every few minutes,
+    and by Admin → Integrations → ServiceNow → Test & health → Start pollers."""
+    client = client or await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
     for _ in range(60):   # a fresh Temporal server needs a few seconds before it accepts workflows
         try:
             await client.count_workflows()
@@ -29,18 +36,23 @@ async def start_pollers() -> None:
         except Exception:
             await asyncio.sleep(2)
     now = dt.datetime.now(dt.timezone.utc)
-    itsm_wm = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")
-    ops_wm = (now - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")
-    for wf, wid, arg in (("ITSMSyncWorkflow", "itsm-sync", itsm_wm), ("OpsRampPollWorkflow", "opsramp-poll", ops_wm),
-                         ("HealthCheckWorkflow", "health-check", None), ("TeamsSyncWorkflow", "teams-sync", None)):
+    args = {"itsm-sync": [(now - dt.timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S")],
+            "opsramp-poll": [(now - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.%f 0000")]}
+    out: dict[str, str] = {}
+    for wf, wid in POLLERS:
         try:
-            args = [arg] if arg is not None else []
-            await client.start_workflow(wf, *args, id=wid, task_queue=settings.task_queue)
-            print(f"started {wid}")
-        except RPCError as exc:
-            print(f"{wid}: {exc.message if hasattr(exc, 'message') else exc}")
-        except Exception as exc:  # WorkflowAlreadyStartedError
-            print(f"{wid}: already running ({type(exc).__name__})")
+            await client.start_workflow(wf, *args.get(wid, []), id=wid, task_queue=settings.task_queue)
+            out[wid] = "started"
+        except Exception as exc:  # WorkflowAlreadyStartedError when it is running: fine
+            out[wid] = "running" if "AlreadyStarted" in type(exc).__name__ or "already" in str(exc).lower() \
+                else f"error: {exc}"
+        if not quiet:
+            print(f"{wid}: {out[wid]}")
+    return out
+
+
+async def start_pollers() -> None:
+    await ensure_pollers()
 
 
 def _close_demo_incidents() -> None:

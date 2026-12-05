@@ -102,6 +102,13 @@ of stopping, and shows the error on the Agents page and in *Test & health* (step
 **MI intake agent**). The Cockpit's demo **Reset** closes the demo MIs it was running in ServiceNow, so the sweep
 doesn't bring them back.
 
+**"MI intake agent has not polled yet" / "start-pollers not started".** The pollers are Temporal workflows
+(`itsm-sync`, `opsramp-poll`, `health-check`, `teams-sync`). They are started by the one-shot `bootstrap` container
+at `make up`, by every worker when it starts and every 5 minutes after, and by the **Start pollers** button (Admin ▸
+Integrations ▸ ServiceNow ▸ Test & health, or on the MI intake agent's page). From the console:
+`docker compose exec api mi start-pollers`. Why bootstrap didn't do it: `docker compose logs bootstrap` (before
+0.9.2, a failed `mi seed`, for example a missing `u_external_id` field on the PDI, stopped it before the pollers).
+
 If your company uses another rule for "major" (an assignment group, a category, a custom flag), change the query,
 for example `active=true^u_major=true`. Test it in ServiceNow's incident list first: an unknown field in an
 encoded query can match every incident.

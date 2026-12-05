@@ -203,7 +203,7 @@ def diag_servicenow(deep: bool = True) -> dict:
                 "never": "has not polled yet"}[i["state"]],
                hint={"ok": "", "stalled": "is the worker running? (Agents page → Temporal workers)",
                      "failing": "it keeps retrying with back-off; fix the cause above",
-                     "never": "start it: mi start-pollers (make up does this)"}[i["state"]])
+                     "never": "press 'Start pollers' here (or on the host: docker compose exec api mi start-pollers)"}[i["state"]])
         if mode == "pdi":
             def field_exists(table: str, element: str) -> bool | None:
                 rr = c.get("/api/now/table/sys_dictionary", params={

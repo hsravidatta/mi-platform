@@ -31,7 +31,7 @@ start(){
     (cd agents/mi-agent-$n && MI_TOOLS_URL=http://localhost:8000 MI_AGENT_KEY=${!keyvar:-} nohup $PY -m uvicorn mi_agent.server:app --port $port > $RUN/logs/agent-$n.log 2>&1 & echo $! >> $RUN/pids)
   done
   sleep 3
-  $PY -m mi.cli seed && $PY -m mi.cli start-pollers
+  { $PY -m mi.cli seed || echo "seed failed, continuing"; }; $PY -m mi.cli start-pollers
   echo "MI Cockpit: http://localhost:8000   Temporal UI: http://localhost:8233   logs: $RUN/logs/"
 }
 stop(){ [ -f $RUN/pids ] && { xargs -r kill < $RUN/pids 2>/dev/null || true; }; rm -f $RUN/pids; pkill -f "temporal server start-dev" || true; pkill -x nats-server || true; echo stopped; }

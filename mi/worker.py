@@ -22,7 +22,23 @@ async def main() -> None:
     worker = Worker(client, task_queue=settings.task_queue, workflows=workflows.ALL, activities=activities.ALL,
                     activity_executor=ThreadPoolExecutor(32), max_concurrent_activities=32)
     logging.info("worker started on task queue %s", settings.task_queue)
-    await worker.run()
+
+    async def keep_pollers() -> None:
+        """Pollers (ServiceNow intake, OpsRamp, health, Teams) must always run: start any that are missing, now and
+        every 5 minutes, so a failed bootstrap or a terminated poller heals itself."""
+        from mi.cli import ensure_pollers
+        await asyncio.sleep(5)
+        while True:
+            try:
+                res = await ensure_pollers(client, quiet=True)
+                started = [k for k, v in res.items() if v == "started"]
+                if started:
+                    logging.info("pollers started: %s", ", ".join(started))
+            except Exception as exc:
+                logging.warning("could not check pollers: %s", exc)
+            await asyncio.sleep(300)
+
+    await asyncio.gather(worker.run(), keep_pollers())
 
 
 if __name__ == "__main__":

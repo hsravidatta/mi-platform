@@ -102,6 +102,17 @@ def get_health(request: Request) -> dict:
     return {"connectors": health.state()}
 
 
+@router.post("/api/admin/pollers/start")
+async def start_pollers(request: Request) -> dict:
+    """Start any polling workflow that is not running (ServiceNow intake, OpsRamp, health checks, Teams sync)."""
+    u = admin(request)
+    from mi.api.app import temporal
+    from mi.cli import ensure_pollers
+    res = await ensure_pollers(await temporal(), quiet=True)
+    runtime.audit(actor(u), "pollers", "start", ", ".join(f"{k}: {v}" for k, v in res.items()))
+    return res
+
+
 @router.post("/api/admin/health/run")
 async def run_health(request: Request) -> dict:
     admin(request)

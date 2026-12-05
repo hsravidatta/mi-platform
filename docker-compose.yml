@@ -134,7 +134,8 @@ services:
   bootstrap:                                           # one-shot: schema, seed ServiceNow, start pollers
     <<: *core
     restart: "no"
-    command: ["sh", "-c", "mi init-db && mi seed && mi start-pollers"]
+    # pollers start even if seeding ServiceNow fails (workers also start any missing poller themselves)
+    command: ["sh", "-c", "mi init-db && { mi seed || echo 'seed failed: see above; continuing'; }; mi start-pollers"]
     depends_on:
       postgres: { condition: service_healthy }
       temporal: { condition: service_healthy }

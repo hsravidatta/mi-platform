@@ -239,6 +239,10 @@ make test        # platform unit tests + each LOB repo's tests
 
 ## Troubleshooting
 
+- **Agents page / ServiceNow test says the MI intake agent "has not polled yet"**: press **Start pollers** (Admin ▸
+  Integrations ▸ ServiceNow ▸ Test & health) or run `docker compose exec api mi start-pollers`. Workers also start
+  missing pollers by themselves within 5 minutes. `docker compose logs bootstrap` shows why the first start failed.
+
 | Symptom | Fix |
 |---|---|
 | `permission denied ... docker.sock` | Run `newgrp docker`, or log out and back in after `make install`. |
