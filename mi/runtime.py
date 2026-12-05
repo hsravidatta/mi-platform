@@ -209,9 +209,18 @@ def aliases() -> dict[str, str]:
 
 
 def brand(text: str, al: dict[str, str] | None = None) -> str:
-    """Replace product names with the company's aliases in human-readable text."""
+    """Replace product names with the company's aliases in human-readable text. Idempotent: text that already is the
+    alias is left alone, even when the alias contains the product name (e.g. 'ServiceNow Prod')."""
     if not text:
         return text
+    al = aliases() if al is None else al
+    for name, a in al.items():
+        pats = [rf"\b{re.escape(name)}\b"] + ([r"\bTeams\b"] if name == "Microsoft Teams" else [])
+        parts = text.split(a)
+        for p in pats:
+            parts = [re.sub(p, a, x) for x in parts]
+        text = a.join(parts)
+    return text
     al = aliases() if al is None else al
     for name, a in al.items():
         text = re.sub(rf"\b{re.escape(name)}\b", a, text)

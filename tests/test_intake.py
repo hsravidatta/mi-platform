@@ -69,3 +69,10 @@ def test_brand_aliases():
     al = {"ServiceNow": "IRIS", "Microsoft Teams": "DS Chat"}
     assert runtime.brand("P1 raised in ServiceNow, posted to Teams", al) == "P1 raised in IRIS, posted to DS Chat"
     assert runtime.brand("servicenow.example (lowercase hostnames stay)", al) == "servicenow.example (lowercase hostnames stay)"
+
+
+def test_brand_is_idempotent_when_alias_contains_product_name():
+    from mi import runtime
+    al = {"ServiceNow": "ServiceNow Prod", "Microsoft Teams": "MS Teams"}
+    once = runtime.brand("Resolved in ServiceNow; posted to Teams", al)
+    assert once == "Resolved in ServiceNow Prod; posted to MS Teams" and runtime.brand(once, al) == once

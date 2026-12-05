@@ -195,6 +195,7 @@ def diag_servicenow(deep: bool = True) -> dict:
             st.add("Major incidents query", OK, f"{len(rows)} open: " + (", ".join(
                 f"{x.get('number')} ({x.get('major_incident_state') or 'P' + str(x.get('priority', '?'))[:1]})" for x in rows[:6])
                 or "none right now"), _ms(t))
+        st.items.append(check_numbers(c))
         from mi.api.cockpit import intake_status
         i = intake_status()
         st.add("MI intake agent", {"ok": OK, "stalled": WARN}.get(i["state"], FAIL),
@@ -230,6 +231,49 @@ def diag_servicenow(deep: bool = True) -> dict:
                    "reachable" if rr.status_code < 400 else explain(rr),
                    hint="" if rr.status_code < 400 else "Tier 3 steps need it to raise emergency changes")
     return st.result()
+
+
+def check_numbers(c=None, limit: int = 30) -> dict:
+    """The incident numbers the Cockpit shows (and their parent links) against ServiceNow, read back by sys_id."""
+    from mi import db
+    from mi.clients.servicenow import explain
+    t = time.time()
+    rows = db.q("SELECT number, sys_id, parent FROM mi_incident WHERE NOT historical AND sys_id IS NOT NULL "
+                "ORDER BY updated_at DESC LIMIT %s", (limit,))
+    if not rows:
+        return {"name": "Incident numbers match", "status": OK, "detail": "nothing to compare yet", "ms": _ms(t), "hint": ""}
+    own = c is None
+    if own:
+        c = _snow_client()
+    try:
+        ids = ",".join(r["sys_id"] for r in rows)
+        r = c.get("/api/now/table/incident", params={"sysparm_query": f"sys_idIN{ids}", "sysparm_limit": len(rows),
+                                                      "sysparm_fields": "sys_id,number,parent_incident",
+                                                      "sysparm_exclude_reference_link": "true"})
+        if r.status_code >= 400:
+            return {"name": "Incident numbers match", "status": WARN, "detail": explain(r), "ms": _ms(t), "hint": ""}
+        sn = {x["sys_id"]: x for x in r.json().get("result", [])}
+    finally:
+        if own:
+            c.close()
+    missing = [x["number"] for x in rows if x["sys_id"] not in sn]
+    wrong = [f"{x['number']} is {sn[x['sys_id']]['number']} in ServiceNow" for x in rows
+             if x["sys_id"] in sn and sn[x["sys_id"]].get("number") != x["number"]]
+    if wrong:
+        return {"name": "Incident numbers match", "status": FAIL, "detail": "; ".join(wrong[:5]), "ms": _ms(t),
+                "hint": "the Cockpit shows a different number than ServiceNow: report this as a bug"}
+    if missing:
+        return {"name": "Incident numbers match", "status": WARN, "ms": _ms(t),
+                "detail": f"{len(rows) - len(missing)} match; not found in ServiceNow: {', '.join(missing[:6])}",
+                "hint": "deleted in ServiceNow, or created on another instance before the URL changed"}
+    return {"name": "Incident numbers match", "status": OK, "ms": _ms(t),
+            "detail": f"all {len(rows)} incidents the Cockpit tracks have the same number in ServiceNow"}
+
+
+def _snow_client() -> httpx.Client:
+    from mi import runtime
+    return httpx.Client(base_url=settings.snow_url.rstrip("/"), auth=(settings.snow_user, settings.snow_password),
+                        timeout=settings.snow_timeout, verify=runtime.verify(), headers={"Accept": "application/json"})
 
 
 def quick_servicenow() -> dict:

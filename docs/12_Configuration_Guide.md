@@ -109,6 +109,10 @@ Integrations ▸ ServiceNow ▸ Test & health, or on the MI intake agent's page)
 `docker compose exec api mi start-pollers`. Why bootstrap didn't do it: `docker compose logs bootstrap` (before
 0.9.2, a failed `mi seed`, for example a missing `u_external_id` field on the PDI, stopped it before the pollers).
 
+**Incident numbers.** The Cockpit shows ServiceNow's own `number` for every incident (stored with its `sys_id` when
+the incident is first read or created). *Test & health* step **Incident numbers match** reads the last 30 tracked
+incidents back by `sys_id` and compares the numbers; on a PDI each MI also has **Open in ServiceNow ↗**.
+
 **Resolution code.** When the platform resolves an incident it sets `close_code`. Newer ServiceNow releases use
 *Solution provided*, older ones *Solved (Permanently)*; a code the instance doesn't know leaves the field empty and
 the *close info mandatory* data policy then refuses the update. The platform reads the valid codes from `sys_choice`;
@@ -123,7 +127,9 @@ encoded query can match every incident.
 Every integration has a **Display name (alias)** under Admin ▸ Integrations ▸ <product> ▸ Configuration, for example
 ServiceNow → `IRIS` or `DSNow`, Microsoft Teams → your chat app's internal name. It replaces the product name
 everywhere people read it: Cockpit pages, the timeline and ticker, agent names, Teams posts and ServiceNow work
-notes. Admin keeps both (`IRIS (ServiceNow)`) so the connection is still recognisable. Up to 30 letters, digits,
+notes, dialogs and drawers (for example *"This becomes the resolution note in IRIS"*), the RCA report, the
+one-click approval page and the problem record's description. Without an alias the product name is used. Admin keeps
+both (`IRIS (ServiceNow)`) so the connection is still recognisable. Up to 30 letters, digits,
 spaces and `. & ( ) / + -`. Text written before the alias was set keeps the old name in the stored timeline.
 
 ## 2. Teams: cards, exec channel and the war room

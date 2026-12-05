@@ -294,14 +294,35 @@ const canApprove = a => a.tier <= PERM().approve_max_tier && PERM().approve_doma
 /* Company aliases for products (Admin → Integrations → Display name), e.g. ServiceNow → "IRIS". Applied to rendered text. */
 let ALIAS = {};
 const _reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/* Replace product names with aliases, never touching text that already is the alias (an alias may contain the
+   product name, e.g. "ServiceNow Prod"), so it can run any number of times on the same text. */
+function _brandText(t, escape) {
+  for (const [name, a] of Object.entries(ALIAS)) {
+    const rep = escape ? esc(a) : a;
+    const pats = [new RegExp(`\\b${_reEsc(name)}\\b`, "g")];
+    if (name === "Microsoft Teams") pats.push(/\bTeams\b/g);
+    t = t.split(rep).map(part => pats.reduce((x, re) => x.replace(re, rep), part)).join(rep);
+  }
+  return t;
+}
 function brandHtml(html) {
   if (!html || !Object.keys(ALIAS).length) return html;
-  for (const [name, a] of Object.entries(ALIAS)) {
-    html = html.replace(new RegExp(`\\b${_reEsc(name)}\\b`, "g"), esc(a));
-    if (name === "Microsoft Teams") html = html.replace(/\bTeams\b/g, esc(a));
-  }
-  return html;
+  return _brandText(html, true);
 }
+/* Everything else that appears on screen (dialogs, drawers, panes, test results, menus) is branded as it is added.
+   Admin pages keep both names ("IRIS (ServiceNow)") and are marked data-nobrand. Input values are never changed. */
+function brandNode(root) {
+  if (!Object.keys(ALIAS).length || !root) return;
+  if (root.nodeType === 3) { if (!root.parentElement?.closest("[data-nobrand],script,style,textarea")) { const v = _brandText(root.nodeValue, false); if (v !== root.nodeValue) root.nodeValue = v; } return; }
+  if (root.nodeType !== 1 || root.closest("[data-nobrand]") || /^(SCRIPT|STYLE|TEXTAREA)$/.test(root.tagName)) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {acceptNode: n =>
+    n.nodeType === 1 ? (n.hasAttribute("data-nobrand") || /^(SCRIPT|STYLE|TEXTAREA)$/.test(n.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT});
+  for (let n = w.nextNode(); n; n = w.nextNode()) { const v = _brandText(n.nodeValue, false); if (v !== n.nodeValue) n.nodeValue = v; }
+  root.querySelectorAll?.("[title],[placeholder],[aria-label]").forEach(el => ["title", "placeholder", "aria-label"].forEach(a => {
+    const v = el.getAttribute(a); if (v) { const b = _brandText(v, false); if (b !== v) el.setAttribute(a, b); } }));
+}
+new MutationObserver(ms => { if (!Object.keys(ALIAS).length) return; for (const m of ms) m.addedNodes.forEach(brandNode); })
+  .observe(document.documentElement, {childList: true, subtree: true});
 const alias = name => ALIAS[name] || name;
 function toast(html, kind = "", ms = 5000) {
   const t = document.createElement("div"); t.className = `toast ${kind}`; t.innerHTML = brandHtml(html);
@@ -414,6 +435,7 @@ async function render(soft = false) {
   const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: document.activeElement?.id} : null;
   try {
     const html = await (VIEWS[ROUTE.r] || VIEWS.dash)();
+    if (ROUTE.r === "admin") v.setAttribute("data-nobrand", ""); else v.removeAttribute("data-nobrand");
     if (html !== undefined) v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html);
     AFTER[ROUTE.r]?.();
   } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
@@ -710,6 +732,7 @@ VIEWS.mi = async () => {
       ${(i.awaiting_manual || i.workflow_stopped) && canDo("resolve") ? `<button class="primary" id="btn-resolve">Mark resolved</button>` : ""}
       ${i.resolve_error && canDo("resolve") ? `<button class="primary" id="btn-retry">Retry resolve</button>` : ""}
       ${canDo("pause") && !i.workflow_stopped ? `<button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}` : ""}
+      ${ME.itsm?.url && i.sys_id ? `<a href="${esc(ME.itsm.url)}/nav_to.do?uri=${encodeURIComponent(`incident.do?sys_id=${i.sys_id}`)}" target="_blank" rel="noopener"><button class="ghost" title="Open ${esc(i.number)} in ServiceNow">Open in ServiceNow ↗</button></a>` : ""}
       ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div></div>
   ${i.workflow_stopped ? `<div class="now human" style="margin-top:10px"><div class="ic">⚠</div><div><div class="h">The MI workflow stopped (${esc((i.workflow_status || "").toLowerCase())}) before resolving</div>
     <div class="d">Agents are no longer driving this MI. ${canDo("resolve") ? "Use <b>Mark resolved</b> to resolve it in ServiceNow and draft the RCA." : "A MIM manager can resolve it."} Details are in the Temporal UI (workflow mi-${esc(i.number)}).</div></div></div>` : ""}
@@ -1619,7 +1642,7 @@ AFTER.admin = () => {
 
 /* ---------------------------------------------------------------- boot */
 (async () => {
-  ME = await api("/api/me"); ALIAS = ME.aliases || {};
+  ME = await api("/api/me"); ALIAS = ME.aliases || {}; brandNode(document.body);
   initMenu(); await loadProfile();
   CACHE.myName = ME.display || ME.name;
   if (canDo("presenter")) {

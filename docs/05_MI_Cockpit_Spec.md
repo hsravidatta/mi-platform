@@ -40,7 +40,8 @@ under the header shows the last agent actions across all MIs.
 
 - **Ownership.** Anyone who can post in war rooms can **take** an MI; MIM managers and admins can **assign** it to
   someone or **release** it. The owner is shown on cards, rows and the MI header, recorded in the timeline and as a
-  ServiceNow work note, and drives **My MIs**.
+  ServiceNow work note, and drives **My MIs**. An MI nobody owns is given **automatically** to the person who declares
+  it or marks it resolved (an existing owner is never replaced), so no MI is closed without an owner.
 - **Dialogs** (Mark resolved, Reject, deletes, password) use the Cockpit's own themed dialog, not the browser's.
 - **Many MIs.** Lists read one batch of queries for any number of MIs (no per-MI workflow queries), the dashboard is
   computed at most every 3 s for all viewers, the database uses a connection pool, and live updates re-render at

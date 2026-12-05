@@ -153,7 +153,8 @@ def cockpit(request: Request):
 def me(request: Request) -> dict:
     u = need_user(request)
     from mi import runtime
-    return {**u, "permissions": access.permissions(u["role"]), "aliases": runtime.aliases()}
+    return {**u, "permissions": access.permissions(u["role"]), "aliases": runtime.aliases(),
+            "itsm": {"mode": settings.itsm_adapter, "url": settings.snow_url.rstrip("/") if settings.itsm_adapter == "pdi" else ""}}
 
 
 @app.get("/api/access")
@@ -276,6 +277,23 @@ def warroom_join(number: str, request: Request) -> dict:
     return {"ok": True, "name": name}
 
 
+def auto_own(number: str, u: dict, why: str) -> None:
+    """An MI that nobody owns is given to the person acting on it (declaring, marking resolved), so it is never
+    closed without an owner. An existing owner is never replaced."""
+    name = u.get("display", u["name"])
+    row = db.q1("UPDATE mi_incident SET owner=%s, owner_name=%s, owned_at=now() WHERE number=%s AND owner IS NULL "
+                "RETURNING sys_id", (u["name"], name, number))
+    if not row:
+        return
+    events.emit(number, name, "owner_changed", f"{name} owns this MI (automatically: {why})", actor_type="human")
+    try:
+        if row["sys_id"]:
+            from mi.clients.servicenow import ServiceNow
+            ServiceNow().work_note("incident", row["sys_id"], f"MI owner in the MI Cockpit: {name} ({why})")
+    except Exception as exc:
+        log.info("owner work note failed: %s", exc)
+
+
 async def _wf_running(number: str) -> bool:
     try:
         d = await (await temporal()).get_workflow_handle(f"mi-{number}").describe()
@@ -306,6 +324,7 @@ async def _resolve_directly(number: str, note: str, by: str) -> None:
 async def manual_resolve(number: str, request: Request, body: dict = Body(default={})) -> dict:
     u = need(request, "resolve")
     note, by = (body.get("note") or "")[:500], f"{u['name']} ({u['auth']})"
+    await asyncio.to_thread(auto_own, number, u, "marked it resolved")
     if await _wf_running(number):
         await (await temporal()).get_workflow_handle(f"mi-{number}").signal(
             "command", {"command": "resolve", "note": note, "by": by})
@@ -317,6 +336,7 @@ async def manual_resolve(number: str, request: Request, body: dict = Body(defaul
 @app.post("/api/mi/{number}/retry-resolve")
 async def retry_resolve(number: str, request: Request) -> dict:
     u = need(request, "resolve")
+    await asyncio.to_thread(auto_own, number, u, "resolved it")
     if await _wf_running(number):
         await (await temporal()).get_workflow_handle(f"mi-{number}").signal("command", {"command": "retry_resolve"})
         events.emit(number, u["name"], "override", f"Retry resolve requested by {u['name']}", actor_type="human")
@@ -449,8 +469,11 @@ async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> 
     u = need_user(request)
     if body.get("decision") not in ("approve", "reject"):
         raise HTTPException(400, "decision must be approve or reject")
-    return await _decide(approval_id, body["decision"], f"{u.get('display', u['name'])} ({u['auth']})", u["role"],
-                         body.get("reason", ""))
+    r = await _decide(approval_id, body["decision"], f"{u.get('display', u['name'])} ({u['auth']})", u["role"],
+                      body.get("reason", ""))
+    if body["decision"] == "approve" and approval_id.endswith("-declare") and (not isinstance(r, dict) or r.get("ok", True)):
+        await asyncio.to_thread(auto_own, approval_id[: -len("-declare")], u, "declared it")
+    return r
 
 
 @app.get("/approvals/{approval_id}", response_class=HTMLResponse)
@@ -462,7 +485,8 @@ def approval_page(approval_id: str, request: Request, d: str = "approve"):
         raise HTTPException(404, "approval not found")
     e = html.escape
     dec = "approve" if d == "approve" else "reject"
-    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    from mi import runtime
+    return runtime.brand(f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Approval {e(approval_id)}</title><style>body{{background:#0b1222;color:#e2e8f0;font:15px/1.6 system-ui;display:grid;place-items:center;min-height:100vh;margin:0}}
 .c{{background:#111a2e;border:1px solid #1e293b;border-radius:12px;padding:24px;width:min(520px,92vw)}}dt{{color:#94a3b8;font-size:12px}}dd{{margin:0 0 10px}}
 button{{padding:11px 16px;border:0;border-radius:8px;font-weight:600;cursor:pointer;margin-right:8px;font-size:15px}}.a{{background:#34d399;color:#05261a}}.r{{background:#fb7185;color:#3b0a14}}</style></head>
@@ -472,7 +496,7 @@ button{{padding:11px 16px;border:0;border-radius:8px;font-weight:600;cursor:poin
 <dt>Change</dt><dd>{e(row['change_number'] or '—')}</dd><dt>Status</dt><dd id="s">{e(row['status'])}</dd></dl>
 <button class="{'a' if dec == 'approve' else 'r'}" id="go">Confirm: {dec}</button><a href="/" style="color:#22d3ee">Open MI Cockpit</a>
 <script>document.getElementById('go').onclick=async()=>{{const r=await fetch('/api/approvals/{e(approval_id)}/decision',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{decision:'{dec}'}})}});
-const j=await r.json();document.getElementById('s').textContent=r.ok?(j.ok?'Decision recorded · workflow resumed':'Already '+j.status):(j.detail||'error');}}</script></div></body></html>"""
+const j=await r.json();document.getElementById('s').textContent=r.ok?(j.ok?'Decision recorded · workflow resumed':'Already '+j.status):(j.detail||'error');}}</script></div></body></html>""")
 
 
 @app.get("/reports/{number}", response_class=HTMLResponse)
@@ -482,8 +506,9 @@ def report_page(number: str, request: Request):
     row = db.q1("SELECT body FROM mi_report WHERE incident=%s", (number,))
     if not row:
         raise HTTPException(404, "no report yet")
+    from mi import runtime
     from mi.api.report_html import render
-    return render(row["body"])
+    return runtime.brand(render(row["body"]))
 
 
 # ------------------------------------------------------------------ live stream (SSE)

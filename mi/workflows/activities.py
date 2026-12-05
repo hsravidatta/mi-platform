@@ -10,7 +10,7 @@ from typing import Any
 import nats
 from temporalio import activity
 
-from mi import db, events, warroom
+from mi import db, events, runtime, warroom
 from mi.agents import a2a_client, commander, rca, runbook, summary
 from mi.clients import teams
 from mi.clients.opsramp import OpsRamp
@@ -346,7 +346,7 @@ def rca_report(number: str) -> dict:
     prb = _sn().create("problem", {
         "short_description": f"RCA for {number}: {(body['root_cause']['statement'] or '')[:120]}",
         "cmdb_ci": (inc or {}).get("cmdb_ci", ""), "state": "101", "first_reported_by_task": number,
-        "description": body["narrative"],
+        "description": runtime.brand(body["narrative"]),
         "u_open_actions": "; ".join(f"{p['action']} ({p['owner']}, {p['due_days']} days)" for p in body["preventive_actions"]),
         "u_external_id": f"rca-{number}"})
     body["problem"] = prb.get("number")
