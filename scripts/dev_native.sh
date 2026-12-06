@@ -18,6 +18,7 @@ start(){
   l mock-servicenow $PY -m uvicorn mi.mocks.servicenow_app:app --port 8100
   l mock-opsramp $PY -m uvicorn mi.mocks.opsramp_app:app --port 8200
   l mock-observability $PY -m uvicorn mi.mocks.observability_app:app --port 8700
+  l mock-mail $PY -m uvicorn mi.mocks.mail_app:app --port 8025
   l mock-litellm $PY -m uvicorn mi.mocks.litellm_app:app --port 8800
   l mock-graph $PY -m uvicorn mi.mocks.graph_app:app --port 8600
   l lab-sap $PY -m uvicorn mi.lab.sap_app:app --port 8300

@@ -74,6 +74,12 @@ approvals, owner changes, failures, posted updates) plus everything on MIs you o
 * **My MIs** = MIs you own **plus** unowned MIs you acted on as a person from any channel (resolved, approved, pushed an
   update…); resolved ones stay for 30 days. Approving any step on an unowned MI also makes you its owner.
 
+### Phones and tablets
+The Cockpit is responsive: below 900 px the top navigation becomes a scrollable row, side menus become scrollable
+chips, forms stack and the war room becomes one column; below 640 px the Incidents list shows one card per MI, KPI
+tiles go two per row, wide tables scroll inside their card, the drawer takes the full width and the demo controls are
+hidden. Checked at 390 × 844 (phone) and 820 × 1180 (tablet) with no sideways scrolling on any page.
+
 ## 5. AI usage metering
 
 Every model call is one row in `mi_llm_call`: time, **incident, agent, model alias and name, input tokens, output tokens,

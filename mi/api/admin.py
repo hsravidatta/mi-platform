@@ -130,6 +130,73 @@ def get_scale(request: Request) -> dict:
     return {"load": load, "startup": startup}
 
 
+# ------------------------------------------------------------------ database & cache (datastore file)
+def _ds_values(kind: str, body: dict) -> dict:
+    from mi import datastore
+    from mi.config import settings
+    if kind not in ("postgres", "redis"):
+        raise HTTPException(400, "kind must be postgres or redis")
+    cur = datastore.merge_current(kind, settings.pg_dsn_env, settings.redis_url_env)
+    return datastore.merge_form(kind, body.get("values") or {}, cur)
+
+
+@router.get("/api/admin/datastore")
+def ds_get(request: Request) -> dict:
+    admin(request)
+    from mi import datastore
+    from mi.config import settings
+    return datastore.describe(settings.pg_dsn_env, settings.redis_url_env)
+
+
+@router.post("/api/admin/datastore/test")
+def ds_test(request: Request, body: dict = Body(...)) -> dict:
+    admin(request)
+    from mi import datastore
+    kind = body.get("kind", "")
+    v = _ds_values(kind, body)
+    return datastore.test_pg(v) if kind == "postgres" else datastore.test_redis(v)
+
+
+@router.put("/api/admin/datastore")
+def ds_save(request: Request, body: dict = Body(...)) -> dict:
+    """Saved only if a connection test with exactly these values passes; applies when services restart."""
+    u = admin(request)
+    from mi import datastore
+    kind = body.get("kind", "")
+    v = _ds_values(kind, body)
+    r = datastore.test_pg(v) if kind == "postgres" else datastore.test_redis(v)
+    if not r["ok"]:
+        raise HTTPException(400, "Not saved: the connection test failed — " + "; ".join(
+            f"{s['name']}: {s['detail']}" for s in r["steps"] if s["status"] == "fail"))
+    datastore.save(kind, v, u["name"])
+    shown = f"{v.get('user') or v.get('username') or ''}@{v.get('host')}:{v.get('port')}/{v.get('database', v.get('db'))}"
+    runtime.audit(u["name"], "datastore", kind, f"saved {shown} (applies after restart)")
+    return {"ok": True, "test": r, "restart_needed": True}
+
+
+@router.delete("/api/admin/datastore/{kind}")
+def ds_reset(kind: str, request: Request) -> dict:
+    u = admin(request)
+    from mi import datastore
+    datastore.reset(kind)
+    runtime.audit(u["name"], "datastore", kind, "back to .env (applies after restart)")
+    return {"ok": True, "restart_needed": True}
+
+
+@router.post("/api/admin/datastore/restart")
+def ds_restart(request: Request) -> dict:
+    u = admin(request)
+    from mi import datastore
+    from mi.config import settings
+    import os
+    if os.environ.get("MI_SUPERVISED") != "1":
+        raise HTTPException(409, "These services are not run by Docker here: restart them yourself "
+                                 "(scripts/dev_native.sh stop && start).")
+    ok = datastore.request_restart(settings.redis_url)
+    runtime.audit(u["name"], "datastore", "restart", "platform services asked to restart")
+    return {"ok": ok}
+
+
 @router.get("/api/admin/health")
 def get_health(request: Request) -> dict:
     admin(request)

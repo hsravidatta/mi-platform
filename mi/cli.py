@@ -135,11 +135,17 @@ def main() -> None:
     sc.add_argument("name", default="S3", nargs="?")
     sub.add_parser("reset")
     adm = sub.add_parser("admin", help="break-glass user management (when nobody can open Admin)")
-    adm.add_argument("action", choices=["set-password", "grant-admin", "revoke-admin", "enable", "list"])
+    adm.add_argument("action", choices=["set-password", "grant-admin", "revoke-admin", "enable", "list", "datastore-reset"])
     adm.add_argument("login", nargs="?")
     adm.add_argument("password", nargs="?")
     sub.add_parser("health", help="run all connection checks once and print them")
     a = p.parse_args()
+    if a.cmd == "admin" and a.action == "datastore-reset":     # before anything touches the database
+        from mi import datastore
+        datastore.reset()
+        print(f"Database/cache settings saved in Admin removed ({datastore.path()}); .env (PG_DSN, REDIS_URL) applies "
+              "after the services restart.")
+        return
     if a.cmd not in ("init-db",):
         try:
             from mi import runtime

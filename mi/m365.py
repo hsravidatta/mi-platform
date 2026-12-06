@@ -127,6 +127,8 @@ def scopes() -> list[str]:
         s.append(READ_SCOPE)
     if getattr(settings, "m365_read_transcripts", False):
         s.append(TRANSCRIPT_SCOPE)
+    if getattr(settings, "email_mode", "") == "graph":
+        s.append("Mail.Send")               # share RCA reports from the sender's own mailbox
     return s
 
 

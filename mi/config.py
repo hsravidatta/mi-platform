@@ -18,11 +18,21 @@ def _pairs(raw: str) -> dict[str, str]:
     return out
 
 
+def _ds(kind: str) -> str:
+    from mi import datastore
+    if kind == "pg":
+        return datastore.effective_pg(_env("PG_DSN", "postgresql://mi:mi@localhost:5432/mi"))
+    return datastore.effective_redis(_env("REDIS_URL", "redis://localhost:6379/0"))
+
+
 @dataclass
 class Settings:
     # infrastructure
-    pg_dsn: str = field(default_factory=lambda: _env("PG_DSN", "postgresql://mi:mi@localhost:5432/mi"))
-    redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    # Postgres and Redis: Admin → Database & cache (datastore file) wins over .env; read once at process start
+    pg_dsn_env: str = field(default_factory=lambda: _env("PG_DSN", "postgresql://mi:mi@localhost:5432/mi"))
+    redis_url_env: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    pg_dsn: str = field(default_factory=lambda: _ds("pg"))
+    redis_url: str = field(default_factory=lambda: _ds("redis"))
     nats_url: str = field(default_factory=lambda: _env("NATS_URL", "nats://localhost:4222"))
     temporal_host: str = field(default_factory=lambda: _env("TEMPORAL_HOST", "localhost:7233"))
     temporal_namespace: str = field(default_factory=lambda: _env("TEMPORAL_NAMESPACE", "default"))
@@ -92,6 +102,29 @@ class Settings:
     model_fast: str = field(default_factory=lambda: _env("LITELLM_MODEL_FAST", "mi-fast"))
     model_reasoning: str = field(default_factory=lambda: _env("LITELLM_MODEL_REASONING", "mi-reasoning"))
     cassette_dir: str = field(default_factory=lambda: _env("LLM_CASSETTE_DIR", "recordings"))
+
+    # Outgoing e-mail (RCA reports and other shares). Only allow-listed recipient domains are ever used.
+    email_mode: str = field(default_factory=lambda: _env("EMAIL_MODE", "smtp"))        # off | smtp | graph
+    smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST", "localhost"))
+    smtp_port: int = field(default_factory=lambda: int(_env("SMTP_PORT", "2525")))
+    smtp_security: str = field(default_factory=lambda: _env("SMTP_SECURITY", "none"))  # none | starttls | ssl
+    smtp_user: str = field(default_factory=lambda: _env("SMTP_USER", ""))
+    smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD", ""))
+    email_from: str = field(default_factory=lambda: _env("EMAIL_FROM", "mi-cockpit@northwind.example"))
+    email_from_name: str = field(default_factory=lambda: _env("EMAIL_FROM_NAME", "MI Cockpit"))
+    email_allowed_domains: str = field(default_factory=lambda: _env("EMAIL_ALLOWED_DOMAINS", ""))
+
+    # OpenTelemetry export of the platform's own traces, metrics and logs (Admin → Telemetry)
+    otel_enabled: bool = field(default_factory=lambda: _env("OTEL_ENABLED", "false").lower() in ("1", "true", "yes"))
+    otel_endpoint: str = field(default_factory=lambda: _env("OTEL_ENDPOINT", _env("OTEL_COLLECTOR_EMU", "")))
+    otel_protocol: str = field(default_factory=lambda: _env("OTEL_PROTOCOL", "http/protobuf"))
+    otel_headers: str = field(default_factory=lambda: _env("OTEL_HEADERS", ""))
+    otel_traces: bool = field(default_factory=lambda: _env("OTEL_TRACES", "true").lower() in ("1", "true", "yes"))
+    otel_metrics: bool = field(default_factory=lambda: _env("OTEL_METRICS", "true").lower() in ("1", "true", "yes"))
+    otel_logs: bool = field(default_factory=lambda: _env("OTEL_LOGS", "false").lower() in ("1", "true", "yes"))
+    otel_sample_ratio: float = field(default_factory=lambda: float(_env("OTEL_SAMPLE_RATIO", "1.0")))
+    otel_insecure: bool = field(default_factory=lambda: _env("OTEL_INSECURE", "false").lower() in ("1", "true", "yes"))
+    otel_environment: str = field(default_factory=lambda: _env("OTEL_ENVIRONMENT", "prototype"))
 
     # LOB agents (separate repos, A2A)
     agent_urls: dict[str, str] = field(default_factory=lambda: {

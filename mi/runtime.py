@@ -151,6 +151,33 @@ DEFS: list[Def] = [
     Def("llm_prices", "litellm", "Prices for cost estimates", "json", None, "LLM_PRICES",
         'USD per 1M tokens, input and output, by model name or alias; "*" for any other. '
         'e.g. {"mi-fast": [0.25, 1.25], "mi-reasoning": [3, 15]}. Empty = no cost shown.', default="{}"),
+    # OpenTelemetry (the platform's own telemetry)
+    Def("otel_enabled", "telemetry", "Export telemetry", "bool", "otel_enabled", "OTEL_ENABLED", "send the platform's traces, metrics and logs over OTLP"),
+    Def("otel_endpoint", "telemetry", "OTLP endpoint", "url", "otel_endpoint", "OTEL_ENDPOINT",
+        "collector or vendor base URL without /v1/…, e.g. http://otel-collector:4318 (HTTP) or http://otel-collector:4317 (gRPC)"),
+    Def("otel_protocol", "telemetry", "Protocol", "select", "otel_protocol", "OTEL_PROTOCOL", "", ["http/protobuf", "grpc"]),
+    Def("otel_headers", "telemetry", "Headers", "secret", "otel_headers", "OTEL_HEADERS",
+        "comma-separated key=value, e.g. Authorization=Api-Token …, x-honeycomb-team=…, DD-API-KEY=…"),
+    Def("otel_traces", "telemetry", "Traces", "bool", "otel_traces", "OTEL_TRACES", "HTTP in/out, Postgres, Redis, Temporal workflows and activities"),
+    Def("otel_metrics", "telemetry", "Metrics", "bool", "otel_metrics", "OTEL_METRICS", "HTTP, MIs, approvals, integration health, AI tokens, events, e-mail"),
+    Def("otel_logs", "telemetry", "Logs", "bool", "otel_logs", "OTEL_LOGS", "Python logs at INFO and above"),
+    Def("otel_sample_ratio", "telemetry", "Trace sample ratio", "float", "otel_sample_ratio", "OTEL_SAMPLE_RATIO", "1 = every trace, 0.1 = 10 %"),
+    Def("otel_insecure", "telemetry", "gRPC without TLS", "bool", "otel_insecure", "OTEL_INSECURE", "only for an in-cluster collector"),
+    Def("otel_environment", "telemetry", "Environment name", "str", "otel_environment", "OTEL_ENVIRONMENT", "resource attribute deployment.environment.name"),
+    # Outgoing e-mail
+    Def("email_mode", "email", "Send e-mail with", "select", "email_mode", "EMAIL_MODE",
+        "smtp = your relay or Exchange Online SMTP AUTH (the emulator by default); graph = the sender's own Microsoft 365 "
+        "mailbox (Mail.Send, delegated); off = no e-mail", ["smtp", "graph", "off"]),
+    Def("email_allowed_domains", "email", "Allowed recipient domains", "str", "email_allowed_domains", "EMAIL_ALLOWED_DOMAINS",
+        "comma-separated, e.g. northwind.example, northwind.co.uk. Empty = the domains of registered users. "
+        "Anything else is refused, whoever sends it"),
+    Def("email_from", "email", "From address", "str", "email_from", "EMAIL_FROM", "SMTP only; must be allowed to send on your relay"),
+    Def("email_from_name", "email", "From name", "str", "email_from_name", "EMAIL_FROM_NAME"),
+    Def("smtp_host", "email", "SMTP host", "str", "smtp_host", "SMTP_HOST", "e.g. smtp.office365.com or your relay"),
+    Def("smtp_port", "email", "SMTP port", "int", "smtp_port", "SMTP_PORT", "587 with STARTTLS, 465 with SSL, 25 on an internal relay"),
+    Def("smtp_security", "email", "SMTP security", "select", "smtp_security", "SMTP_SECURITY", "", ["starttls", "ssl", "none"]),
+    Def("smtp_user", "email", "SMTP user", "str", "smtp_user", "SMTP_USER", "empty for an unauthenticated internal relay"),
+    Def("smtp_password", "email", "SMTP password", "secret", "smtp_password", "SMTP_PASSWORD"),
     # Microsoft 365 / Teams (delegated Graph)
     Def("m365_mode", "teams", "Teams integration", "select", "m365_mode", "M365_MODE",
         "live = your tenant via each MIM manager's Microsoft 365 token; emulator = built-in demo Teams; off = webhook only",
@@ -323,6 +350,8 @@ def init() -> None:
     _brand.init()
     from mi import usage as _usage
     db.q(_usage.SQL)
+    from mi import mailer as _mailer
+    db.q(_mailer.SQL)
 
 
 def _raw() -> dict[str, dict]:

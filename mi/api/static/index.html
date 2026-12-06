@@ -33,7 +33,7 @@ input,select,textarea{font:inherit;color:var(--text);background:var(--panel2);bo
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .mono{font-family:var(--mono);font-size:12.5px}.muted{color:var(--muted)}.dim{color:var(--dim)}.small{font-size:12px}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.spacer{flex:1}
-.grid{display:grid;gap:14px}
+.grid{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
 .card h3{margin:0 0 10px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:600}
 .pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;background:var(--chip);border:1px solid var(--line2);font-size:12px;white-space:nowrap}
@@ -99,7 +99,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .tabs a{padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;font-weight:500}
 .tabs a.on{color:var(--text);border-color:var(--accent)}.tabs a:hover{text-decoration:none;color:var(--text)}
 .cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:14px}
-@media(max-width:1000px){.cols{grid-template-columns:1fr}.mis{grid-template-columns:1fr}}
+@media(max-width:1000px){.cols{grid-template-columns:minmax(0,1fr)}.mis{grid-template-columns:minmax(0,1fr)}}
 .appr{border:1px solid var(--warn-line2);background:var(--appr-bg);border-radius:10px;padding:12px;margin-top:10px}
 .appr dl{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:8px 0;font-size:13px}.appr dt{color:var(--muted)}.appr dd{margin:0}
 .ev{display:grid;grid-template-columns:70px 22px 1fr;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
@@ -244,7 +244,7 @@ table.usage td.num,table.usage th.num{text-align:right;font-variant-numeric:tabu
 .ubar b{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;flex:none}
 .uchart{width:100%;height:auto;max-height:180px}.uchart .bar{fill:var(--accent);opacity:.7}.uchart .ub:hover .bar{opacity:1}
 .uchart .axis{stroke:var(--line);stroke-width:1}.uchart .lbl{fill:var(--dim);font-size:10px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:1100px){.grid2{grid-template-columns:1fr}}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}@media(max-width:1100px){.grid2{grid-template-columns:minmax(0,1fr)}}
 table.matrix td.mx{text-align:center;padding:3px}table.matrix td.mx a{display:block;border-radius:6px;padding:4px 0;font-weight:700;background:color-mix(in srgb,var(--accent) calc(var(--a)*100%),transparent);color:var(--text)}
 table.matrix td.mx.z{color:var(--dim)}table.matrix th{text-align:center}table.matrix th:first-child{text-align:left}
 details.team{border-top:1px solid var(--line);padding:4px 0}details.team summary{cursor:pointer;padding:4px 0;list-style:none}details.team summary::before{content:"▸ ";color:var(--dim)}details.team[open] summary::before{content:"▾ "}
@@ -257,6 +257,48 @@ details.team{border-top:1px solid var(--line);padding:4px 0}details.team summary
 .welcome li{line-height:1.45}.welcome li>b{display:block}
 .help h3{margin:16px 0 6px}.help dl{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;margin:0}.help dt{font-weight:600}.help dd{margin:0}
 kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--panel2)}
+.shp{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.shp:last-child{border-bottom:0}.shp:hover{background:var(--hover)}.shp input{margin-top:4px}
+/* ---------- responsive: tablet (≤ 900px) and phone (≤ 640px) ---------- */
+.stepper-wrap{overflow-x:auto}
+@media(max-width:900px){
+  .top{flex-wrap:wrap;row-gap:6px;padding:8px 12px}
+  header nav{order:10;flex-basis:100%;padding-bottom:2px;scrollbar-width:none}header nav::-webkit-scrollbar{display:none}
+  #presenter{flex-wrap:wrap}
+  main{padding:14px 12px 70px}
+  nav.side{position:static!important;display:flex;flex-wrap:nowrap;overflow-x:auto;gap:6px;padding:6px!important;scrollbar-width:thin}
+  nav.side h4{display:none}nav.side a{flex:none;white-space:nowrap;border:1px solid var(--line);border-radius:999px;padding:5px 12px!important}
+  .form{grid-template-columns:1fr}.form label{padding-top:4px}
+  .steps li{grid-template-columns:22px 1fr;}.steps li>*:nth-child(3),.steps li>*:nth-child(4){grid-column:2}
+  .wr{grid-template-columns:1fr;height:auto}.wr .chat .msgs{max-height:60vh}
+  .stepper{min-width:640px}
+}
+@media(max-width:640px){
+  .live #livetxt,#tickscope option{font-size:12px}.live #livetxt{display:none}
+  #presenter{display:none!important}   /* demo controls are a desktop thing */
+  .card>.row{flex-wrap:wrap}
+  .tickrow{font-size:12px}#tickscope{padding-left:10px;max-width:120px}
+  h1{font-size:20px}.mihead .num{font-size:22px}.mihead h1{font-size:17px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.kpi .v{font-size:22px}
+  .mihead .wshead{flex-direction:column;align-items:stretch}.mihead .wshead>.row{flex-wrap:wrap}
+  .card{padding:12px}
+  table:not(.mitable){display:block;overflow-x:auto;max-width:100%}
+  /* Incidents list: one card per MI */
+  .mitable tr:first-child{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);padding-bottom:6px}
+  .mitable tr:first-child th{border:0;padding:0}.mitable tr:first-child th:not(:has(.sortbtn)){display:none}
+  .mitable tr.click{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;padding:10px 2px;border-bottom:1px solid var(--line)}
+  .mitable tr.click td{display:block;border:0;padding:0}
+  .mitable tr.click td:nth-child(1){grid-row:1/3}.mitable tr.click td:nth-child(2){grid-column:2/4}
+  .mitable tr.click td:nth-child(3){grid-column:2}.mitable tr.click td:nth-child(4){grid-column:3;grid-row:2;text-align:right}
+  .mitable tr.click td:nth-child(5){grid-column:1/4}.mitable tr.click td:nth-child(6){grid-column:1/4;color:var(--muted)}
+  .mitable tr.click td:nth-child(6) .dim{display:inline;margin-left:6px}
+  #misq{width:100%!important}
+  .pager{flex-wrap:wrap}
+  .drawer{width:100vw;padding:14px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .welcome ol{grid-template-columns:1fr}
+  .matrix{font-size:12px}
+  #focusbar{right:8px;bottom:8px}
+}
 </style>
 </head>
 <body>
@@ -498,6 +540,7 @@ async function render(soft = false) {
     if (html !== undefined) { delete v.dataset.misbound; delete v.dataset.misview; v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html); }
     AFTER[ROUTE.r]?.();
     applyFocus();
+    if (innerWidth <= 900 && !soft) { const on = document.querySelector("nav.side a.on"); on?.parentElement.scrollTo({left: on.offsetLeft - 12}); }
   } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
   if (keep) {
     scrollTo(0, keep.y);
@@ -1078,7 +1121,7 @@ VIEWS.mi = async () => {
     <div class="h">${i.comms_pending.kind === "initial" ? "Initial notification" : i.comms_pending.kind === "final" ? "Final update" : "Update"} ready for approval${i.comms_pending.due_at ? ` · due ${new Date(i.comms_pending.due_at) < new Date() ? "now" : tm(i.comms_pending.due_at)}` : ""}</div>
     <div class="d">${i.owner === ME.name ? "Review it, edit if needed, and post it to the war-room and exec channels." : i.owner ? `Waiting for ${esc(i.owner_name || i.owner)} (MI owner) to approve.` : "No owner yet: a MIM manager who approves it becomes the owner."}</div></div>
     <a href="#/mi/${esc(i.number)}/updates"><button class="primary">Review update</button></a></div>` : ""}
-  ${i.mode === "mi" ? `<div class="card" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
+  ${i.mode === "mi" ? `<div class="card stepper-wrap" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
   <div style="margin-top:12px">${nowBox(i.now, false, pending)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
   <div class="two"><nav class="side" aria-label="MI sections">${tabs.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) =>
     `<a href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}${c !== undefined && c !== "" ? `<span class="c">${esc(c)}</span>` : ""}</a>`).join("")}`).join("")}</nav>
@@ -1141,6 +1184,7 @@ AFTER.mi = () => {
   if (ROUTE.tab === "updates") commsPane(i);
   if (ROUTE.tab === "context") ctxPane(i);
   if (ROUTE.tab === "ai") aiPane(i);
+  if (ROUTE.tab === "report") shareLog(i.number);
   $("#btn-wfresume")?.addEventListener("click", async () => {
     if (!await confirmDlg(`Resume the workflow of ${i.number}?`, "The step that failed runs again; everything already done is kept.", "Resume")) return;
     try { await post(`/api/mi/${i.number}/workflow/resume`); toast(`${esc(i.number)}: workflow resumed — agents are driving it again.`, "ok"); setTimeout(() => render(true), 1500); }
@@ -1240,9 +1284,52 @@ function wsSummary(w) {
 }
 function wsReport(w) {
   if (!w.report) return `<div class="empty">The RCA agent drafts the report automatically when the MI is resolved: five whys, contributing factors, SME notes from the war room, approvals, timeline and preventive actions. It also raises a ServiceNow problem record.</div>`;
-  return `<div class="row" style="margin-bottom:8px"><span class="muted small">${esc(w.report.status || "")}${w.report.problem ? ` · problem ${esc(w.report.problem)}` : ""}</span><span class="spacer"></span><a href="/reports/${esc(w.incident.number)}" target="_blank">Open full page / print →</a></div>
+  return `<div class="row" style="margin-bottom:8px;flex-wrap:wrap"><span class="muted small">${esc(w.report.status || "")}${w.report.problem ? ` · problem ${esc(w.report.problem)}` : ""}</span><span class="spacer"></span>
+    <button class="primary" id="btn-share" data-n="${esc(w.incident.number)}">✉ Share by e-mail</button><a href="/reports/${esc(w.incident.number)}" target="_blank">Open full page / print →</a></div>
+    <div id="sharelog" class="small muted" style="margin-bottom:8px"></div>
     <iframe src="/reports/${esc(w.incident.number)}" title="RCA report" style="width:100%;height:75vh;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>`;
 }
+
+/* Share the RCA report by e-mail: registered people or typed addresses, allowed domains only (enforced on the server). */
+async function shareLog(n) {
+  const box = $("#sharelog"); if (!box) return;
+  try { const h = (await api(`/api/mi/${encodeURIComponent(n)}/emails`)).filter(x => x.kind === "rca_report");
+    box.innerHTML = h.length ? "Shared: " + h.slice(0, 5).map(x => `${x.status === "sent" ? "✓" : "✕"} ${tm(x.ts)} by ${esc(x.sender)} to ${esc(x.recipients.join(", "))}${x.error ? ` <span style="color:var(--crit)">(${esc(x.error)})</span>` : ""}`).join(" · ") : ""; } catch {}
+}
+async function shareDrawer(n) {
+  const r = await api("/api/mail/recipients"), picked = new Set();
+  const d = $("#drawer");
+  const doms = r.domains.join(", ");
+  d.innerHTML = `<div class="row"><h2 style="margin:0">Share RCA report ${esc(n)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    ${r.mode === "off" ? `<div class="now human" style="margin-top:10px"><div class="d">E-mail is turned off. An admin can turn it on in Admin → Integrations → E-mail.</div></div>` : ""}
+    <p class="small muted">The mail carries a summary, a link and the full report attached. Only addresses in <b>${esc(doms || "no domain")}</b> can receive it.</p>
+    <label class="small" for="sh-q">People on the platform</label>
+    <input type="search" id="sh-q" placeholder="Find a person or team" autocomplete="off" style="width:100%;margin:4px 0 6px">
+    <div id="sh-list" style="max-height:34vh;overflow:auto;border:1px solid var(--line);border-radius:8px">${r.people.map(p => `<label class="shp" data-q="${esc((p.name + " " + p.team + " " + p.upn).toLowerCase())}">
+      <input type="checkbox" value="${esc(p.upn)}"> <span><b>${esc(p.name)}</b> <span class="small dim">${esc(p.team)}</span><br><span class="small muted">${esc(p.upn)}</span></span></label>`).join("") || `<div class="empty small">Nobody has an e-mail address yet (Admin → Users → UPN).</div>`}</div>
+    <label class="small" for="sh-extra" style="display:block;margin-top:10px">Other addresses (comma-separated)</label>
+    <input id="sh-extra" placeholder="name@${esc(r.domains[0] || "company.com")}" style="width:100%" autocomplete="off">
+    <div id="sh-err" class="small" style="color:var(--crit);min-height:18px;margin-top:4px"></div>
+    <label class="small" for="sh-msg">Message (optional)</label>
+    <textarea id="sh-msg" rows="3" style="width:100%" placeholder="e.g. Please review the preventive actions assigned to your team by Friday."></textarea>
+    <div class="row" style="margin-top:10px"><span class="small muted" id="sh-count">0 recipients</span><span class="spacer"></span><button class="primary" id="sh-send" ${r.mode === "off" ? "disabled" : ""}>Send</button></div>`;
+  d.classList.add("open");
+  const allowed = a => r.domains.some(x => a.endsWith("@" + x) || (x.startsWith("*.") && a.endsWith(x.slice(1))));
+  const all = () => { const extra = $("#sh-extra").value.split(/[,;\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+    return {list: [...new Set([...picked, ...extra])], bad: extra.filter(a => !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(a) || !allowed(a))}; };
+  const upd = () => { const {list, bad} = all(); $("#sh-count").textContent = `${list.length} recipient${list.length === 1 ? "" : "s"}`;
+    $("#sh-err").textContent = bad.length ? `Not allowed: ${bad.join(", ")} (only ${doms})` : ""; $("#sh-send").disabled = r.mode === "off" || !list.length || bad.length > 0; };
+  $("#sh-list").addEventListener("change", e => { if (e.target.checked) picked.add(e.target.value); else picked.delete(e.target.value); upd(); });
+  $("#sh-q").addEventListener("input", e => { const q = e.target.value.trim().toLowerCase(); document.querySelectorAll("#sh-list .shp").forEach(l => l.hidden = !!q && !l.dataset.q.includes(q)); });
+  $("#sh-extra").addEventListener("input", upd); upd();
+  $("#sh-send").onclick = async () => {
+    const {list} = all(); $("#sh-send").disabled = true; $("#sh-send").textContent = "Sending…";
+    try { const res = await post(`/api/mi/${encodeURIComponent(n)}/report/share`, {to: list, message: $("#sh-msg").value});
+      toast(`RCA report sent to ${res.to.length} recipient(s).`, "ok"); closeDrawer(); shareLog(n); }
+    catch (x) { $("#sh-err").textContent = x.message; $("#sh-send").disabled = false; $("#sh-send").textContent = "Send"; }
+  };
+}
+document.addEventListener("click", e => { const b = e.target.closest("#btn-share"); if (b) { e.preventDefault(); shareDrawer(b.dataset.n); } });
 
 /* ---------------------------------------------------------------- war room */
 function wsWarroom(w) {
@@ -1849,11 +1936,11 @@ async function intBanner() {
 /* ---------------------------------------------------------------- admin */
 const ADM_NAV = [
   ["Connections", [["integrations", "Integrations", "*"]]],
-  ["Monitoring", [["health", "Integration health"]]],
+  ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["scale", "Performance & scale"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
-const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics"];
+  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
+const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (change records for context; emergency changes for Tier 3 steps), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
   teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `ServiceNow creates each MI's <b>war-room channel</b> with its scheduled meeting; the MIM manager pastes the <b>exec channel</b> link on the MI (or set a default below). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b>. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
@@ -1861,7 +1948,9 @@ const GROUPS = {
   dynatrace: ["Dynatrace", ["dynatrace"], "Problems with their root-cause entity, and host entities (Environment API v2, API token with <span class=mono>problems.read</span> and <span class=mono>entities.read</span>). Used by the Context, ERP, network and cloud agents and the Landscape page."],
   splunk: ["Splunk", ["splunk"], "Log searches on the impacted hosts and applications (REST API on port 8089, authentication token with search rights). Used by the Context, ERP and security agents."],
   appdynamics: ["AppDynamics", ["appdynamics"], "Health-rule violations on applications, tiers and business transactions (Controller REST, OAuth API client with a read-only role). Used by the Context, ERP and cloud agents."],
+  email: ["E-mail", ["email"], "Outgoing e-mail for sharing RCA reports. <b>Recipients must be in the allowed domains</b> (empty = the e-mail domains of registered users); anything else is refused on the server, whoever sends it. <b>smtp</b> sends through your relay or Exchange Online SMTP AUTH from one service address with the sender as Reply-To; <b>graph</b> sends from each person's own Microsoft 365 mailbox (they consent to Mail.Send when connecting). The demo uses the mail emulator (mailbox on port 8025)."],
   litellm: ["AI models (LiteLLM)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
+  telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
   demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
   general: ["General", [], ""],
 };
@@ -1951,14 +2040,50 @@ VIEWS.admin = async () => {
         <h3 style="margin-top:18px">Automatic health checks</h3>
         <table><tr><th>Check</th><th>Status</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th></tr>${cids.map(healthRow).join("") || '<tr><td colspan="6" class="dim">No automatic check for this integration.</td></tr>'}</table></div>
     </div>`;
-  } else if (["general", "models", "demo"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (["general", "models", "demo", "telemetry"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
       <div class="out"></div></div>${g === "general" ? brandingCard() : ""}`;
+  } else if (tab === "datastore") {
+    const ds = await api("/api/admin/datastore");
+    const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;
+    const inp = (k, key, val, type = "text", ph = "") => `<input type="${type}" data-ds="${k}" data-k="${key}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" autocomplete="off">`;
+    const sel = (k, key, val, opts) => `<select data-ds="${k}" data-k="${key}">${opts.map(o => `<option ${String(o) === String(val) ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+    const chk = (k, key, val) => `<label style="padding:0;color:var(--text)"><input type="checkbox" data-ds="${k}" data-k="${key}" ${val ? "checked" : ""}> ${val ? "on" : "off"}</label>`;
+    const pw = (k, x) => `<input type="password" data-ds="${k}" data-k="password" autocomplete="new-password" placeholder="${x.password_set ? "•••••• (set) · leave blank to keep" : "not set"}">`;
+    const P = ds.postgres, R = ds.redis;
+    body = `<div class="card"><div class="row"><h2 style="margin:0">Database &amp; cache</h2><span class="spacer"></span>
+        ${ds.supervised ? `<button id="ds-restart" class="ghost" title="Every platform service restarts and reconnects with the saved settings">Restart platform services</button>` : ""}</div>
+      <p class="small muted">Point the platform at a managed PostgreSQL (Amazon RDS / Aurora, Azure Database for PostgreSQL, Cloud SQL…) or a managed Redis / Valkey (ElastiCache, Azure Cache, Memorystore…). Settings are kept in <span class="mono">${esc(ds.file)}</span> on a volume shared by the services (passwords encrypted) because the database can't hold its own address. A value is saved <b>only if its connection test passes</b>, and applies when the services restart${ds.supervised ? "" : " (restart them with <span class=mono>scripts/dev_native.sh</span>)"}. Recovery from the host: <span class="mono">mi admin datastore-reset</span>.${ds.saved_at ? ` Last saved ${esc(tm(ds.saved_at))} by ${esc(ds.saved_by || "")}.` : ""}</p>
+      <div class="now" style="margin-top:6px"><div class="ic">ℹ</div><div class="d small">Moving to an <b>empty</b> database creates the schema on restart but does not copy settings, users or MI history: restore a <span class="mono">pg_dump</span> of the current database there first. Temporal keeps its own storage and is not affected.</div></div></div>
+    <div class="grid2" style="margin-top:14px">
+      <div class="card" data-dsc="postgres"><div class="row"><h2 style="margin:0">PostgreSQL</h2>${src(P)}<span class="spacer"></span><button data-dstest="postgres">Test</button><button class="primary" data-dssave="postgres">Save</button></div>
+        <div class="form" style="margin-top:10px">
+          <label>Host</label><div class="fv">${inp("postgres", "host", P.host, "text", "mydb.xxxx.eu-west-1.rds.amazonaws.com")}</div>
+          <label>Port</label><div class="fv">${inp("postgres", "port", P.port, "number")}</div>
+          <label>Database</label><div class="fv">${inp("postgres", "database", P.database)}</div>
+          <label>User</label><div class="fv">${inp("postgres", "user", P.user)}</div>
+          <label>Password</label><div class="fv">${pw("postgres", P)}</div>
+          <label>SSL mode</label><div class="fv">${sel("postgres", "sslmode", P.sslmode, ["disable", "prefer", "require", "verify-ca", "verify-full"])}<span class="src">managed services: require or verify-full</span></div>
+          <label>CA certificate file</label><div class="fv">${inp("postgres", "sslrootcert", P.sslrootcert, "text", "/app/state/rds-ca.pem")}<span class="src">for verify-ca / verify-full</span></div>
+          <label>Application name</label><div class="fv">${inp("postgres", "application_name", P.application_name, "text", "mi-platform")}</div></div>
+        <div class="out"></div>
+        ${P.source === "admin" ? `<p class="small"><a href="#" data-dsreset="postgres">Go back to .env (PG_DSN)</a></p>` : ""}</div>
+      <div class="card" data-dsc="redis"><div class="row"><h2 style="margin:0">Redis / Valkey</h2>${src(R)}<span class="spacer"></span><button data-dstest="redis">Test</button><button class="primary" data-dssave="redis">Save</button></div>
+        <div class="form" style="margin-top:10px">
+          <label>Host</label><div class="fv">${inp("redis", "host", R.host, "text", "mycache.xxxx.cache.amazonaws.com")}</div>
+          <label>Port</label><div class="fv">${inp("redis", "port", R.port, "number")}</div>
+          <label>Database</label><div class="fv">${inp("redis", "db", R.db, "number")}</div>
+          <label>User (ACL)</label><div class="fv">${inp("redis", "username", R.username, "text", "default")}</div>
+          <label>Password / token</label><div class="fv">${pw("redis", R)}</div>
+          <label>TLS</label><div class="fv">${chk("redis", "tls", R.tls)}<span class="src">rediss:// — required by most managed services</span></div>
+          <label>Verify certificate</label><div class="fv">${chk("redis", "tls_verify", R.tls_verify)}</div></div>
+        <div class="out"></div>
+        ${R.source === "admin" ? `<p class="small"><a href="#" data-dsreset="redis">Go back to .env (REDIS_URL)</a></p>` : ""}</div></div>`;
   } else if (tab === "scale") {
     const sc = await api("/api/admin/scale"), L = sc.load;
     body = `<div class="card" data-group="scale"><div class="row"><h2>Performance &amp; scale</h2><span class="spacer"></span><button class="primary" data-save="scale">Save</button></div>
@@ -2075,6 +2200,23 @@ const keysBox = r => `<div class="now human" style="margin-top:10px"><div><b>Cop
 AFTER.admin = () => {
   const v = $("#view");
   if (ROUTE.tab === "usage") admUsage();
+  if (ROUTE.tab === "datastore") {
+    const vals = k => { const o = {}; v.querySelectorAll(`[data-ds="${k}"]`).forEach(el => o[el.dataset.k] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value); return o; };
+    const show = (k, r, extra = "") => { v.querySelector(`[data-dsc="${k}"] .out`).innerHTML = stepsHtml({status: r.ok ? "ok" : "fail", name: r.ok ? "Connection OK" : "Connection failed", message: extra, ms: r.steps.reduce((a, x) => a + (x.ms || 0), 0), steps: r.steps}); };
+    v.querySelectorAll("[data-dstest]").forEach(b => b.onclick = async () => { const k = b.dataset.dstest; b.disabled = true;
+      try { show(k, await post("/api/admin/datastore/test", {kind: k, values: vals(k)})); } catch (e) { toast(esc(e.message), "err"); } b.disabled = false; });
+    v.querySelectorAll("[data-dssave]").forEach(b => b.onclick = async () => { const k = b.dataset.dssave;
+      if (!await confirmDlg(`Save ${k === "postgres" ? "PostgreSQL" : "Redis"} settings?`, "They are tested first and apply when the platform services restart.", "Test and save")) return;
+      b.disabled = true;
+      try { const r = await api("/api/admin/datastore", {method: "PUT", body: JSON.stringify({kind: k, values: vals(k)})}); show(k, r.test, "saved — restart the services to apply");
+        toast("Saved. Restart the platform services to apply.", "ok", 8000); } catch (e) { toast(esc(e.message), "err", 12000); } b.disabled = false; });
+    v.querySelectorAll("[data-dsreset]").forEach(a => a.onclick = async e => { e.preventDefault(); const k = a.dataset.dsreset;
+      if (!await confirmDlg("Go back to the .env settings?", "Applies after the services restart.", "Use .env")) return;
+      await api(`/api/admin/datastore/${k}`, {method: "DELETE"}); toast("Back to .env after restart.", "ok"); render(true); });
+    $("#ds-restart")?.addEventListener("click", async () => {
+      if (!await confirmDlg("Restart all platform services?", "The API, workers and intake restart and reconnect with the saved settings (about 20 s). Running MIs continue: their workflows are durable.", "Restart", true)) return;
+      try { await post("/api/admin/datastore/restart"); toast("Restarting… the page reconnects by itself.", "ok", 9000); } catch (e) { toast(esc(e.message), "err", 9000); } });
+  }
   v.querySelector("[data-discover]")?.addEventListener("click", async () => {
     const root = $("#newagent"), url = root.querySelector('[data-a="url"]').value;
     try {

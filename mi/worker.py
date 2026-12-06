@@ -19,7 +19,11 @@ async def main() -> None:
     db.init_schema()
     from mi import runtime
     runtime.start_refresher()
-    client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
+    from mi import datastore, telemetry
+    telemetry.setup("worker")
+    datastore.listen_for_restart(settings.redis_url, "worker")
+    client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace,
+                                  interceptors=telemetry.temporal_interceptors())
     ACT = int(os.environ.get("WORKER_ACTIVITIES", "64"))      # concurrent activities per worker replica
     worker = Worker(client, task_queue=settings.task_queue, workflows=workflows.ALL, activities=activities.ALL,
                     activity_executor=ThreadPoolExecutor(ACT), max_concurrent_activities=ACT,

@@ -7,7 +7,9 @@ x-core: &core
   image: mi-core:local
   env_file: .env
   restart: unless-stopped
+  volumes: [mistate:/app/state]                       # Admin → Database & cache writes datastore.json here
   environment:
+    MI_SUPERVISED: "1"                                 # Admin may ask services to restart (Docker brings them back)
     PG_DSN: postgresql://mi:mi@postgres:5432/mi
     REDIS_URL: redis://redis:6379/0
     NATS_URL: nats://nats:4222
@@ -19,6 +21,8 @@ x-core: &core
     SPLUNK_URL: ${SPLUNK_URL:-http://mock-observability:8700/splunk}
     GRAPH_URL: ${GRAPH_URL:-http://mock-graph:8600/v1.0}
     LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://mock-litellm:8800}   # bundled LiteLLM emulator unless you set yours
+    SMTP_HOST: ${SMTP_HOST:-mock-mail}                 # mail emulator unless you set your relay (or Admin → E-mail)
+    OTEL_COLLECTOR_EMU: http://mock-observability:8700/otlp
     GRAPH_LAB_URL: http://mock-graph:8600
     ENTRA_AUTHORITY: ${ENTRA_AUTHORITY:-}
     LAB_SAP_URL: http://lab-sap:8300
@@ -90,12 +94,18 @@ services:
     command: ["uvicorn", "mi.mocks.litellm_app:app", "--host", "0.0.0.0", "--port", "8800"]
     ports: ["8800:8800"]
 
+  mock-mail:                                          # mail emulator: SMTP :2525, mailbox http://<host>:8025
+    <<: *core
+    command: ["uvicorn", "mi.mocks.mail_app:app", "--host", "0.0.0.0", "--port", "8025"]
+    ports: ["8025:8025"]
+
   mock-graph:                                        # Microsoft Graph + sign-in emulator (Teams channels, transcripts)
     <<: *core
     command: ["uvicorn", "mi.mocks.graph_app:app", "--host", "0.0.0.0", "--port", "8600"]
     ports: ["8600:8600"]
     environment:
       GRAPH_PUBLIC_URL: ${GRAPH_PUBLIC_URL:-http://localhost:8600}
+      MAIL_EMU_HOST: mock-mail
       PG_DSN: postgresql://mi:mi@postgres:5432/mi
 
   # ---------------------------------------------------------------- lab (same host)
@@ -174,4 +184,4 @@ services:
     environment: { <<: *agentenv, MI_AGENT_KEY: "${AGENT_KEY_CLOUD}", AGENT_PUBLIC_URL: "http://agent-cloud:8504" }
     ports: ["8504:8504"]
 
-volumes: { pgdata: {}, redisdata: {}, natsdata: {}, temporaldata: {} }
+volumes: { pgdata: {}, redisdata: {}, natsdata: {}, temporaldata: {}, mistate: {} }

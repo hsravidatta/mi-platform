@@ -160,6 +160,36 @@ def send_message(tid: str, cid: str, body: dict = Body(...), authorization: str 
     return m
 
 
+@app.post("/v1.0/me/sendMail", status_code=202)
+def send_mail(body: dict = Body(...), authorization: str = Header("")) -> None:
+    """Graph sendMail (Mail.Send, delegated): the emulator relays the message to the mail emulator over SMTP."""
+    import base64
+    import os
+    import smtplib
+    from email.message import EmailMessage
+    p = _who(authorization, "Mail.Send")
+    m = body.get("message") or {}
+    to = [r["emailAddress"]["address"] for r in m.get("toRecipients", [])]
+    if not to:
+        raise HTTPException(400, {"error": {"code": "ErrorInvalidRecipients", "message": "At least one recipient is required"}})
+    em = EmailMessage()
+    em["Subject"] = m.get("subject", "")
+    em["From"] = p["upn"]
+    em["To"] = ", ".join(to)
+    b = m.get("body") or {}
+    if (b.get("contentType") or "").lower() == "html":
+        em.set_content("This message is HTML.")
+        em.add_alternative(b.get("content", ""), subtype="html")
+    else:
+        em.set_content(b.get("content", ""))
+    for a in m.get("attachments", []):
+        main, sub = (a.get("contentType") or "application/octet-stream").split("/", 1)
+        em.add_attachment(base64.b64decode(a.get("contentBytes", "")), maintype=main, subtype=sub, filename=a.get("name"))
+    host, port = os.environ.get("MAIL_EMU_HOST", "localhost"), int(os.environ.get("MAIL_EMU_PORT", "2525"))
+    with smtplib.SMTP(host, port, timeout=10) as s:
+        s.send_message(em)
+
+
 def _msg(upn: str, content: str, ctype: str = "text") -> dict:
     return {"id": str(int(dt.datetime.now().timestamp() * 1000)) + uuid.uuid4().hex[:4], "createdDateTime": _now(),
             "from": {"user": {"id": uuid.uuid5(uuid.NAMESPACE_DNS, upn).hex, "userPrincipalName": upn,

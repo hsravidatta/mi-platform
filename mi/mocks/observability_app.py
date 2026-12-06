@@ -201,3 +201,83 @@ async def splunk_search(request: Request, authorization: str | None = Header(Non
 @app.get("/healthz")
 def health() -> dict:
     return {"ok": True, "emulates": ["Dynatrace API v2", "AppDynamics Controller REST", "Splunk REST"]}
+
+
+# ------------------------------------------------------------------ OTLP collector emulator (/otlp)
+# Accepts OTLP/HTTP protobuf (and JSON) on /otlp/v1/traces, /v1/metrics, /v1/logs like an OpenTelemetry Collector,
+# keeps counters per service and the latest names, and shows them at GET /otlp — so the platform's own telemetry
+# export can be seen working without a monitoring backend.
+import threading as _th  # noqa: E402
+
+from fastapi import Request as _Req  # noqa: E402
+from fastapi.responses import HTMLResponse as _HTML, Response as _Resp  # noqa: E402
+
+_OT: dict = {"traces": {}, "metrics": {}, "logs": {}, "recent": [], "requests": 0}
+_OL = _th.Lock()
+
+
+def _svc(resource) -> str:
+    for a in resource.attributes:
+        if a.key == "service.name":
+            return a.value.string_value
+    return "unknown"
+
+
+@app.post("/otlp/v1/{signal}")
+async def otlp(signal: str, request: _Req):
+    if signal not in ("traces", "metrics", "logs"):
+        return _Resp(status_code=404)
+    raw = await request.body()
+    from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
+    from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+    from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+    msg = {"traces": ExportTraceServiceRequest, "metrics": ExportMetricsServiceRequest, "logs": ExportLogsServiceRequest}[signal]()
+    if "json" in (request.headers.get("content-type") or ""):
+        from google.protobuf import json_format
+        json_format.Parse(raw, msg)
+    else:
+        msg.ParseFromString(raw)
+    names = []
+    with _OL:
+        _OT["requests"] += 1
+        if signal == "traces":
+            for rs in msg.resource_spans:
+                s = _svc(rs.resource)
+                for ss in rs.scope_spans:
+                    _OT["traces"][s] = _OT["traces"].get(s, 0) + len(ss.spans)
+                    names += [f"{s}: {sp.name}" for sp in ss.spans]
+        elif signal == "metrics":
+            for rm in msg.resource_metrics:
+                s = _svc(rm.resource)
+                for sm in rm.scope_metrics:
+                    _OT["metrics"][s] = _OT["metrics"].get(s, 0) + len(sm.metrics)
+                    names += [f"{s}: {m.name}" for m in sm.metrics]
+        else:
+            for rl in msg.resource_logs:
+                s = _svc(rl.resource)
+                for sl in rl.scope_logs:
+                    _OT["logs"][s] = _OT["logs"].get(s, 0) + len(sl.log_records)
+                    names += [f"{s}: {lr.body.string_value[:80]}" for lr in sl.log_records]
+        _OT["recent"] = ([(signal, n) for n in names[:20]] + _OT["recent"])[:200]
+    return _Resp(content=b"", media_type="application/x-protobuf")
+
+
+@app.get("/otlp/stats")
+def otlp_stats() -> dict:
+    with _OL:
+        return {k: (dict(v) if isinstance(v, dict) else v) for k, v in _OT.items() if k != "recent"} | {"recent": _OT["recent"][:50]}
+
+
+@app.get("/otlp", response_class=_HTML)
+def otlp_page() -> str:
+    import html as _h
+    st = otlp_stats()
+    rows = "".join(f"<tr><td>{_h.escape(s)}</td><td>{st['traces'].get(s, 0)}</td><td>{st['metrics'].get(s, 0)}</td><td>{st['logs'].get(s, 0)}</td></tr>"
+                   for s in sorted(set(st["traces"]) | set(st["metrics"]) | set(st["logs"])))
+    rec = "".join(f"<li><b>{_h.escape(k)}</b> {_h.escape(n)}</li>" for k, n in st["recent"])
+    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<meta http-equiv='refresh' content='10'><title>OTLP collector emulator</title><style>body{{font:14px system-ui;margin:20px}}"
+            f"table{{border-collapse:collapse}}td,th{{padding:4px 10px;border-bottom:1px solid #ddd;text-align:left}}</style></head><body>"
+            f"<h2>OTLP collector emulator</h2><p>{st['requests']} export request(s). Endpoint: <code>http://&lt;host&gt;:8700/otlp</code></p>"
+            f"<table><tr><th>Service</th><th>Spans</th><th>Metric points</th><th>Log records</th></tr>{rows or '<tr><td colspan=4>Nothing received yet</td></tr>'}</table>"
+            f"<h3>Latest</h3><ul>{rec}</ul></body></html>")

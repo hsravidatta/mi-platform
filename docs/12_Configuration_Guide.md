@@ -419,3 +419,48 @@ Live controls are in **Admin → Performance & scale** and **Admin → AI models
 | `LITELLM_BASE_URL` | bundled emulator | Empty = `mock-litellm:8800`; set your LiteLLM to use real models |
 
 See [docs/15](15_Enterprise_Scale_and_UX.md).
+
+## 11. E-mail (sharing RCA reports)
+
+**Admin → Integrations → E-mail.** People share an RCA report from the MI's *RCA report* tab → **Share by e-mail**:
+they pick registered people or type addresses, add a message, and the mail carries a summary, a link and the full
+report attached (HTML, printable to PDF).
+
+| Setting | Meaning |
+|---|---|
+| Send e-mail with | `smtp` (your relay or Exchange Online SMTP AUTH; one service address, the sender as Reply-To), `graph` (each sender's own Microsoft 365 mailbox, delegated `Mail.Send`; people reconnect Microsoft 365 once to consent), `off` |
+| Allowed recipient domains | comma-separated, `*.example.com` for subdomains. **Empty = the e-mail domains of registered users.** Any other address is refused on the server, whoever sends it |
+| SMTP host / port / security / user / password, From | your relay; STARTTLS on 587 or SSL on 465 recommended |
+
+Every message is logged (`mi_email`), shown under the report ("Shared: …"), written to the MI timeline and the audit
+log. The demo uses the **mail emulator** (`mock-mail`): SMTP on 2525, mailbox at `http://<host>:8025`.
+
+## 12. Telemetry (OpenTelemetry)
+
+**Admin → Monitoring → Telemetry.** The platform exports its own traces, metrics and logs over **OTLP** (HTTP/protobuf
+or gRPC) to an OpenTelemetry Collector or any vendor endpoint (Grafana Cloud, Datadog, Dynatrace, Splunk Observability,
+New Relic, Elastic, Honeycomb, Azure Monitor …). Changes apply live (about 10 s); *Test* sends a test span and metric.
+
+| Signal | What |
+|---|---|
+| Traces | services `mi-api`, `mi-worker`, `mi-intake` (namespace `mi-platform`): incoming HTTP, outgoing HTTP to every integration, Postgres, Redis, Temporal workflows and activities with context propagated across them; sample ratio configurable |
+| Metrics | HTTP server/client, DB client, plus `mi.incidents.active` (priority, stage), `mi.incidents.unowned`, `mi.approvals.pending`, `mi.integration.healthy` (integration, status), `mi.llm.requests`, `mi.llm.tokens` (agent, model, direction), `mi.llm.latency`, `mi.events` (kind), `mi.emails` |
+| Logs | Python logs at INFO+ with trace correlation (off by default) |
+
+Headers carry vendor keys (stored encrypted), e.g. `Authorization=Api-Token …` or `DD-API-KEY=…`. The demo has a
+collector emulator at `http://mock-observability:8700/otlp` (page `:8700/otlp`).
+
+## 13. Database & cache (managed Postgres / Redis)
+
+**Admin → Platform → Database & cache** shows the current PostgreSQL and Redis/Valkey connection (host, port,
+database, user, SSL mode, CA file; Redis db, ACL user, TLS) prefilled from `.env`, with **Test** (connect, version,
+TLS, pgvector, create rights, MI schema present, max_connections; Redis PING, version, read/write/pub-sub).
+
+- **Save** is accepted only if the test with exactly those values passes. Values are written to
+  `/app/state/datastore.json` (volume `mistate`, shared by all platform containers; passwords encrypted) because the
+  database can't store its own address. They win over `PG_DSN` / `REDIS_URL`.
+- **Restart platform services** (Docker deployments) asks every API, worker and intake process to restart; Docker
+  starts them with the new settings. Running MIs continue (durable workflows). Native mode: restart yourself.
+- Moving to an **empty** database creates the schema but doesn't copy settings, users or history: restore a
+  `pg_dump` there first. Temporal keeps its own storage.
+- Recovery from the host: `mi admin datastore-reset` (or delete the file) → back to `.env`.

@@ -587,7 +587,7 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 | FR-20 | Use the existing LiteLLM server through its OpenAI-compatible API; per-agent virtual keys; live/record/replay in `llm_client` | Must | ✅ + usage metering; virtual keys planned |
 | FR-21 | Keycloak login for the Cockpit with role-based views; agent identities as clients | Should | ◐ Entra/local direct, roles in Admin |
 | FR-22 | OpenBao for all secrets | Should | ◐ Fernet-encrypted settings in Postgres |
-| FR-23 | End-to-end OTel tracing; Grafana dashboards; Langfuse traces | Should | ◐ health checks, API/tool/AI ledgers; OTel planned |
+| FR-23 | End-to-end OTel tracing; Grafana dashboards; Langfuse traces | Should | ◐ **OTLP traces, metrics, logs export** (Admin → Telemetry); Grafana/Langfuse planned |
 | FR-24 | Eval harness with regression gate | Should | ○ unit tests only |
 | FR-25 | Chaos control (kill worker; kill NATS consumer; PDI offline → mock failover) | Should | ◐ kill worker; self-healing pollers |
 | FR-26 | `ITSM_ADAPTER=pdi|mock` switch without code changes | Must |
@@ -621,6 +621,10 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 | FR-54 | **AI usage metering**: requests, input/output tokens, latency, cost by MI, agent, model, day; user and admin views | Must | ✅ |
 | FR-55 | Enterprise scale: 500 running MIs, 50+ person war rooms, live controls in Admin → Performance & scale | Must | ✅ (file 15) |
 | FR-56 | Usability: role-based welcome, help on every page, focus mode, keyboard shortcuts | Should | ✅ |
+| FR-58 | Share the RCA report by e-mail to registered people, allowed domains only (SMTP or Graph) | Must | ✅ |
+| FR-59 | Responsive Cockpit (phone, tablet) | Should | ✅ |
+| FR-60 | Managed Postgres / Redis connection configurable and testable in Admin | Should | ✅ |
+| FR-61 | Remediation through the customer's AWX (Linux SSH, Windows WinRM), keys from a vault, targets limited by CMDB + Admin target groups + AWX inventory + mapped job templates | Must | ○ designed, next |
 | FR-57 | Horizontal scale-out across hosts (Temporal cluster, Postgres HA, NATS cluster, Kubernetes) | Could | ○ (file 15 §scale-out) |
 
 ### 13.2 Non-functional requirements

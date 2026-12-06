@@ -70,6 +70,14 @@ def cost(model: str, alias: str, tin: int, tout: int) -> float:
 def record(*, agent: str, incident: str | None, alias: str, model: str, input_tokens: int, output_tokens: int,
            latency_ms: int = 0, ok: bool = True, mode: str = "live", error: str = "") -> None:
     incident = incident or _incident.get()
+    try:
+        from mi import telemetry
+        telemetry.add("llm_requests", 1, agent=agent, model=model, ok=ok)
+        telemetry.add("llm_tokens", int(input_tokens or 0), agent=agent, model=model, direction="input")
+        telemetry.add("llm_tokens", int(output_tokens or 0), agent=agent, model=model, direction="output")
+        telemetry.add("llm_latency", int(latency_ms or 0), agent=agent, model=model)
+    except Exception:
+        pass
     db.q1("INSERT INTO mi_llm_call (incident, agent, alias, model, input_tokens, output_tokens, latency_ms, ok, mode, "
           "cost_usd, error) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
           (incident, agent or "unknown", alias, model, int(input_tokens or 0), int(output_tokens or 0), int(latency_ms or 0),

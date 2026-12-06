@@ -26,6 +26,11 @@ def emit(incident: str | None, actor: str, kind: str, summary: str,
          evidence: list[Any] | None = None, payload: dict | None = None,
          actor_type: str = "agent") -> dict:
     try:
+        from mi import telemetry
+        telemetry.add("events", 1, kind=kind, actor_type=actor_type)
+    except Exception:
+        pass
+    try:
         from mi import runtime
         summary = runtime.brand(summary)
     except Exception:

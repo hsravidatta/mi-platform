@@ -31,6 +31,8 @@ from mi.tools import registry
 log = logging.getLogger("mi.api")
 app = FastAPI(title="MI platform API")
 app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", max_age=12 * 3600)
+from mi import telemetry as _telemetry  # noqa: E402
+_telemetry.setup("api", app)
 from mi.api.admin import router as admin_router  # noqa: E402
 from mi.api.entra import router as entra_router  # noqa: E402
 
@@ -51,7 +53,9 @@ _tasks: set[asyncio.Task] = set()
 async def temporal() -> Client:
     global _temporal
     if _temporal is None:
-        _temporal = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
+        from mi import telemetry
+        _temporal = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace,
+                                         interceptors=telemetry.temporal_interceptors())
     return _temporal
 
 
@@ -90,8 +94,9 @@ def need(request: Request, action: str) -> dict:
 @app.on_event("startup")
 def _startup() -> None:
     db.init_schema()
-    from mi import runtime
+    from mi import datastore, runtime
     runtime.start_refresher()
+    datastore.listen_for_restart(settings.redis_url, "api")
 
 
 # ------------------------------------------------------------------ sign-in (local; Entra via Keycloak in M3)
@@ -306,6 +311,79 @@ def api_report(number: str, request: Request) -> dict:
     if not row:
         raise HTTPException(404, "no report yet")
     return row["body"]
+
+
+# ------------------------------------------------------------------ share the RCA report by e-mail
+def _report_mail(number: str, body: dict, sender: str, note: str) -> tuple[str, str, str]:
+    """Subject, HTML body and text body: a short summary in the mail; the full report attached and linked."""
+    from mi import runtime
+    from mi.api.report_html import _e
+    rc, m = body.get("root_cause") or {}, body.get("metrics") or {}
+    link = settings.public_base_url.rstrip("/") + f"/reports/{number}"
+    services = ", ".join(s for s in body.get("services", []) if s) or ""
+    cause = rc.get("statement") or rc.get("text") or body.get("narrative", "")
+    actions = body.get("preventive_actions", [])[:5]
+    subject = runtime.brand(f"RCA report {number}" + (f" · {services}" if services else ""))
+    html = f"""<div style="font:14px/1.5 Segoe UI,Arial,sans-serif;color:#0f172a;max-width:680px">
+<p>{_e(sender)} shared the root-cause analysis for major incident <b>{_e(number)}</b>.</p>
+{f'<p style="background:#f1f5f9;border-left:3px solid #0e7490;padding:8px 12px">{_e(note)}</p>' if note else ''}
+<table style="border-collapse:collapse;font-size:13px">
+<tr><td style="padding:4px 12px 4px 0;color:#475569">Services</td><td>{_e(services)}</td></tr>
+<tr><td style="padding:4px 12px 4px 0;color:#475569">Duration</td><td>{_e(m.get('total_duration_min', '—'))} min</td></tr>
+<tr><td style="padding:4px 12px 4px 0;color:#475569;vertical-align:top">Root cause</td><td>{_e(cause)}</td></tr></table>
+{('<p style="margin:14px 0 4px"><b>Preventive actions</b></p><ul>' + ''.join(f"<li>{_e(a.get('action'))} — {_e(a.get('owner'))}</li>" for a in actions) + '</ul>') if actions else ''}
+<p><a href="{_e(link)}" style="display:inline-block;background:#0e7490;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">Open the full report</a></p>
+<p style="color:#64748b;font-size:12px">The full report is attached (HTML; open in a browser and print to PDF). Sent from the MI Cockpit.</p></div>"""
+    text = (f"{sender} shared the root-cause analysis for major incident {number}.\n\n" + (f"{note}\n\n" if note else "")
+            + f"Services: {services}\nDuration: {m.get('total_duration_min', '—')} min\nRoot cause: {cause}\n\n"
+            + "".join(f"- {a.get('action')} ({a.get('owner')})\n" for a in actions) + f"\nFull report: {link}\n")
+    return runtime.brand(subject), runtime.brand(html), runtime.brand(text)
+
+
+@app.get("/api/mail/recipients")
+async def mail_recipients(request: Request) -> dict:
+    """People registered on the platform (with an e-mail) and the domains anyone may send to."""
+    need_user(request)
+    from mi import mailer
+    rows = await asyncio.to_thread(db.q, "SELECT login, name, team, upn FROM mi_user WHERE enabled AND upn LIKE '%%@%%' ORDER BY name")
+    return {"people": rows, "domains": await asyncio.to_thread(mailer.allowed_domains), "mode": settings.email_mode}
+
+
+@app.get("/api/mi/{number}/emails")
+async def mi_emails(number: str, request: Request) -> list[dict]:
+    need_user(request)
+    from mi import mailer
+    return await asyncio.to_thread(mailer.history, number)
+
+
+@app.post("/api/mi/{number}/report/share")
+async def share_report(number: str, request: Request, body: dict = Body(...)) -> dict:
+    """E-mail the RCA report to people in the allowed domains only (checked here, whoever asks)."""
+    u = need_user(request)
+    from mi import mailer, runtime
+    from mi.api.report_html import render
+    row = await asyncio.to_thread(db.q1, "SELECT body FROM mi_report WHERE incident=%s", (number,))
+    if not row:
+        raise HTTPException(404, "There is no RCA report for this MI yet")
+    to = body.get("to") or []
+    if isinstance(to, str):
+        to = [x for x in re.split(r"[,;\s]+", to) if x]
+    note = str(body.get("message") or "")[:2000]
+    name = u.get("display", u["name"])
+    subject, html, text = _report_mail(number, row["body"], name, note)
+    full = runtime.brand(render(row["body"])).encode()
+    try:
+        r = await asyncio.to_thread(mailer.send, kind="rca_report", incident=number, sender_login=u["name"], sender_name=name,
+                                    sender_upn=u.get("upn"), to=to, subject=subject, html=html, text=text,
+                                    attachments=[(f"RCA-{number}.html", "text/html", full)])
+    except mailer.MailError as exc:
+        msg = str(exc)
+        if "Mail.Send" in msg or "403" in msg:
+            msg += " — connect Microsoft 365 again from your profile menu to allow sending mail."
+        raise HTTPException(400, msg) from exc
+    events.emit(number, name, "report_shared", f"RCA report e-mailed by {name} to {', '.join(r['to'])}", actor_type="human")
+    runtime.audit(u["name"], "email", number, f"RCA report to {', '.join(r['to'])} via {r['via']}")
+    return r
 
 
 # ------------------------------------------------------------------ war room

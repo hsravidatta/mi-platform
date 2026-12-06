@@ -31,6 +31,8 @@ credentials in Admin.
 | **Splunk** | `POST /services/search/jobs` (`exec_mode=oneshot`, `output_mode=json`) on port 8089 | Bearer token | Context, ERP/Security agents | :8700`/splunk` |
 | **Microsoft Teams** (Graph, delegated) | `GET /me`, `/me/joinedTeams`, `/teams/{id}/channels`, `POST /teams/{id}/channels/{id}/messages`, `GET …/messages`, `/me/onlineMeetings?$filter=…`, `…/transcripts/{id}/content`, `/me/photo/$value` | Each MIM manager's own token (OAuth code + PKCE; refresh token encrypted) | Comms posts (outbox + `TeamsSyncWorkflow`), war-room reading, transcripts, profile photo | `mock-graph` :8600 |
 | Teams fallback | Workflows webhook (cards out), outgoing webhook with HMAC (`@MI` commands in) | signed URL / HMAC | when no delegated token | — |
+| **E-mail** | SMTP (STARTTLS/SSL, AUTH) or Graph `POST /me/sendMail` (delegated `Mail.Send`) | relay credentials / sender's token | RCA report sharing, allowed domains only | `mock-mail` SMTP :2525, mailbox :8025 |
+| **Telemetry (OTLP out)** | `POST {endpoint}/v1/traces · /v1/metrics · /v1/logs` (HTTP/protobuf) or gRPC | headers (vendor key) | the platform's own telemetry | collector emulator :8700`/otlp` |
 | **AI models (LiteLLM)** | `POST /v1/chat/completions`, `GET /v1/models` | Bearer key (optional) | all agents; usage metered (`mi_llm_call`) | `mock-litellm` :8800 |
 | **Microsoft Entra ID** (Access → Sign-in) | OIDC authorization code + PKCE, `login.microsoftonline.com/{tenant}/v2.0` | app registration | Cockpit sign-in, role mapping | `mock-graph` sign-in |
 | **A2A** (Agent registry) | `GET /.well-known/agent-card.json`, JSON-RPC `message/send` | `X-API-Key` | Commander → LOB agents | real (our agents) |

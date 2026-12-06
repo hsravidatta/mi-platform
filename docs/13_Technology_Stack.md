@@ -94,7 +94,9 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 | Native mode (`scripts/dev_native.sh`) | As built | Same stack without Docker: system Postgres/Redis, `nats-server`, `temporal` CLI |
 | `scripts/load_test.py` | As built | N synthetic running MIs and a large war room, timings of every Cockpit endpoint |
 | Kubernetes + Helm, Temporal cluster, Postgres HA + PgBouncer, NATS cluster | Target | Scale across hosts (file 15 §7) |
-| OpenTelemetry, Grafana, Jaeger, Loki, Langfuse | Target | Traces, dashboards, logs, LLM observability (file 01 §11) |
+| **OpenTelemetry SDK** + OTLP exporters (HTTP, gRPC), instrumentation for FastAPI, httpx, psycopg, Redis, Temporal (`temporalio.contrib.opentelemetry`), logging | As built | The platform's own traces, metrics and logs to any OTLP backend, configured live in Admin (docs/12 §12) |
+| **aiosmtpd** (mail emulator), `smtplib` / Graph `sendMail` | As built | Sharing RCA reports by e-mail, allowed domains only |
+| Grafana, Jaeger, Loki, Langfuse | Target | Dashboards and LLM observability on top of the OTLP export |
 | Toxiproxy, OpenFeature/flagd | Target | Chaos experiments and kill switches (file 11) |
 | Local models: Laya, Qwen3 embeddings/reranker (Hugging Face, pinned) | Target | Fast grounded decisions and retrieval on the host (file 10; `make models`) |
 

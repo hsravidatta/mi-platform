@@ -410,6 +410,86 @@ def diag_splunk(deep: bool = True) -> dict:
     return st.result()
 
 
+# ------------------------------------------------------------------ e-mail
+def diag_email(deep: bool = True) -> dict:
+    st = Steps()
+    mode = (settings.email_mode or "off").lower()
+    if mode == "off":
+        st.add("Mode", SKIP, "E-mail is off: reports can't be shared by e-mail")
+        return {"status": SKIP, "steps": st.items}
+    from mi import mailer
+    try:
+        doms = mailer.allowed_domains()
+        st.add("Allowed recipient domains", OK if doms else FAIL,
+               ", ".join(doms) + ("" if settings.email_allowed_domains else " (from registered users)") if doms else "none",
+               hint="" if doms else "set the allowed domains, or give users an e-mail (UPN) in Admin → Users")
+    except Exception as exc:
+        st.add("Allowed recipient domains", FAIL, str(exc)[:200])
+    if mode == "graph":
+        n = (db.q1("SELECT count(*) AS n FROM mi_m365_token WHERE scopes LIKE '%%Mail.Send%%'") or {"n": 0})["n"]
+        st.add("Senders with Mail.Send", OK if n else WARN, f"{n} person(s) connected with Mail.Send",
+               hint="" if n else "each sender connects Microsoft 365 from the profile menu (consents to Mail.Send)")
+        return st.result()
+    import smtplib
+    import socket
+    host, port, sec = settings.smtp_host, int(settings.smtp_port or 25), settings.smtp_security or "none"
+    t = time.time()
+    try:
+        socket.create_connection((host, port), timeout=6).close()
+        st.add("TCP", OK, f"{host}:{port}", _ms(t))
+    except Exception as exc:
+        st.add("TCP", FAIL, f"{host}:{port}: {exc}", _ms(t), "check the host, the port and the firewall")
+        return st.result()
+    if not deep:
+        return st.result()
+    t = time.time()
+    try:
+        import ssl
+        ctx = ssl.create_default_context()
+        cls = smtplib.SMTP_SSL if sec == "ssl" else smtplib.SMTP
+        with (cls(host, port, timeout=10, context=ctx) if sec == "ssl" else cls(host, port, timeout=10)) as s:
+            code, banner = s.ehlo()
+            st.add("EHLO", OK if code == 250 else FAIL, banner.decode(errors="replace").splitlines()[0][:120], _ms(t))
+            if sec == "starttls":
+                t = time.time()
+                s.starttls(context=ctx)
+                s.ehlo()
+                st.add("STARTTLS", OK, "encrypted", _ms(t))
+            elif sec == "none" and "localhost" not in host and "mock-mail" not in host:
+                st.add("Encryption", WARN, "mail is sent unencrypted", hint="use STARTTLS (587) or SSL (465)")
+            if settings.smtp_user:
+                t = time.time()
+                s.login(settings.smtp_user, settings.smtp_password or "")
+                st.add("Authenticate", OK, settings.smtp_user, _ms(t))
+            t = time.time()
+            code, _ = s.mail(settings.email_from)
+            st.add(f"Sender {settings.email_from}", OK if code == 250 else FAIL, f"MAIL FROM accepted ({code})", _ms(t),
+                   "" if code == 250 else "the relay doesn't let this account send as this address")
+            s.rset()
+    except smtplib.SMTPAuthenticationError as exc:
+        st.add("Authenticate", FAIL, str(exc)[:200], _ms(t), "for Exchange Online enable SMTP AUTH on the mailbox")
+    except Exception as exc:
+        st.add("SMTP", FAIL, f"{type(exc).__name__}: {exc}"[:220], _ms(t), net_hint(exc))
+    return st.result()
+
+
+# ------------------------------------------------------------------ OpenTelemetry
+def diag_otel(deep: bool = True) -> dict:
+    st = Steps()
+    if not settings.otel_endpoint:
+        st.add("Endpoint", SKIP if not settings.otel_enabled else FAIL, "no OTLP endpoint set")
+        return st.result() if settings.otel_enabled else {"status": SKIP, "steps": st.items}
+    if not network_steps(st, settings.otel_endpoint, allow_path=True):
+        return st.result()
+    if not deep and not settings.otel_enabled:
+        return {"status": SKIP, "steps": st.items}
+    from mi import telemetry
+    r = telemetry.test()
+    for x in r["steps"]:
+        st.add(x["name"], x["status"], x.get("detail", ""), x.get("ms"))
+    return st.result()
+
+
 # ------------------------------------------------------------------ LiteLLM
 def diag_litellm(deep: bool = True) -> dict:
     st = Steps()
@@ -655,6 +735,8 @@ CONNECTORS: dict[str, dict] = {
     "appdynamics": {"name": "AppDynamics", "group": "appdynamics", "diag": diag_appdynamics,
                     "quick": lambda: diag_appdynamics(False)},
     "splunk": {"name": "Splunk", "group": "splunk", "diag": diag_splunk, "quick": lambda: diag_splunk(False)},
+    "otel": {"name": "OpenTelemetry export", "group": "telemetry", "diag": diag_otel, "quick": lambda: diag_otel(False)},
+    "email": {"name": "E-mail", "group": "email", "diag": diag_email, "quick": lambda: diag_email(False)},
     "litellm": {"name": "LiteLLM", "group": "litellm", "diag": diag_litellm, "quick": lambda: diag_litellm(False)},
     "m365": {"name": "Microsoft Teams (per-MI channels)", "group": "teams", "diag": diag_m365,
              "quick": lambda: diag_m365(False), "critical": False},

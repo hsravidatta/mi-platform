@@ -157,7 +157,12 @@ async def main() -> None:
     db.init_schema()
     from mi import runtime
     runtime.start_refresher()
-    client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
+    from mi import datastore, telemetry
+    telemetry.setup("intake")
+    datastore.listen_for_restart(settings.redis_url, "intake")
+    telemetry.register_gauges(telemetry.platform_snapshot)     # one process reports platform gauges
+    client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace,
+                                  interceptors=telemetry.temporal_interceptors())
     nc = await nats.connect(settings.nats_url)
     js = nc.jetstream()
     try:
