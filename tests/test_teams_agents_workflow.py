@@ -71,3 +71,19 @@ def test_avatar_png_and_photo_sniffing():
     assert profile.sniff(b"\xff\xd8\xff\xe0rest") == "image/jpeg"
     with pytest.raises(profile.PhotoError):
         profile.sniff(b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")
+
+
+def test_channel_link_checks_before_saving(monkeypatch):
+    import pytest
+    from mi import m365
+    real = ("https://teams.microsoft.com/l/channel/19%3A3f9a2b%40thread.tacv2/MI%20War%20Room"
+            "?groupId=2b7c1d0e-1111-2222-3333-444455556666&tenantId=9d1f0c3a-aaaa-bbbb-cccc-ddddeeeeffff")
+    p = m365.parse_channel_link(real)
+    assert p["channel_id"] == "19:3f9a2b@thread.tacv2" and p["tenant_id"].startswith("9d1f0c3a")
+    monkeypatch.setattr(m365, "mode", lambda: "emulator")
+    with pytest.raises(ValueError, match="emulator mode"):
+        m365.bind("INC1", "warroom", real, "manual", "Priya")
+    with pytest.raises(ValueError, match="link to the team, not to a channel"):
+        m365.bind("INC1", "warroom", "https://teams.microsoft.com/l/team/19%3Aa%40thread.tacv2/conversations?groupId=x",
+                  "manual", "Priya")
+    assert "EMULATOR" in m365.explain("Graph POST /teams/x/channels/y/messages: HTTP 404 Not Found")

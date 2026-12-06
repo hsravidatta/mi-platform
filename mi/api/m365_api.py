@@ -163,7 +163,10 @@ def _send_now(number: str, purpose: str) -> dict:
     last = db.q1("SELECT via, error, sent_at FROM mi_teams_outbox WHERE incident=%s AND purpose=%s ORDER BY id DESC LIMIT 1",
                  (number, purpose)) or {}
     ok = bool(last.get("via")) and last["via"] not in ("cockpit only", "gave up")
-    return {"ok": ok, "via": last.get("via"), "error": last.get("error"), "hint": "" if ok else m365.explain(last.get("error"))}
+    checks = [] if ok else m365.diagnose(number, purpose)
+    first = next((c for c in checks if c["status"] == "fail"), None)
+    hint = "" if ok else (first["detail"] if first else m365.explain(last.get("error")))
+    return {"ok": ok, "via": last.get("via"), "error": last.get("error"), "hint": hint, "checks": checks}
 
 
 @router.delete("/api/mi/{number}/teams/{purpose}")
@@ -188,6 +191,12 @@ async def test_post(number: str, request: Request, body: dict = Body(default={})
     m365.enqueue(number, purpose, text=f"Connection test from the MI Cockpit by {u.get('display', u['name'])}.")
     r = await asyncio.to_thread(_send_now, number, purpose)
     return {**r, "last": {"via": r["via"], "error": r["error"]}}
+
+
+@router.get("/api/mi/{number}/teams/diagnose")
+async def teams_diagnose(number: str, request: Request, purpose: str = "warroom") -> dict:
+    _user(request)
+    return {"checks": await asyncio.to_thread(m365.diagnose, number, purpose)}
 
 
 @router.post("/api/mi/{number}/transcript")

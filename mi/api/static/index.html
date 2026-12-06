@@ -1936,7 +1936,15 @@ async function runPane(n) {
 function teamsPostToast(r, what) {
   if (!r) { toast(`${what}.`, "ok"); return; }
   if (r.ok) toast(`${what}: posted to Teams (${esc(r.via)}).`, "ok", 6000);
-  else toast(`${what}, but the post to Teams failed. ${esc(r.hint || "")}<br><span class="mono small">${esc(r.error || "")}</span>`, "err", 15000);
+  else { toast(`${what}, but the post to Teams failed. ${esc(r.hint || "")}`, "err", 15000); if (r.checks?.length) teamsChecks(r.checks, r.error); }
+}
+function teamsChecks(checks, error) {
+  const icon = {ok: "✅", warn: "⚠️", fail: "❌"};
+  $("#drawer").innerHTML = `<div class="row"><h2 style="margin:0">Why the Teams post failed</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p class="small muted">Checked step by step with the poster's own Microsoft 365 sign-in.</p>
+    ${checks.map(c => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><b>${icon[c.status] || ""} ${esc(c.name)}</b><div class="small" style="margin-top:2px">${esc(c.detail)}</div></div>`).join("")}
+    ${error ? `<p class="small dim mono" style="margin-top:10px">${esc(error)}</p>` : ""}`;
+  $("#drawer").classList.add("open");
 }
 async function teamsPane(n) {
   let d; try { d = await api(`/api/mi/${encodeURIComponent(n)}/teams`); } catch (e) { $("#teamspane").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -1954,7 +1962,8 @@ async function teamsPane(n) {
   const failing = d.outbox.filter(o => o.hint).slice(0, 1)[0];
   $("#teamspane").innerHTML = `
     ${failing ? `<div class="now human" style="margin-bottom:12px"><div class="ic">⚠</div><div><div class="h">Posts to Teams are failing for this MI</div>
-      <div class="d">${esc(failing.hint)}</div><div class="d small dim mono">${esc(failing.error || "")}</div></div></div>` : ""}
+      <div class="d">${esc(failing.hint)}</div><div class="d small dim mono">${esc(failing.error || "")}</div></div>
+      <button class="ghost" id="t-diag" data-p="${esc(failing.purpose)}">Diagnose</button></div>` : ""}
     ${!b.warroom && !b.exec ? `<div class="now" style="margin-bottom:12px"><div class="ic">ℹ</div><div><div class="h">No Teams channel is set for this MI</div>
       <div class="d">Nothing is posted until a channel is set: ServiceNow writes the war-room channel link on the incident, or paste it below (in Teams: … next to the channel → Get link to channel).</div></div></div>` : ""}
     <div class="card" style="margin-bottom:12px"><div class="row"><h3 style="margin:0">Microsoft Teams</h3><span class="pill">${esc(d.mode)}</span><span class="spacer"></span>
@@ -1988,6 +1997,7 @@ async function teamsPane(n) {
     } catch (e) { out.innerHTML = `<div class="small" style="color:var(--warn)">${esc(e.message)}</div>`; }
   });
   $("#t-sync")?.addEventListener("click", async () => { const r = await post(`/api/mi/${n}/teams/sync`); toast(`Synced: ${r.sent ?? 0} sent, ${r.pulled ?? 0} read, ${r.transcripts ?? 0} transcript(s).`, "ok"); teamsPane(n); });
+  $("#t-diag")?.addEventListener("click", async e => { const r = await api(`/api/mi/${n}/teams/diagnose?purpose=${e.target.dataset.p}`); teamsChecks(r.checks); });
   pane.querySelectorAll("[data-ttest]").forEach(btn => btn.onclick = async () => { btn.disabled = true;
     try { teamsPostToast(await post(`/api/mi/${n}/teams/test`, {purpose: btn.dataset.ttest}), "Test message"); } catch (e) { toast(esc(e.message), "err", 9000); }
     btn.disabled = false; teamsPane(n); });

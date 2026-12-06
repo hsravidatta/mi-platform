@@ -295,9 +295,11 @@ def parse_channel_link(link: str) -> dict | None:
         i = parts.index("channel")
         channel_id = urllib.parse.unquote(parts[i + 1])
         name = urllib.parse.unquote(parts[i + 2]) if len(parts) > i + 2 else ""
-        team_id = urllib.parse.parse_qs(u.query).get("groupId", [""])[0]
+        qs = urllib.parse.parse_qs(u.query)
+        team_id = qs.get("groupId", [""])[0]
         if channel_id and team_id:
-            return {"team_id": team_id, "channel_id": channel_id, "channel_name": name, "web_url": link.strip()}
+            return {"team_id": team_id, "channel_id": channel_id, "channel_name": name, "web_url": link.strip(),
+                    "tenant_id": qs.get("tenantId", [""])[0]}
     except (ValueError, IndexError):
         pass
     return None
@@ -317,7 +319,15 @@ def bindings(incident: str) -> dict:
 def bind(incident: str, purpose: str, link_or_ids: dict | str, source: str, by: str, poster: str | None = None) -> dict:
     b = parse_channel_link(link_or_ids) if isinstance(link_or_ids, str) else dict(link_or_ids)
     if not b:
+        if isinstance(link_or_ids, str) and "/l/team/" in link_or_ids:
+            raise ValueError("this is a link to the team, not to a channel: in Teams use … next to the channel → "
+                             "Get link to channel")
         raise ValueError("not a Teams channel link (use 'Get link to channel' in Teams)")
+    if source == "manual" and mode() == "emulator" and b.get("tenant_id") and b["tenant_id"] != EMULATOR_TENANT:
+        raise ValueError("Microsoft 365 is in emulator mode, so this real Teams channel can't be reached (HTTP 404). "
+                         "An admin sets Admin → Integrations → Microsoft Teams → Teams integration = live, then you connect "
+                         "Microsoft 365 again and set the channel.")
+    b.pop("tenant_id", None)
     db.q("INSERT INTO mi_teams_binding (incident, purpose, team_id, channel_id, team_name, channel_name, web_url, source, "
          "bound_by, poster_login, read_since) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now()) "
          "ON CONFLICT (incident, purpose) DO UPDATE SET team_id=EXCLUDED.team_id, channel_id=EXCLUDED.channel_id, "
@@ -476,12 +486,89 @@ def explain(err: str | None) -> str:
         return ("Microsoft refused the post: the poster must be a member of that team and have consented to "
                 "ChannelMessage.Send (connect Microsoft 365 again); a tenant policy may also block app posts.")
     if "404" in e or "not found" in e:
-        return "Team or channel not found: copy the channel link again in Teams (… → Get link to channel) and set it."
+        if mode() == "emulator":
+            return ("Not found in the built-in Teams EMULATOR: Microsoft 365 is in emulator mode, so a real channel can't be "
+                    "reached. Set Admin → Integrations → Microsoft Teams → Teams integration = live, connect Microsoft 365 "
+                    "again, and set the channel. (Diagnose checks every step.)")
+        return ("Team or channel not found for the poster: check the link is 'Get link to channel' of that channel, the "
+                "poster is a member, and signed in to the channel's tenant (Diagnose checks every step).")
     if "401" in e or "invalid_grant" in e or "expired" in e or "token" in e:
         return "The Microsoft 365 sign-in has expired: the poster connects Microsoft 365 again."
     if "429" in e or "throttl" in e:
         return "Microsoft is throttling: the platform retries automatically."
     return "See the error; Admin → Integrations → Microsoft Teams → Test & health checks the connection."
+
+
+EMULATOR_TENANT = "00000000-0000-4000-8000-00000000c0de"
+
+
+def _token_claims(login: str) -> dict:
+    """Unverified claims of the poster's access token (only to compare tenant and user; Graph validates it)."""
+    import base64
+    import json as _json
+    try:
+        tok = access_token(login)
+        part = tok.split(".")[1]
+        return _json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except Exception:
+        return {}
+
+
+def diagnose(incident: str, purpose: str) -> list[dict]:
+    """Why a post to this MI's channel fails: mode, tenant, team, membership, channel — checked one by one with the
+    poster's own token. Each item: name, status ok|warn|fail, detail."""
+    out: list[dict] = []
+    b = db.q1("SELECT * FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (incident, purpose))
+    if not b:
+        return [{"name": "Channel", "status": "fail", "detail": "no channel set for this MI"}]
+    link_tenant = (parse_channel_link(b["web_url"]) or {}).get("tenant_id", "") if b.get("web_url") else ""
+    if mode() == "emulator":
+        if link_tenant and link_tenant != EMULATOR_TENANT:
+            out.append({"name": "Microsoft 365 mode", "status": "fail",
+                        "detail": "Microsoft 365 is in EMULATOR mode, but this is a link to a real Teams channel: posts go "
+                                  "to the built-in emulator, which doesn't have it (HTTP 404). Set Admin → Integrations → "
+                                  "Microsoft Teams → Teams integration = live (with your Entra app), then connect Microsoft 365 again."})
+            return out
+        out.append({"name": "Microsoft 365 mode", "status": "ok", "detail": "emulator (demo channels)"})
+    else:
+        out.append({"name": "Microsoft 365 mode", "status": "ok", "detail": "live (graph.microsoft.com)"})
+    login = _poster(incident, b)
+    if not login:
+        out.append({"name": "Poster", "status": "fail", "detail": "nobody connected who can post (ChannelMessage.Send)"})
+        return out
+    claims = _token_claims(login)
+    who = claims.get("upn") or claims.get("preferred_username") or login
+    out.append({"name": "Poster", "status": "ok", "detail": f"{who} (signed in to tenant {claims.get('tid', '?')})"})
+    if link_tenant and claims.get("tid") and link_tenant.lower() != claims["tid"].lower():
+        out.append({"name": "Tenant", "status": "fail",
+                    "detail": f"the channel belongs to tenant {link_tenant}, but {who} signed in to {claims['tid']}: "
+                              "sign in with an account of the channel's tenant (or the Entra app's tenant is wrong)"})
+        return out
+    try:
+        t = graph_get(login, f"/teams/{b['team_id']}")
+        out.append({"name": "Team", "status": "ok", "detail": f"{t.get('displayName')} ({b['team_id']})"})
+    except GraphError as e:
+        out.append({"name": "Team", "status": "fail",
+                    "detail": f"{e} — the groupId in the link is not a team this account can see (wrong link, deleted "
+                              "team, a plain Microsoft 365 group without Teams, or not a member)"})
+        return out
+    try:
+        mine = {x["id"] for x in graph_get(login, "/me/joinedTeams").get("value", [])}
+        out.append({"name": "Membership", "status": "ok" if b["team_id"] in mine else "fail",
+                    "detail": "member of the team" if b["team_id"] in mine else f"{who} is not a member of this team: add them in Teams"})
+    except GraphError as e:
+        out.append({"name": "Membership", "status": "warn", "detail": str(e)[:200]})
+    try:
+        ch = graph_get(login, f"/teams/{b['team_id']}/channels/{urllib.parse.quote(b['channel_id'], safe='')}")
+        kind = ch.get("membershipType", "standard")
+        out.append({"name": "Channel", "status": "ok" if kind == "standard" else "warn",
+                    "detail": f"{ch.get('displayName')} · {kind}" + ("" if kind == "standard" else
+                              " — for private/shared channels the poster must also be a member of the channel")})
+    except GraphError as e:
+        out.append({"name": "Channel", "status": "fail",
+                    "detail": f"{e} — the channel id in the link isn't in this team (deleted, renamed with a new link, or the "
+                              "link is of another channel): copy 'Get link to channel' again, or use Pick from my teams"})
+    return out
 
 
 def flush(limit: int = 30) -> dict:

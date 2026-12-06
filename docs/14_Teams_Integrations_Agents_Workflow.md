@@ -251,5 +251,10 @@ mark at the top left and on the sign-in page; the name is used in the browser ta
   and the raw Graph error; *Sent to Teams* lists every post with its result.
 - Who posts: whoever set the channel, else the **MI owner**, else the MIM manager who declared it, else any connected
   MIM manager — each with their own Microsoft 365 connection (`ChannelMessage.Send`).
+- **Diagnose** (on a failed post, or the Teams tab banner) checks one by one with the poster's own sign-in: Microsoft 365
+  mode (a real channel link while in *emulator* mode is refused when you paste it — the usual cause of HTTP 404),
+  poster, **tenant** of the link vs the poster's tenant, **team** (`GET /teams/{groupId}`), **membership**
+  (`/me/joinedTeams`), **channel** (`GET /teams/{id}/channels/{id}`, standard/private/shared). A link to the *team*
+  instead of the channel is refused with an explanation.
 - Nothing is posted for an MI until it has a channel: with a real ServiceNow that doesn't fill
   `u_teams_warroom_url`, paste the channel link on the MI.

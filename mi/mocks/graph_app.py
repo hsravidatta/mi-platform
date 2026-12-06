@@ -129,6 +129,24 @@ def joined(authorization: str = Header("")) -> dict:
     return {"value": [{"id": tid, "displayName": t["name"]} for tid, t in STATE["teams"].items()]}
 
 
+@app.get("/v1.0/teams/{tid}")
+def team(tid: str, authorization: str = Header("")) -> dict:
+    _who(authorization, "Team.ReadBasic.All")
+    t = STATE["teams"].get(tid)
+    if not t:
+        raise HTTPException(404, {"error": {"code": "NotFound", "message": "No team found with Group Id " + tid}})
+    return {"id": tid, "displayName": t["name"], "tenantId": TENANT}
+
+
+@app.get("/v1.0/teams/{tid}/channels/{cid}")
+def channel(tid: str, cid: str, authorization: str = Header("")) -> dict:
+    _who(authorization, "Channel.ReadBasic.All")
+    c = (STATE["teams"].get(tid) or {}).get("channels", {}).get(cid)
+    if not c:
+        raise HTTPException(404, {"error": {"code": "NotFound", "message": "Channel not found"}})
+    return {"id": cid, "displayName": c["name"], "membershipType": "standard", "webUrl": _link(tid, cid, c["name"])}
+
+
 @app.get("/v1.0/teams/{tid}/channels")
 def channels(tid: str, authorization: str = Header("")) -> dict:
     _who(authorization, "Channel.ReadBasic.All")
