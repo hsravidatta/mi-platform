@@ -222,8 +222,8 @@ class MajorIncidentWorkflow:
             self.awaiting_manual = True
             await workflow.execute_activity("record_event", args=[
                 number, "mi-commander", "awaiting_manual",
-                "No runbook matched, so engineers lead remediation in the war room. I keep capturing notes; "
-                "the MIM manager marks the incident resolved in the MI Cockpit."], **SHORT)
+                "No runbook matched: engineers lead the fix in the war room. The Scribe keeps capturing decisions and "
+                "actions; when service is back, the MIM manager uses Mark resolved in the MI Cockpit."], **SHORT)
             await workflow.wait_condition(lambda: self.manual is not None)
             self.awaiting_manual = False
             note = (self.manual or {}).get("note") or ""

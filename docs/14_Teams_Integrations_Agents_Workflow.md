@@ -242,3 +242,14 @@ mark at the top left and on the sign-in page; the name is used in the browser ta
 | POST/PATCH/DELETE | `/api/admin/agents…` | admin |
 | GET / PUT | `/api/workflow` | all / admin or workflow_admin |
 | GET | `/api/brand`, `/brand/logo/{mode}` · POST/DELETE `/api/admin/brand/logo/{mode}` | anyone · admin |
+
+### Checking that Teams posting works
+- Setting a war-room or exec channel (paste the link or *Pick from my teams*) immediately posts a short
+  "this channel is now connected" note and tells you whether it arrived; each channel has **Send test message**.
+- If posts fail, the MI's *Teams channels* tab shows a banner with the cause in plain words (nobody connected who can
+  post, not a member of the team / consent missing (403), channel not found (404), sign-in expired (401), throttling)
+  and the raw Graph error; *Sent to Teams* lists every post with its result.
+- Who posts: whoever set the channel, else the **MI owner**, else the MIM manager who declared it, else any connected
+  MIM manager — each with their own Microsoft 365 connection (`ChannelMessage.Send`).
+- Nothing is posted for an MI until it has a channel: with a real ServiceNow that doesn't fill
+  `u_teams_warroom_url`, paste the channel link on the MI.

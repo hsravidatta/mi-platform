@@ -443,9 +443,10 @@ def mirror_text(incident: str, author: str, text: str, team: str = "") -> None:
 
 
 def _poster(incident: str, binding: dict) -> str | None:
-    """Whose token posts for this MI: who bound the channel, else the MIM manager who declared it, else any connected
-    MIM manager."""
-    cands = [binding.get("poster_login"), binding.get("bound_by")]
+    """Whose token posts for this MI: who bound the channel, else the MI's owner, else the MIM manager who declared it,
+    else any connected MIM manager."""
+    own = db.q1("SELECT owner FROM mi_incident WHERE number=%s", (incident,)) or {}
+    cands = [binding.get("poster_login"), own.get("owner"), binding.get("bound_by")]
     dec = db.q1("SELECT decided_by FROM mi_approval WHERE id=%s", (f"{incident}-declare",))
     if dec and dec["decided_by"]:
         cands.append(dec["decided_by"].split(" (")[0])
@@ -462,6 +463,25 @@ def _poster(incident: str, binding: dict) -> str | None:
         if "ChannelMessage.Send" in (r["scopes"] or "") and access.by_login(login)["role"] == "mim_manager":
             return login
     return None
+
+
+def explain(err: str | None) -> str:
+    """Turn a Graph/Teams error into what to do about it."""
+    e = (err or "").lower()
+    if not e:
+        return ""
+    if "no connected mim manager" in e or "no teams route" in e:
+        return "Nobody who can post is connected: the MI owner or a MIM manager connects Microsoft 365 (profile menu), then Sync now."
+    if "403" in e or "forbidden" in e:
+        return ("Microsoft refused the post: the poster must be a member of that team and have consented to "
+                "ChannelMessage.Send (connect Microsoft 365 again); a tenant policy may also block app posts.")
+    if "404" in e or "not found" in e:
+        return "Team or channel not found: copy the channel link again in Teams (… → Get link to channel) and set it."
+    if "401" in e or "invalid_grant" in e or "expired" in e or "token" in e:
+        return "The Microsoft 365 sign-in has expired: the poster connects Microsoft 365 again."
+    if "429" in e or "throttl" in e:
+        return "Microsoft is throttling: the platform retries automatically."
+    return "See the error; Admin → Integrations → Microsoft Teams → Test & health checks the connection."
 
 
 def flush(limit: int = 30) -> dict:
@@ -664,6 +684,8 @@ def overview(incident: str) -> dict:
     tr = db.q("SELECT id, source, name, lines, added_by, created_at FROM mi_transcript WHERE incident=%s ORDER BY id DESC",
               (incident,))
     poster = _poster(incident, b["warroom"] or b["exec"] or {}) if (b["warroom"] or b["exec"]) else None
+    for o in ob:
+        o["hint"] = explain(o["error"]) if o.get("error") and (not o.get("via") or o["via"] in ("gave up",)) else ""
     return {"mode": mode(), "bindings": b, "outbox": ob, "transcripts": tr, "poster": poster,
             "read_messages": getattr(settings, "m365_read_messages", False),
             "read_transcripts": getattr(settings, "m365_read_transcripts", False),

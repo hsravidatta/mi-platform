@@ -289,12 +289,26 @@ def api_landscape(request: Request) -> dict:
     return landscape.snapshot()
 
 
+def post_rights(u: dict, inc: dict | None) -> dict:
+    """Who may write in an MI's war room: any role with 'warroom_post', or the MI's owner. The answer comes from the
+    server with the reason, so the page never guesses from stale permissions."""
+    role_ok = access.can(u["role"], "warroom_post")
+    owner = bool(inc and inc.get("owner") == u["name"])
+    closed = bool(inc and inc.get("stage") in ("RESOLVED", "REJECTED"))
+    can = (role_ok or owner) and not closed
+    reason = "" if can else ("the war room is closed (MI resolved)" if closed else
+                             f"your role ({u.get('role_label', u['role'])}) can't post; an admin can change it in Admin → Users")
+    return {"login": u["name"], "role": u["role"], "role_label": u.get("role_label", u["role"]),
+            "admin": access.is_admin(u), "owner": owner, "can_post": can, "reason": reason}
+
+
 @app.get("/api/mi/{number}")
 async def api_workspace(number: str, request: Request) -> dict:
-    need_user(request)
+    u = need_user(request)
     w = await ck.workspace(number)
     if not w:
         raise HTTPException(404, "incident not found")
+    w["you"] = post_rights(u, w.get("incident"))
     return w
 
 
@@ -394,7 +408,10 @@ def _display(u: dict) -> tuple[str, str]:
 
 @app.post("/api/mi/{number}/warroom")
 def warroom_post(number: str, request: Request, body: dict = Body(...)) -> dict:
-    u = need(request, "warroom_post")
+    u = need_user(request)
+    r = post_rights(u, db.q1("SELECT owner, stage FROM mi_incident WHERE number=%s", (number,)))
+    if not r["can_post"]:
+        raise HTTPException(403, f"You can't post in this war room: {r['reason']}")
     text = (body.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "empty message")
@@ -414,7 +431,9 @@ async def warroom_earlier(number: str, request: Request, before: int = 0, limit:
 
 @app.post("/api/mi/{number}/warroom/join")
 def warroom_join(number: str, request: Request) -> dict:
-    u = need(request, "warroom_post")
+    u = need_user(request)
+    if not post_rights(u, db.q1("SELECT owner, stage FROM mi_incident WHERE number=%s", (number,)))["can_post"]:
+        raise HTTPException(403, "your role can't join the war room")
     if not warroom.is_open(number):
         raise HTTPException(409, "the war room opens when the Major Incident is declared")
     name, team = _display(u)

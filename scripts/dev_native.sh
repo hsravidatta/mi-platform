@@ -8,7 +8,7 @@ PY=${PY:-$RUN/venv/bin/python}
 start(){
   [ -x "$PY" ] || { python3 -m venv $RUN/venv; $RUN/venv/bin/pip install -q -e . ; for a in erp network security cloud; do $RUN/venv/bin/pip install -q -r agents/mi-agent-$a/requirements.txt; done; }
   set -a; [ -f .env ] && . ./.env; set +a
-  export PG_DSN=${PG_DSN:-postgresql://mi:mi@localhost:5432/mi} SNOW_INSTANCE_URL=${SNOW_INSTANCE_URL:-http://localhost:8100} LITELLM_BASE_URL=${LITELLM_BASE_URL:-http://localhost:8800}
+  export PG_DSN=${PG_DSN:-postgresql://mi:mi@localhost:5432/mi} SNOW_INSTANCE_URL=${SNOW_INSTANCE_URL:-http://localhost:8100} LITELLM_BASE_URL=${LITELLM_BASE_URL:-http://localhost:8800} OTEL_COLLECTOR_EMU=${OTEL_COLLECTOR_EMU:-http://localhost:8700/otlp}
   pgrep -x nats-server >/dev/null || nohup nats-server -js -sd $RUN/nats > $RUN/logs/nats.log 2>&1 &
   pgrep -f "temporal server start-dev" >/dev/null || nohup temporal server start-dev --ip 127.0.0.1 --db-filename $RUN/temporal.db > $RUN/logs/temporal.log 2>&1 &
   for i in $(seq 1 30); do temporal operator cluster health >/dev/null 2>&1 && break; sleep 2; done

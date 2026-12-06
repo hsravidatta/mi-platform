@@ -148,7 +148,22 @@ def set_channel(number: str, request: Request, body: dict = Body(...)) -> dict:
         raise HTTPException(400, str(exc))
     if poster:
         db.q("UPDATE mi_teams_binding SET poster_login=%s WHERE incident=%s", (poster, number))
+    if purpose in ("warroom", "exec"):           # prove it works now: post a short "connected" note and send it
+        inc = db.q1("SELECT title, stage FROM mi_incident WHERE number=%s", (number,)) or {}
+        m365.enqueue(number, purpose, text=f"{number} · {inc.get('title', '')} — this channel is now connected to the MI "
+                     f"Cockpit by {u.get('display', u['name'])}. Stage: {inc.get('stage', '')}. "
+                     + ("War-room updates and agent activity will appear here." if purpose == "warroom"
+                        else "Approved executive updates will appear here."))
+        return {"ok": True, "post": _send_now(number, purpose)}
     return {"ok": True}
+
+
+def _send_now(number: str, purpose: str) -> dict:
+    m365.flush()
+    last = db.q1("SELECT via, error, sent_at FROM mi_teams_outbox WHERE incident=%s AND purpose=%s ORDER BY id DESC LIMIT 1",
+                 (number, purpose)) or {}
+    ok = bool(last.get("via")) and last["via"] not in ("cockpit only", "gave up")
+    return {"ok": ok, "via": last.get("via"), "error": last.get("error"), "hint": "" if ok else m365.explain(last.get("error"))}
 
 
 @router.delete("/api/mi/{number}/teams/{purpose}")
@@ -171,9 +186,8 @@ async def test_post(number: str, request: Request, body: dict = Body(default={})
     u = _user(request)
     purpose = body.get("purpose", "warroom")
     m365.enqueue(number, purpose, text=f"Connection test from the MI Cockpit by {u.get('display', u['name'])}.")
-    res = await asyncio.to_thread(m365.flush)
-    last = db.q1("SELECT via, error, sent_at FROM mi_teams_outbox WHERE incident=%s ORDER BY id DESC LIMIT 1", (number,))
-    return {"result": res, "last": last}
+    r = await asyncio.to_thread(_send_now, number, purpose)
+    return {**r, "last": {"via": r["via"], "error": r["error"]}}
 
 
 @router.post("/api/mi/{number}/transcript")
