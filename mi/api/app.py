@@ -412,6 +412,53 @@ async def retry_resolve(number: str, request: Request) -> dict:
     return {"ok": True, "via": "direct"}
 
 
+@app.post("/api/mi/{number}/workflow/resume")
+async def resume_workflow(number: str, request: Request) -> dict:
+    """Restart a failed or timed-out MI workflow from just before the step that failed (Temporal reset): everything
+    already done (declaration, approvals, war room, findings) is kept and the failed step runs again."""
+    u = need_user(request)
+    if not (access.can(u["role"], "declare") or access.is_admin(u)):
+        raise HTTPException(403, "MIM managers and admins can resume an MI workflow")
+    import uuid
+
+    from temporalio.api.common.v1 import WorkflowExecution
+    from temporalio.api.enums.v1 import EventType
+    from temporalio.api.workflowservice.v1 import ResetWorkflowExecutionRequest
+    client = await temporal()
+    h = client.get_workflow_handle(f"mi-{number}")
+    try:
+        d = await h.describe()
+    except Exception as exc:
+        raise HTTPException(404, f"No workflow for {number}") from exc
+    status = d.status.name if d.status else ""
+    if status in ("RUNNING", "COMPLETED"):
+        return {"ok": True, "status": status, "note": "the workflow is not stopped"}
+    hist = await h.fetch_history()
+    by_id = {e.event_id: e for e in hist.events}
+    point = None
+    for e in reversed(hist.events):        # the workflow task that scheduled the failed step
+        if e.event_type in (EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED, EventType.EVENT_TYPE_ACTIVITY_TASK_TIMED_OUT):
+            a = (e.activity_task_failed_event_attributes if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED
+                 else e.activity_task_timed_out_event_attributes)
+            sch = by_id.get(a.scheduled_event_id)
+            if sch:
+                point = sch.activity_task_scheduled_event_attributes.workflow_task_completed_event_id
+            break
+    if not point:                          # no failed step (terminated, cancelled): resume from the last task
+        point = next((e.event_id for e in reversed(hist.events)
+                      if e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED), None)
+    if not point:
+        raise HTTPException(409, "Nothing to resume from; use Mark resolved")
+    r = await client.workflow_service.reset_workflow_execution(ResetWorkflowExecutionRequest(
+        namespace=settings.temporal_namespace, workflow_execution=WorkflowExecution(workflow_id=f"mi-{number}", run_id=d.run_id),
+        reason=f"Resumed from the MI Cockpit by {u['name']}", workflow_task_finish_event_id=point,
+        request_id=str(uuid.uuid4()), identity=f"mi-cockpit:{u['name']}"))
+    await asyncio.to_thread(auto_own, number, u, "resumed its workflow")
+    events.emit(number, u["name"], "override", f"MI workflow resumed by {u['name']} (was {status.lower()}); "
+                "the failed step runs again", actor_type="human")
+    return {"ok": True, "status": "RUNNING", "run_id": r.run_id}
+
+
 # ------------------------------------------------------------------ comms (war-room + exec updates) and context
 def _comms_rights(u: dict, number: str) -> tuple[bool, bool]:
     """(may approve/edit a draft, may push a new update). The MI owner approves; with no owner, a MIM manager may

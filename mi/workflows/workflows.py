@@ -11,9 +11,15 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
-SHORT = dict(start_to_close_timeout=timedelta(seconds=60), retry_policy=RetryPolicy(maximum_attempts=5))
+# An MI must survive a restart of Postgres, the API or a worker (an upgrade, a host reboot): each step retries with
+# backoff for up to 30 minutes (60 for long steps) instead of failing the whole MI after a few seconds of outage.
+_RETRY = RetryPolicy(initial_interval=timedelta(seconds=2), backoff_coefficient=2.0,
+                     maximum_interval=timedelta(seconds=30), maximum_attempts=0)
+SHORT = dict(start_to_close_timeout=timedelta(seconds=60), schedule_to_close_timeout=timedelta(minutes=30),
+             retry_policy=_RETRY)
 POLL = dict(start_to_close_timeout=timedelta(seconds=90), retry_policy=RetryPolicy(maximum_attempts=2))
-LONG = dict(start_to_close_timeout=timedelta(seconds=180), retry_policy=RetryPolicy(maximum_attempts=3))
+LONG = dict(start_to_close_timeout=timedelta(seconds=180), schedule_to_close_timeout=timedelta(minutes=60),
+            retry_policy=_RETRY)
 
 
 def _scaled(business_seconds: float, speed: float) -> timedelta:

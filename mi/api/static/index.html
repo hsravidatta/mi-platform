@@ -1070,8 +1070,10 @@ VIEWS.mi = async () => {
       ${canDo("pause") && !i.workflow_stopped ? `<button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}` : ""}
       ${ME.itsm?.url && i.sys_id ? `<a href="${esc(ME.itsm.url)}/nav_to.do?uri=${encodeURIComponent(`incident.do?sys_id=${i.sys_id}`)}" target="_blank" rel="noopener"><button class="ghost" title="Open ${esc(i.number)} in ServiceNow">Open in ServiceNow ↗</button></a>` : ""}
       ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div></div>
-  ${i.workflow_stopped ? `<div class="now human" style="margin-top:10px"><div class="ic">⚠</div><div><div class="h">The MI workflow stopped (${esc((i.workflow_status || "").toLowerCase())}) before resolving</div>
-    <div class="d">Agents are no longer driving this MI. ${canDo("resolve") ? "Use <b>Mark resolved</b> to resolve it in ServiceNow and draft the RCA." : "A MIM manager can resolve it."} Details are in the Temporal UI (workflow mi-${esc(i.number)}).</div></div></div>` : ""}
+  ${i.workflow_stopped ? `<div class="now human" style="margin-top:10px"><div class="ic">⚠</div><div style="flex:1"><div class="h">The MI workflow stopped (${esc((i.workflow_status || "").toLowerCase())}) before resolving</div>
+    ${i.workflow_failure ? `<div class="d">Failed step: <b class="mono">${esc(i.workflow_failure.step || "—")}</b> · ${esc(i.workflow_failure.message || "")}</div>` : ""}
+    <div class="d">Agents are no longer driving this MI. ${canDo("declare") || ME.admin ? "<b>Resume workflow</b> runs the failed step again and keeps everything already done (declaration, approvals, war room, findings). Or " : ""}${canDo("resolve") ? "use <b>Mark resolved</b> if service is already restored." : "A MIM manager can resume or resolve it."} Details: Temporal UI, workflow mi-${esc(i.number)}.</div></div>
+    ${canDo("declare") || ME.admin ? `<button class="primary" id="btn-wfresume">Resume workflow</button>` : ""}</div>` : ""}
   ${commsDue && tab !== "updates" ? `<div class="now ${i.owner === ME.name || (!i.owner && (canDo("declare") || ME.admin)) ? "human" : ""}" style="margin-top:10px"><div class="ic">✉</div><div style="flex:1">
     <div class="h">${i.comms_pending.kind === "initial" ? "Initial notification" : i.comms_pending.kind === "final" ? "Final update" : "Update"} ready for approval${i.comms_pending.due_at ? ` · due ${new Date(i.comms_pending.due_at) < new Date() ? "now" : tm(i.comms_pending.due_at)}` : ""}</div>
     <div class="d">${i.owner === ME.name ? "Review it, edit if needed, and post it to the war-room and exec channels." : i.owner ? `Waiting for ${esc(i.owner_name || i.owner)} (MI owner) to approve.` : "No owner yet: a MIM manager who approves it becomes the owner."}</div></div>
@@ -1139,6 +1141,11 @@ AFTER.mi = () => {
   if (ROUTE.tab === "updates") commsPane(i);
   if (ROUTE.tab === "context") ctxPane(i);
   if (ROUTE.tab === "ai") aiPane(i);
+  $("#btn-wfresume")?.addEventListener("click", async () => {
+    if (!await confirmDlg(`Resume the workflow of ${i.number}?`, "The step that failed runs again; everything already done is kept.", "Resume")) return;
+    try { await post(`/api/mi/${i.number}/workflow/resume`); toast(`${esc(i.number)}: workflow resumed — agents are driving it again.`, "ok"); setTimeout(() => render(true), 1500); }
+    catch (e) { toast(esc(e.message), "err", 9000); }
+  });
   $("#btn-retry")?.addEventListener("click", async () => {
     try { const r = await post(`/api/mi/${i.number}/retry-resolve`); toast(r.via === "direct" ? "Resolved." : "Retrying the resolve now…", "ok"); setTimeout(() => render(true), 2500); }
     catch (e) { toast(esc(e.message), "err", 9000); }

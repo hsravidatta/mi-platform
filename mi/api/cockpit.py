@@ -395,6 +395,40 @@ async def _wf_status(number: str) -> str | None:
         return None
 
 
+async def wf_failure(number: str) -> dict | None:
+    """Why the MI workflow stopped: the failing step and its error (from the workflow history)."""
+    try:
+        from mi.api.app import temporal
+        from temporalio.api.enums.v1 import EventType
+        h = await asyncio.wait_for((await temporal()).get_workflow_handle(f"mi-{number}").fetch_history(), 5)
+        ev = {e.event_id: e for e in h.events}
+        step, msg = "", ""
+        for e in reversed(h.events):
+            if e.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_FAILED:
+                f = e.workflow_execution_failed_event_attributes.failure
+                msg = f.message
+                while f.HasField("cause"):
+                    f = f.cause
+                    msg = f.message or msg
+            if e.event_type in (EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED, EventType.EVENT_TYPE_ACTIVITY_TASK_TIMED_OUT):
+                a = (e.activity_task_failed_event_attributes if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED
+                     else e.activity_task_timed_out_event_attributes)
+                sch = ev.get(a.scheduled_event_id)
+                step = sch.activity_task_scheduled_event_attributes.activity_type.name if sch else ""
+                if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED and a.failure.message:
+                    msg = a.failure.message
+                    f = a.failure
+                    while f.HasField("cause"):
+                        f = f.cause
+                        msg = f.message or msg
+                elif not msg:
+                    msg = "the step timed out"
+                break
+        return {"step": step, "message": (msg or "")[:400]}
+    except Exception:
+        return None
+
+
 async def workspace(number: str) -> dict | None:
     inc = await asyncio.to_thread(db.q1, "SELECT * FROM mi_incident WHERE number=%s", (number,))
     if not inc:
@@ -403,6 +437,8 @@ async def workspace(number: str) -> dict | None:
     card["workflow_status"] = wf_status
     card["workflow_stopped"] = bool(inc["mode"] == "mi" and inc["stage"] not in ("RESOLVED", "REJECTED", "WATCH")
                                     and wf_status not in (None, "RUNNING", "CONTINUED_AS_NEW"))
+    if card["workflow_stopped"] and wf_status in ("FAILED", "TIMED_OUT"):
+        card["workflow_failure"] = await wf_failure(number)
     return await asyncio.to_thread(_workspace_db, number, inc, card)
 
 

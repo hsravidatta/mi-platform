@@ -51,8 +51,9 @@ or key opens help for the current page.
   room, every Cockpit call 2–12 ms (docs/15).
 - **Resolving.** *Mark resolved* resolves at once (the human has confirmed recovery). If ServiceNow refuses the
   update (data policy, ACL, instance asleep) the MI shows **Couldn't resolve in ServiceNow** with the reason and a
-  **Retry resolve** button, and retries every 2 minutes. If the MI's workflow has stopped, the MI says so and
-  *Mark resolved* resolves it directly and drafts the RCA.
+  **Retry resolve** button, and retries every 2 minutes. If the MI's workflow has stopped, the MI says so, shows the **failed step and its error**, and offers
+  **Resume workflow** (MIM managers, admins: the failed step runs again and everything already done is kept) or
+  *Mark resolved*, which resolves it directly and drafts the RCA.
 
 ### 0.2 Roles and what each person sees and can do
 
