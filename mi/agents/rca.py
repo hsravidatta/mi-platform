@@ -133,7 +133,8 @@ def build(number: str) -> dict:
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     polished = llm.complete("reasoning", "Write a 4-sentence RCA narrative for executives from these facts. "
-                            "Keep every number and name. Add nothing.", str({k: body[k] for k in ("root_cause", "metrics", "five_whys")}))
+                            "Keep every number and name. Add nothing.", str({k: body[k] for k in ("root_cause", "metrics", "five_whys")}),
+                            agent="agent-rca", incident=number)
     body["narrative"] = polished or (
         f"{number} affected {', '.join(s for s in body['services'] if s)} for {metrics['total_duration_min']} minutes. "
         f"Root cause: {cause.rstrip('.')}. "

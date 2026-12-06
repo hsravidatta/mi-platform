@@ -403,3 +403,17 @@ Fixed in v0.8 (these broke real instances even with correct credentials):
 - Proxy and CA settings now apply to every outbound call (ServiceNow, OpsRamp, Entra ID, Teams, LiteLLM).
 - ServiceNow errors are reported in plain words (401/403/404, hibernation, HTML instead of JSON) in logs, Health and
   the test, instead of a bare HTTP error.
+
+## Scale and AI usage settings (.env)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `API_WORKERS` | 2 | Cockpit API processes (one per CPU core for large estates) |
+| `WORKER_ACTIVITIES` | 64 | Concurrent activities per Temporal worker replica |
+| `PG_POOL_MAX` / `PG_MAX_CONNECTIONS` | 16 / 300 | DB pool per process / Postgres limit |
+| `COMMS_WORKERS` / `CONTEXT_PER_TICK` | 8 / 10 | Comms agent parallelism / context packs refreshed per 20-s pass |
+| `DASH_CARDS` | 12 | Full MI cards on the shared dashboard |
+| `LLM_PRICES` | empty | USD per 1M tokens for cost estimates, e.g. `{"mi-fast":[0.25,1.25]}` (also Admin → AI models) |
+| `LITELLM_BASE_URL` | bundled emulator | Empty = `mock-litellm:8800`; set your LiteLLM to use real models |
+
+See [docs/15](15_Enterprise_Scale_and_UX.md).

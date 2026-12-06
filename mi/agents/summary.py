@@ -82,7 +82,7 @@ def build(number: str) -> dict:
                  + (f"; latest decision — {body['war_room']['decisions'][0].rstrip('.')}" if body["war_room"]["decisions"] else "")
                  + ("." if body["war_room"]["joined"] else ""))
     body["exec"] = llm.complete("fast", "Rewrite as a 3-line executive update. Keep every number. Add nothing.",
-                                exec_text) or exec_text
+                                exec_text, agent="agent-summary", incident=number) or exec_text
     return body
 
 

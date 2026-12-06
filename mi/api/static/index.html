@@ -197,7 +197,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .pdrop .mi-item .ic{width:18px;text-align:center;color:var(--muted)}
 .pdrop .mi-label{padding:6px 10px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600}
 .seg{display:flex;gap:4px;padding:0 10px 6px}.seg button{flex:1;padding:6px 4px;font-size:12.5px;background:var(--panel2)}
-.seg button.on{background:var(--sel);border-color:var(--accent);color:var(--text);font-weight:600}
+.seg button{white-space:nowrap}.seg button.on{background:var(--sel);border-color:var(--accent);color:var(--text);font-weight:600}
 .prof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}@media(max-width:900px){.prof{grid-template-columns:1fr}}
 .thumbs{display:flex;gap:10px}.thumbs button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px;width:110px}
 .thumbs .sw{width:80px;height:50px;border-radius:6px;border:1px solid var(--line2)}
@@ -229,6 +229,34 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 [data-theme=light] .brand img.bl.d{display:none}[data-theme=light] .brand img.bl.l{display:block}
 .logoprev{display:flex;gap:12px;flex-wrap:wrap}.logoprev .lp{flex:1;min-width:240px;border:1px solid var(--line2);border-radius:10px;padding:14px}
 .logoprev .lp .box{height:64px;border-radius:8px;display:grid;place-items:center;margin:8px 0}.logoprev .lp img{max-height:44px;max-width:220px}
+.sortbtn{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;font-weight:600;display:inline-flex;gap:4px;align-items:center}
+.sortbtn .arr{opacity:.45;font-size:10px}.sortbtn.on .arr{opacity:1;color:var(--accent)}.sortbtn:hover .arr{opacity:1}
+/* Focus mode: only the open MI. The top bar and ticker are hidden; a slim bar keeps the way out. */
+body.focus>header{display:none}body.focus{--hdr:0px}body.focus main{max-width:none;padding-top:8px}
+body.focus .mihead{top:0}body.focus #focusbar{display:flex}
+#focusbar{display:none;position:fixed;right:14px;bottom:14px;z-index:60;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:5px 6px 5px 12px;box-shadow:0 6px 18px var(--shadow)}
+.focusbtn{padding:4px 10px;font-size:12.5px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--panel2,var(--bg));border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stat .k{font-size:12px;color:var(--muted)}.stat .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0}
+table.usage td.num,table.usage th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ubar{display:flex;align-items:center;gap:6px;height:18px}.ubar span{display:block;height:10px;max-width:calc(100% - 52px);background:var(--accent);opacity:.6;border-radius:0 4px 4px 0;flex:none}
+.ubar b{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;flex:none}
+.uchart{width:100%;height:auto;max-height:180px}.uchart .bar{fill:var(--accent);opacity:.7}.uchart .ub:hover .bar{opacity:1}
+.uchart .axis{stroke:var(--line);stroke-width:1}.uchart .lbl{fill:var(--dim);font-size:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:1100px){.grid2{grid-template-columns:1fr}}
+table.matrix td.mx{text-align:center;padding:3px}table.matrix td.mx a{display:block;border-radius:6px;padding:4px 0;font-weight:700;background:color-mix(in srgb,var(--accent) calc(var(--a)*100%),transparent);color:var(--text)}
+table.matrix td.mx.z{color:var(--dim)}table.matrix th{text-align:center}table.matrix th:first-child{text-align:left}
+details.team{border-top:1px solid var(--line);padding:4px 0}details.team summary{cursor:pointer;padding:4px 0;list-style:none}details.team summary::before{content:"▸ ";color:var(--dim)}details.team[open] summary::before{content:"▾ "}
+.msgs .earlier{text-align:center;padding:6px 0}
+.tickrow{display:flex;align-items:stretch;border-top:1px solid var(--line);background:var(--panel2)}.tickrow .ticker{flex:1;border-top:0;padding-left:10px}
+#tickscope{border:0;border-right:1px solid var(--line);border-radius:0;background:transparent;font-size:12px;color:var(--muted);padding:0 8px 0 18px}
+.helpbtn{width:30px;height:30px;padding:0;border-radius:50%;font-weight:700;margin-right:8px}
+.welcome{border-color:var(--accent);background:linear-gradient(135deg,var(--accent-bg),transparent 60%)}
+.welcome ol{margin:8px 0 0;padding-left:20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px 22px}
+.welcome li{line-height:1.45}.welcome li>b{display:block}
+.help h3{margin:16px 0 6px}.help dl{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;margin:0}.help dt{font-weight:600}.help dd{margin:0}
+kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--panel2)}
 </style>
 </head>
 <body>
@@ -252,6 +280,7 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
       <select id="scn" aria-label="Demo scenario"><option value="S3">S3 · SAP month-end</option><option value="S1">S1 · Email</option><option value="S1+S3">S1 + S3 together</option></select>
       <button id="btn-start" class="primary">Start</button><button id="btn-reset" class="ghost">Reset</button>
     </div>
+    <button class="ghost helpbtn" id="btn-help" title="Help for this page (?)" aria-label="Help for this page">?</button>
     <div class="pmenu" id="pmenu">
       <button id="me" class="pbtn" aria-haspopup="menu" aria-expanded="false" aria-controls="pdrop" title="Profile and settings">
         <span class="av" id="me-av">·</span><span class="pname"><b id="me-name">…</b></span><span class="caret" aria-hidden="true">▾</span></button>
@@ -260,9 +289,12 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
     </div>
   </div>
   <div id="intbanner" class="intbanner" style="display:none" role="alert"></div>
-  <div class="ticker" id="ticker" aria-live="polite"><span class="dim">Agent activity appears here as it happens.</span></div>
+  <div class="tickrow"><select id="tickscope" aria-label="Which activity to show" title="Which agent activity scrolls here">
+      <option value="auto">Activity: smart</option><option value="all">Activity: all MIs</option><option value="mine">Activity: my MIs</option><option value="key">Activity: key events</option><option value="off">Activity: off</option></select>
+    <div class="ticker" id="ticker" aria-live="off"><span class="dim">Agent activity appears here as it happens.</span></div></div>
 </header>
 <main id="view"></main>
+<div id="focusbar" role="region" aria-label="Focus mode"><span class="small muted">Focus mode</span>  <button class="ghost" id="focus-exit" style="padding:3px 10px;font-size:12.5px" title="Leave focus mode (Esc)">✕ Exit</button></div>
 <aside class="drawer" id="drawer" aria-label="Details"></aside>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
@@ -376,8 +408,23 @@ function live() {
     softRefresh(e);
   };
 }
+/* With hundreds of MIs the full stream is noise. "Smart" shows everything while few MIs run, and otherwise only
+   key events (declared, resolved, approvals, owner changes, failures) plus everything on MIs you own or have open. */
+const KEY_KINDS = new Set(["declared", "resolved", "resolve_failed", "approval_requested", "approval_decided", "owner_changed", "comms_posted", "rejected"]);
+let TICK = (() => { try { return localStorage.getItem("mi.ticker") || "auto"; } catch { return "auto"; } })();
+const MY_MIS = new Set();
+function tickWanted(e) {
+  if (e.kind === "owner_changed" && e.incident && String(e.summary || "").startsWith(ME.display || ME.name)) MY_MIS.add(e.incident);
+  const mine = e.incident && (MY_MIS.has(e.incident) || (ROUTE.r === "mi" && ROUTE.id === e.incident));
+  if (TICK === "off") return false;
+  if (TICK === "all") return true;
+  if (TICK === "mine") return mine;
+  if (TICK === "key") return mine || KEY_KINDS.has(e.kind) || (e.kind === "state_change" && /DECLARED|RESOLVED/.test(e.summary || ""));
+  return (CACHE.dash?.kpis?.active_mis ?? 0) <= 10 || mine || KEY_KINDS.has(e.kind);
+}
 function ticker(e) {
   if (e.actor_type === "human" && e.kind === "scenario") return;
+  if (!tickWanted(e)) return;
   const who = AGENT_NAME[e.actor] || e.actor;
   const span = document.createElement("span");
   span.innerHTML = brandHtml(`${KIND_ICON[e.kind] || "•"} <b>${esc(who)}</b>${e.incident ? ` · <a href="#/mi/${esc(e.incident)}">${esc(e.incident)}</a>` : ""} · ${esc(String(e.summary).slice(0, 110))}`);
@@ -389,7 +436,8 @@ function ticker(e) {
 let _rf = {last: 0, timer: null, pend: false};
 function busyUser() {
   const a = document.activeElement;
-  return !!(document.querySelector(".dlg-back") || !$("#pdrop")?.hidden || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== "lq" && a.id !== "misq"));
+  return !!(document.querySelector(".dlg-back") || !$("#pdrop")?.hidden || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== "lq" && a.id !== "misq")
+    || (a?.tagName === "SUMMARY"));
 }
 function relevant(e) {
   if (!e) return true;
@@ -423,7 +471,7 @@ const setBadge = (id, n) => { const b = $("#" + id); b.textContent = n; b.classL
 
 /* ---------------------------------------------------------------- routing */
 function parse() {
-  const h = location.hash.replace(/^#\/?/, "").split("/");
+  const h = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
   if (!h[0]) return {r: "dash"};
   if (h[0] === "mi") return {r: "mi", id: h[1], tab: h[2] || "overview"};
   if (h[0] === "admin") {
@@ -440,17 +488,23 @@ async function render(soft = false) {
   ROUTE = parse();
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === (ROUTE.r === "mi" ? "mis" : ROUTE.r)));
   const v = $("#view");
-  const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: document.activeElement?.id} : null;
+  const a0 = document.activeElement;
+  const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: a0?.id,
+    caret: a0 && /^(INPUT|TEXTAREA)$/.test(a0.tagName) && a0.id ? [a0.selectionStart, a0.selectionEnd] : null,
+    boxes: [...v.querySelectorAll("input[type=search][id]")].map(x => [x.id, x.value])} : null;
   try {
     const html = await (VIEWS[ROUTE.r] || VIEWS.dash)();
     if (ROUTE.r === "admin") v.setAttribute("data-nobrand", ""); else v.removeAttribute("data-nobrand");
-    if (html !== undefined) v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html);
+    if (html !== undefined) { delete v.dataset.misbound; delete v.dataset.misview; v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html); }
     AFTER[ROUTE.r]?.();
+    applyFocus();
   } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
   if (keep) {
     scrollTo(0, keep.y);
     if (keep.draft && $("#wr-text")) $("#wr-text").value = keep.draft;
-    if (keep.focus && document.getElementById(keep.focus)) document.getElementById(keep.focus).focus();
+    for (const [id, val] of keep.boxes) { const x = document.getElementById(id); if (x && x.value !== val) { x.value = val; x.dispatchEvent(new Event("input")); } }
+    const f = keep.focus && document.getElementById(keep.focus);
+    if (f && document.activeElement !== f) { f.focus(); if (keep.caret) try { f.setSelectionRange(...keep.caret); } catch {} }
   }
 }
 window.addEventListener("hashchange", () => { closeDrawer(); render(); });
@@ -657,17 +711,128 @@ const confirmDlg = (title, text = "", ok = "OK", danger = false) => dlg({title, 
 /* ---------------------------------------------------------------- views */
 const VIEWS = {}, AFTER = {};
 
+/* With many running MIs the dashboard shows where they are (stage × priority) instead of hundreds of cards.
+   Every cell opens the Incidents list already filtered. */
+function stageMatrix(rows, k) {
+  const st = STAGES.filter(x => !["RESOLVED", "REJECTED"].includes(x)), pr = [1, 2, 3, 4];
+  const at = (s, p) => (rows || []).filter(r => r.stage === s && (p ? r.priority === p : true)).reduce((a, r) => a + r.n, 0);
+  const max = Math.max(1, ...st.flatMap(s => pr.map(p => at(s, p))));
+  const cell = (s, p) => { const n = at(s, p); return `<td class="mx ${n ? "" : "z"}">${n ? `<a href="#" data-mx="${s}|${p}" title="${n} × P${p} in ${esc(STAGE_LABEL[s])} — open the list"
+    style="--a:${(0.15 + 0.6 * n / max).toFixed(2)}">${n}</a>` : "·"}</td>`; };
+  return `<table class="matrix" style="margin-top:10px" aria-label="Running MIs by stage and priority"><tr><th>Stage</th>${pr.map(p => `<th>${prio(p)}</th>`).join("")}<th>All</th></tr>
+    ${st.filter(s => at(s)).map(s => `<tr><td class="small">${esc(STAGE_LABEL[s])}</td>${pr.map(p => cell(s, p)).join("")}<td class="small"><b>${at(s)}</b></td></tr>`).join("")}</table>`;
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-mx]"); if (!a) return;
+  e.preventDefault(); const [stage, p] = a.dataset.mx.split("|");
+  Object.assign(MISQ, {stage, priority: p, q: "", page: 1, view: "all"}); location.hash = "#/mis/all";
+});
+/* ---------------------------------------------------------------- guidance (no training needed)
+   A role-based welcome on the dashboard (once, can be reopened from ?), and a "?" help drawer for every page. */
+const ROLE_GUIDE = {
+  mim_manager: ["You run major incidents. The agents do the legwork; you decide.", [
+    ["Pick up an MI", `Open <a href="#/mis/unassigned">Unassigned</a> and press <b>Take</b> — it moves to <a href="#/mis/mine">My MIs</a>. Acting on one (approve, resolve, post) also makes it yours.`],
+    ["Decide", `Approve or reject the declaration and remediation steps where you see <b>✋</b>. <a href="#/approvals">Approvals</a> lists everything waiting for you.`],
+    ["Communicate", `The Comms agent drafts updates at 15 min, then every 30 min or at milestones. Review on the MI's <b>Updates</b> tab, edit, post — or <b>Post update now</b>.`],
+    ["Close", `When service is back, <b>Mark resolved</b> with what fixed it. The RCA draft follows automatically. Press <kbd>F</kbd> on an MI for focus mode.`]]],
+  lob_engineer: ["You lead your line of business on an MI.", [
+    ["See what involves you", `<a href="#/mis/mine">My MIs</a> and the dashboard put MIs that need you first.`],
+    ["Join the war room", `On an MI, open <b>War room</b> and press <b>Join</b>. Write what you see, do or decide — the Scribe tags it for the RCA.`],
+    ["Approve Tier 2 steps", `Approve or reject agent remediation steps in your domain on <a href="#/approvals">Approvals</a>.`],
+    ["Check the evidence", `<b>Context</b> shows impacted CIs, recent changes and alerts; <b>Investigation</b> shows each agent's findings.`]]],
+  app_engineer: ["You fix applications during an MI.", [
+    ["Find your MI", `The dashboard shows running MIs; open one and look at <b>Investigation</b> for your application.`],
+    ["Join the war room", `<b>War room</b> → <b>Join</b>. Ask the agent with <span class="mono">@mi status</span>, <span class="mono">@mi cause</span>, <span class="mono">@mi next</span>.`],
+    ["Approve application steps", `Tier 2 SAP / CPI / Salesforce steps wait for you on <a href="#/approvals">Approvals</a>.`],
+    ["Watch your systems", `<a href="#/landscape">Landscape</a> shows the health of the systems your team owns.`]]],
+  infra_engineer: ["You keep servers and OS services healthy during an MI.", [
+    ["Find your MI", `Open a running MI from the dashboard; <b>Context</b> lists impacted hosts and CIs.`],
+    ["Join the war room", `<b>War room</b> → <b>Join</b>, and post observations and actions there.`],
+    ["Approve infrastructure steps", `Tier 2 host / OS / VM steps wait for you on <a href="#/approvals">Approvals</a>.`],
+    ["Watch your systems", `<a href="#/landscape">Landscape</a> → <b>My systems</b>.`]]],
+  elt_viewer: ["You follow major incidents without needing to act.", [
+    ["Where things stand", `The dashboard shows running MIs and where they are. Click a count to see the list.`],
+    ["Latest update", `Open an MI → <b>Updates</b> for the posted executive updates, or <b>Summary</b>.`],
+    ["After the fact", `<a href="#/history">History</a> has every resolved MI and its RCA report.`],
+    ["Stay focused", `Set the activity ticker to <b>key events</b> or <b>off</b> (left of the ticker).`]]],
+};
+function welcomeKey() { return `mi.welcome.${ME.name}.v1`; }
+function welcomeCard(force = false) {
+  let seen = false; try { seen = localStorage.getItem(welcomeKey()) === "1"; } catch {}
+  if (seen && !force) return "";
+  const [lead, steps] = ROLE_GUIDE[ME.role] || ROLE_GUIDE.lob_engineer;
+  return `<div class="card welcome" id="welcome" style="margin-bottom:14px"><div class="row"><h2 style="margin:0">Welcome, ${esc((ME.display || ME.name).split(" ")[0])} 👋</h2>
+      <span class="pill">${esc(PERM().label || ME.role || "")}</span><span class="spacer"></span>
+      <button class="ghost" data-help-open>Help for this page</button><button class="primary" id="welcome-ok">Got it</button></div>
+    <div class="small muted" style="margin-top:4px">${lead} Four things to know — you can reopen this any time with <kbd>?</kbd>.</div>
+    <ol>${steps.map(([h, t]) => `<li><b>${h}</b><span class="small">${t}</span></li>`).join("")}</ol></div>`;
+}
+document.addEventListener("click", e => {
+  if (e.target.closest("#welcome-ok")) { try { localStorage.setItem(welcomeKey(), "1"); } catch {} $("#welcome")?.remove(); }
+  if (e.target.closest("#btn-help,[data-help-open]")) { e.preventDefault(); helpDrawer(); }
+  if (e.target.closest("[data-welcome-again]")) { e.preventDefault(); try { localStorage.removeItem(welcomeKey()); } catch {} closeDrawer(); location.hash = "#/"; render(); }
+});
+document.addEventListener("keydown", e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+  if (typing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector(".dlg-back")) return;
+  if (e.key === "?") { e.preventDefault(); helpDrawer(); }
+  else if (e.key === "/" && ROUTE.r === "mis") { e.preventDefault(); $("#misq")?.focus(); }
+  else if (e.key === "Escape" && $("#drawer").classList.contains("open")) closeDrawer();
+});
+const HELP = {
+  dash: ["Dashboard", "The command centre: what is running, what needs you, and how the fleet is doing.", [
+    ["Running MIs", "Yours and those waiting on you come first. With many MIs a stage × priority grid appears: click any count to open that list."],
+    ["Waiting on you", "Approvals your role can decide, plus MIs you can resolve."],
+    ["Ticker", "Live agent activity. Choose all MIs, only yours, key events, or off."]]],
+  mis: ["Incidents", "Every major incident, as lists you can search, filter and sort.", [
+    ["Views", "<b>All active</b>, <b>My MIs</b> (owned or acted on, resolved ones kept 30 days), <b>Unassigned</b>, <b>Needs a decision</b>."],
+    ["Sort", "Click a column title: <b>Opened</b> (newest first by default), stage, owner or number. Click again to reverse."],
+    ["Take / ⇄", "<b>Take</b> makes an MI yours. MIM managers can assign it to someone with ⇄."],
+    ["Keys", "<kbd>/</kbd> jumps to search."]]],
+  mi: ["Major incident", "Everything about one MI. The header stays on screen as you scroll.", [
+    ["Overview", "What the agents are doing now, the stage, and anything waiting for a person (✋)."],
+    ["Context", "Impacted CIs and services, recent and suspicious changes, problems, alerts — gathered by the Context agent."],
+    ["War room", "Talk to the team and the agent (<span class=mono>@mi status</span>). Decisions and actions are captured for the RCA."],
+    ["Updates", "Drafted war-room and executive updates. The owner approves, edits or posts now."],
+    ["AI usage", "Model calls, tokens and cost of this MI's agents."],
+    ["Focus mode", "<kbd>F</kbd> or ⛶ hides the top bar and ticker. <kbd>Esc</kbd> leaves it."]]],
+  approvals: ["Approvals", "Agents never approve their own actions; people do.", [
+    ["I can decide", "Only what your role can approve. Switch to <b>All pending</b> to see the rest."],
+    ["Tiers", "Tier 1 runs automatically, Tier 2 needs an engineer of that domain, Tier 3 a MIM manager."],
+    ["Elsewhere", "The same approvals work from Teams (<span class=mono>approve ID</span>) and ServiceNow."]]],
+  landscape: ["Landscape", "Health of the monitored systems (SAP, Salesforce, integration, infrastructure).", [
+    ["Tiles", "Click a system for metrics, owner and CMDB details."], ["My systems", "Systems owned by your team."]]],
+  agents: ["Agents", "The AI agent fleet: who is busy, idle or down, and what each one does.", []],
+  workflow: ["Workflow", "The MI workflow the agents follow, step by step. Admins can change cadence and steps.", []],
+  history: ["History", "Resolved MIs with duration, root cause and the RCA report.", []],
+  governance: ["Governance", "Policies and guard-rails: what agents may do, with which approvals.", []],
+  approvals_: [], usage: ["My AI usage", "Model calls made by agents on the MIs you handled.", [
+    ["Requests", "Number of model calls."], ["Tokens", "Input = sent to the model, output = generated."], ["Cost", "Estimated from the admin's price list."]]],
+  admin: ["Admin", "Integrations, access, agents and platform settings.", [
+    ["Integrations", "Each product has <b>Configuration</b> and <b>Test &amp; health</b> tabs."], ["AI usage", "Every model call by MI, agent, model and day."]]],
+  profile: ["Profile", "Your photo, theme and Microsoft 365 connection.", []],
+};
+function helpDrawer() {
+  const [title, intro, items] = HELP[ROUTE.r] || HELP.dash;
+  $("#drawer").innerHTML = `<div class="help"><div class="row"><h2 style="margin:0">Help · ${esc(title)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p class="muted">${intro}</p>${items.length ? `<dl>${items.map(([k, t]) => `<dt>${k}</dt><dd class="small">${t}</dd>`).join("")}</dl>` : ""}
+    <h3>Shortcuts</h3><dl><dt><kbd>?</kbd></dt><dd class="small">This help</dd><dt><kbd>/</kbd></dt><dd class="small">Search incidents (Incidents page)</dd>
+      <dt><kbd>F</kbd></dt><dd class="small">Focus mode on an MI</dd><dt><kbd>Esc</kbd></dt><dd class="small">Close a panel or leave focus mode</dd></dl>
+    <h3>Your role</h3><p class="small">${esc(PERM().label || ME.role || "")} — ${esc(PERM().description || "")}</p>
+    <div class="row"><button class="ghost" data-welcome-again>Show the welcome again</button><button class="ghost" onclick="accessDrawer()">What can I do?</button></div></div>`;
+  $("#drawer").classList.add("open");
+}
 VIEWS.dash = async () => {
   if (!CACHE.health) await intBanner();
-  const d = await api("/api/dashboard"); CACHE.dash = d;
+  const d = await api("/api/dashboard"); CACHE.dash = d; noteMine(d.mine);
   setBadge("b-mis", d.kpis.active_mis); setBadge("b-appr", d.kpis.pending_approvals); setBadge("b-land", d.landscape.counts.critical);
   const k = d.kpis;
   const kpi = (v, l, s, alert) => `<div class="kpi ${alert ? "alert" : ""}"><div class="v">${v}</div><div class="l">${l}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
-  return `
+  return `${welcomeCard()}
   <div class="row" style="margin-bottom:14px"><h1>Major Incident command centre</h1><span class="spacer"></span><span class="dim small">AI agents run the incident; humans decide. Updated live.</span></div>
   <div class="kpis">
     ${kpi(k.active_mis, "Running major incidents", `${k.active_p1} × P1 · ${k.watching} P2 watched`, k.active_mis > 0)}
-    ${(() => { const all = d.active.flatMap(m => m.pending), mine = all.filter(canApprove).length;
+    ${(() => { const seen = new Set(), all = [...(d.mine || []), ...d.active].filter(m => !seen.has(m.number) && seen.add(m.number)).flatMap(m => m.pending || []), mine = all.filter(canApprove).length;
       return kpi(mine, "Waiting on you", `${k.pending_approvals} approvals pending in total`, mine > 0); })()}
     ${kpi(`${k.agents_up}/${k.agents_total}`, "Agents healthy", `${k.agents_busy} busy right now`, k.agents_up < k.agents_total)}
     ${(() => { const h = CACHE.health; return h ? kpi(`${h.ok}/${h.total}`, "Integrations healthy", h.down.length ? `${h.down.length} down` : (h.warn.length ? `${h.warn.length} warning` : "all checks passing"), h.down.length > 0) : ""; })()}
@@ -679,15 +844,18 @@ VIEWS.dash = async () => {
     <div class="grid">
       ${(() => {
         const needsMe = m => (m.pending || []).some(canApprove) || ((m.awaiting_manual || m.resolve_error) && canDo("resolve"));
+        const seen = new Set(), list = [...(d.mine || []), ...d.active].filter(m => !seen.has(m.number) && seen.add(m.number));
         const rank = m => (m.owner === ME.name ? 0 : 2) + (needsMe(m) ? 0 : 1);
-        const sorted = [...d.active].sort((a, b) => rank(a) - rank(b) || a.priority - b.priority);
-        const mine = d.active.filter(m => m.owner === ME.name).length, shown = sorted.slice(0, 6);
-        return `<div class="card"><div class="row"><h3 style="margin:0">Running major incidents · ${d.active.length}</h3>
-          <span class="small muted">${mine ? `${mine} yours · ` : ""}yours and those needing you first</span><span class="spacer"></span>
+        const shown = list.sort((a, b) => rank(a) - rank(b) || a.priority - b.priority).slice(0, 6), n = k.active_mis;
+        return `<div class="card"><div class="row"><h3 style="margin:0">Running major incidents · ${n}</h3>
+          <span class="small muted">${d.mine_count ? `${d.mine_count} yours · ` : ""}yours and those needing you first</span><span class="spacer"></span>
           <a href="#/mis/mine" class="small">My MIs →</a><a href="#/mis/all" class="small">All active →</a></div>
+        ${n > 6 ? stageMatrix(d.matrix, k) : ""}
         <div class="mis" style="margin-top:10px">${shown.length ? shown.map(miCard).join("") :
           `<div class="empty">No major incident running. ${canDo("presenter") ? "Start a demo scenario from the top bar." : ""}</div>`}</div>
-        ${d.active.length > shown.length ? `<div style="margin-top:10px"><a href="#/mis/all"><button class="ghost">Show all ${d.active.length} active major incidents</button></a></div>` : ""}`;
+        ${n > shown.length ? `<div style="margin-top:10px" class="row"><a href="#/mis/all"><button class="ghost">Show all ${n} active major incidents</button></a>
+          ${k.unowned ? `<a href="#/mis/unassigned"><button class="ghost">${k.unowned} without an owner</button></a>` : ""}
+          ${k.deciding ? `<a href="#/mis/decision"><button class="ghost">${k.deciding} need a decision</button></a>` : ""}</div>` : ""}`;
       })()}
         ${d.watch.length ? `<div style="margin-top:12px" class="small muted">Watching: ${d.watch.map(w => `<a href="#/mi/${esc(w.number)}">${esc(w.number)}</a> ${prio(w.priority)} ${esc(w.title)}${w.parent ? ` (child of ${esc(w.parent)})` : ""}`).join(" · ")}</div>` : ""}
       </div>
@@ -756,76 +924,120 @@ AFTER.dash = () => {
   });
 };
 
-let MISQ = {q: "", stage: "", priority: "", page: 1, view: ""};
+let MISQ = {q: "", stage: "", priority: "", page: 1, view: "", sort: "opened", dir: "desc"};
 const MI_VIEWS = [["Major incidents", [["all", "All active MIs"], ["mine", "My MIs"], ["unassigned", "Unassigned"], ["decision", "Needs a decision"]]],
   ["Other", [["watch", "Watched P2s"], ["children", "Child incidents"], ["resolved", "Resolved (30 days)"]]]];
+const MI_VIEW_HELP = {all: "Every running major incident. Take one to make it yours.", mine: "MIs you own or acted on — running ones, and resolved ones for 30 days.",
+  unassigned: "Running MIs nobody owns yet. Pick one up with Take.", decision: "MIs with an approval waiting for someone.",
+  watch: "P2s the agents watch in case they become major.", children: "Incidents linked under a major incident.", resolved: "Closed in the last 30 days."};
+/* The page is a fixed shell (views, toolbar) and a list region. Typing, filtering, sorting, paging and live updates
+   replace only the list, so the search box keeps its text, caret and focus. */
 VIEWS.mis = async () => {
   const view = ROUTE.view || "all";
   if (MISQ.view !== view) { MISQ.page = 1; MISQ.view = view; }
-  const qs = new URLSearchParams({view, q: MISQ.q, stage: MISQ.stage, priority: MISQ.priority || 0, page: MISQ.page, size: 50});
-  const d = await api(`/api/mis?${qs}`); CACHE.mis = d;
-  const c = d.counts || {}, pages = Math.max(1, Math.ceil(d.total / d.size));
   const label = Object.fromEntries(MI_VIEWS.flatMap(([, it]) => it));
+  if ($("#mislist") && $("#view").dataset.misview === view) { await loadMis(); return undefined; }   // soft refresh: list only
+  return `<div class="row" style="margin-bottom:12px"><h1>Incidents</h1><span class="spacer"></span><span class="muted small" id="mistotal"></span></div>
+  <div class="two"><nav class="side" aria-label="Incident views">${MI_VIEWS.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l]) =>
+    `<a href="#/mis/${k}" class="${k === view ? "on" : ""}">${l}<span class="c" data-c="${k}"></span></a>`).join("")}`).join("")}</nav>
+  <div><div class="card">
+    <div class="row" style="flex-wrap:wrap"><div><h2 style="margin:0">${esc(label[view] || view)} <span class="muted small" id="misfound"></span></h2>
+      <div class="small dim">${esc(MI_VIEW_HELP[view] || "")}</div></div><span class="spacer"></span>
+      <input id="misq" type="search" placeholder="Search number, title, service, CI, owner…" value="${esc(MISQ.q)}" style="width:300px" aria-label="Search incidents" autocomplete="off">
+      <select id="misstage" aria-label="Stage"><option value="">Any stage</option>${STAGES.map(x => `<option value="${x}" ${x === MISQ.stage ? "selected" : ""}>${esc(STAGE_LABEL[x])}</option>`).join("")}</select>
+      <select id="misprio" aria-label="Priority"><option value="">Any priority</option>${[1, 2, 3, 4].map(x => `<option value="${x}" ${String(x) === String(MISQ.priority) ? "selected" : ""}>P${x}</option>`).join("")}</select></div>
+    <div id="mislist" aria-live="polite"><div class="empty">Loading…</div></div>
+  </div></div></div>`;
+};
+function sortTh(key, text, extra = "") {
+  const on = MISQ.sort === key, arrow = on ? (MISQ.dir === "desc" ? "▼" : "▲") : "⇅";
+  return `<th ${extra}><button class="sortbtn ${on ? "on" : ""}" data-sort="${key}" title="Sort by ${esc(text.toLowerCase())} — click again to reverse"
+    aria-sort="${on ? (MISQ.dir === "desc" ? "descending" : "ascending") : "none"}">${esc(text)} <span class="arr">${arrow}</span></button></th>`;
+}
+async function loadMis() {
+  const box = $("#mislist"); if (!box) return;
+  const view = MISQ.view || "all";
+  const qs = new URLSearchParams({view, q: MISQ.q, stage: MISQ.stage, priority: MISQ.priority || 0, page: MISQ.page, size: 50, sort: MISQ.sort, dir: MISQ.dir});
+  const seq = (loadMis.seq = (loadMis.seq || 0) + 1);
+  let d; try { d = await api(`/api/mis?${qs}`); } catch (x) { box.innerHTML = `<div class="empty">Could not load: ${esc(x.message)}</div>`; return; }
+  if (seq !== loadMis.seq || !$("#mislist")) return;          // a newer request already answered
+  CACHE.mis = d; $("#view").dataset.misview = view; noteMine(d.rows);
+  const c = d.counts || {}, pages = Math.max(1, Math.ceil(d.total / d.size));
+  document.querySelectorAll("[data-c]").forEach(el => el.textContent = c[el.dataset.c] ?? "");
+  $("#mistotal").textContent = `${c.all || 0} active major incident(s) · each runs as its own durable workflow`;
+  $("#misfound").textContent = `· ${d.total} found`;
   const isMi = ["all", "mine", "unassigned", "decision", "resolved"].includes(view);
   const lead = canDo("declare") || ME.admin;
   const rowMi = m => {
-    const human = m.now?.state === "waiting_human", mine = m.owner && m.owner === ME.name;
+    const human = m.now?.state === "waiting_human", mine = m.owner && m.owner === ME.name, closed = ["RESOLVED", "REJECTED"].includes(m.stage);
     return `<tr class="click" data-go="${esc(m.number)}">
       <td class="mono" style="white-space:nowrap"><b>${esc(m.number)}</b><div>${prio(m.priority)}</div></td>
       <td><div class="t">${esc(m.title)}</div><div class="small muted">${esc((m.impacted_services || [m.service]).filter(Boolean).join(", "))}</div></td>
-      <td style="min-width:120px"><div class="small">${esc(STAGE_LABEL[m.stage] || m.stage)}</div>${mini(m.stage_index)}</td>
+      <td style="min-width:120px"><div class="small">${esc(STAGE_LABEL[m.stage] || m.stage)}</div>${closed ? "" : mini(m.stage_index)}</td>
       <td style="white-space:nowrap" data-stop>${m.owner ? `<span class="pill">👤 ${mine ? "You" : esc(m.owner_name || m.owner)}</span>`
-        : canDo("warroom_post") ? `<button class="ghost" data-own="take" data-n="${esc(m.number)}" style="padding:3px 9px;font-size:12.5px">Take</button>` : `<span class="dim small">—</span>`}
-        ${lead && view !== "resolved" ? `<button class="ghost" data-own="assign" data-n="${esc(m.number)}" style="padding:3px 7px;font-size:12px" title="Assign">⇄</button>` : ""}</td>
+        : closed ? `<span class="dim small">—</span>` : canDo("warroom_post") ? `<button class="ghost" data-own="take" data-n="${esc(m.number)}" style="padding:3px 9px;font-size:12.5px">Take</button>` : `<span class="dim small">—</span>`}
+        ${lead && !closed ? `<button class="ghost" data-own="assign" data-n="${esc(m.number)}" style="padding:3px 7px;font-size:12px" title="Assign to someone">⇄</button>` : ""}</td>
       <td class="nowtxt ${human ? "h" : ""}">${m.now ? `${human ? "✋ " : ""}${esc(m.now.headline || "")}` : ""}
         ${(m.pending || []).length ? `<div data-stop>${m.pending.slice(0, 2).map(p => canApprove(p) ? `<button class="ok" data-decide="approve" data-id="${esc(p.id)}" data-inc="${esc(m.number)}" style="padding:2px 9px;font-size:12px;margin-top:4px">Approve ${esc(p.id.split("-").pop())}</button>` : "").join(" ")}</div>` : ""}</td>
-      <td class="small" style="white-space:nowrap">${dur(m.elapsed_min)}<div class="dim">${m.war_room?.invited ? `🛖 ${m.war_room.joined}/${m.war_room.invited}` : ""}</div></td></tr>`;
+      <td class="small" style="white-space:nowrap" title="Opened ${esc(new Date(m.created_at).toLocaleString())}">${dt(m.created_at)}
+        <div class="dim">${closed ? "took " : ""}${dur(m.elapsed_min)}${m.war_room?.invited ? ` · 🛖 ${m.war_room.joined}/${m.war_room.invited}` : ""}</div></td></tr>`;
   };
   const rowOther = m => `<tr class="click" data-go="${esc(m.parent || m.number)}"><td class="mono"><b>${esc(m.number)}</b> ${prio(m.priority)}</td><td>${esc(m.title)}</td>
       <td>${esc(STAGE_LABEL[m.stage] || m.stage)}</td><td class="mono">${esc(m.parent || "")}</td><td>${esc(m.service || "")}</td><td class="small">${dt(m.created_at)}</td></tr>`;
-  return `<div class="row" style="margin-bottom:12px"><h1>Incidents</h1><span class="spacer"></span><span class="muted small">${c.all || 0} active major incident(s) · each runs as its own durable workflow</span></div>
-  <div class="two"><nav class="side" aria-label="Incident views">${MI_VIEWS.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l]) =>
-    `<a href="#/mis/${k}" class="${k === view ? "on" : ""}">${l}<span class="c">${c[k] ?? ""}</span></a>`).join("")}`).join("")}</nav>
-  <div><div class="card">
-    <div class="row" style="flex-wrap:wrap"><h2 style="margin:0">${esc(label[view] || view)}</h2><span class="muted small">${d.total} found</span><span class="spacer"></span>
-      <input id="misq" type="search" placeholder="Search number, title, service, CI, owner…" value="${esc(MISQ.q)}" style="width:300px" aria-label="Search incidents">
-      <select id="misstage" aria-label="Stage"><option value="">Any stage</option>${STAGES.map(x => `<option value="${x}" ${x === MISQ.stage ? "selected" : ""}>${esc(STAGE_LABEL[x])}</option>`).join("")}</select>
-      <select id="misprio" aria-label="Priority"><option value="">Any priority</option>${[1, 2, 3, 4].map(x => `<option value="${x}" ${String(x) === String(MISQ.priority) ? "selected" : ""}>P${x}</option>`).join("")}</select></div>
-    <table class="mitable" style="margin-top:10px">
-      ${isMi ? `<tr><th>Incident</th><th>Title</th><th>Stage</th><th>Owner</th><th>Now</th><th>Elapsed</th></tr>${d.rows.map(rowMi).join("")}`
-             : `<tr><th>Incident</th><th>Title</th><th>Stage</th><th>Parent MI</th><th>Service</th><th>Opened</th></tr>${d.rows.map(rowOther).join("")}`}
-      ${d.rows.length ? "" : `<tr><td colspan="6"><div class="empty">${MISQ.q || MISQ.stage || MISQ.priority ? "Nothing matches the search." : view === "mine" ? "You don't own any running MI. Use <b>Take</b> on one under All active MIs." : "None."}</div></td></tr>`}</table>
-    ${pages > 1 ? `<div class="pager"><span class="small muted">Page ${d.page} of ${pages}</span><button class="ghost" id="misprev" ${d.page <= 1 ? "disabled" : ""}>‹ Previous</button><button class="ghost" id="misnext" ${d.page >= pages ? "disabled" : ""}>Next ›</button></div>` : ""}
-  </div></div></div>`;
-};
+  const filtered = MISQ.q || MISQ.stage || MISQ.priority;
+  const empty = filtered ? `Nothing matches. <a href="#" id="misclear">Clear the search and filters</a>.`
+    : view === "mine" ? "You don't own any MI yet. Open <a href=\"#/mis/unassigned\">Unassigned</a> and use <b>Take</b> — or just act on one (resolve, approve, push an update) and it becomes yours."
+    : view === "decision" ? "No approvals are waiting. 👍" : "Nothing here right now.";
+  box.innerHTML = `<table class="mitable" style="margin-top:10px">
+      ${isMi ? `<tr>${sortTh("number", "Incident")}<th>Title</th>${sortTh("stage", "Stage")}${sortTh("owner", "Owner")}<th>Now</th>${sortTh("opened", "Opened · elapsed", 'style="white-space:nowrap"')}</tr>${d.rows.map(rowMi).join("")}`
+             : `<tr>${sortTh("number", "Incident")}<th>Title</th>${sortTh("stage", "Stage")}<th>Parent MI</th><th>Service</th>${sortTh("opened", "Opened")}</tr>${d.rows.map(rowOther).join("")}`}
+      ${d.rows.length ? "" : `<tr><td colspan="6"><div class="empty">${empty}</div></td></tr>`}</table>
+    ${pages > 1 ? `<div class="pager"><span class="small muted">Page ${d.page} of ${pages} · ${d.total} in all</span><button class="ghost" id="misprev" ${d.page <= 1 ? "disabled" : ""}>‹ Previous</button><button class="ghost" id="misnext" ${d.page >= pages ? "disabled" : ""}>Next ›</button></div>` : ""}`;
+}
 AFTER.mis = () => {
   const v = $("#view");
-  v.querySelector(".mitable")?.addEventListener("click", e => {
+  if (!$("#mislist") || v.dataset.misbound === "1") return;
+  v.dataset.misbound = "1"; delete v.dataset.misview;
+  const reload = () => { MISQ.page = 1; loadMis(); };
+  $("#mislist").addEventListener("click", e => {
+    const s = e.target.closest("[data-sort]");
+    if (s) { const k = s.dataset.sort; MISQ.dir = MISQ.sort === k && MISQ.dir === "desc" ? "asc" : MISQ.sort === k ? "desc" : (k === "opened" ? "desc" : "asc"); MISQ.sort = k; reload(); return; }
+    if (e.target.id === "misclear") { e.preventDefault(); MISQ.q = MISQ.stage = MISQ.priority = ""; $("#misq").value = ""; $("#misstage").value = ""; $("#misprio").value = ""; reload(); return; }
+    if (e.target.id === "misprev") { MISQ.page--; loadMis(); return; }
+    if (e.target.id === "misnext") { MISQ.page++; loadMis(); return; }
     if (e.target.closest("[data-stop],button,a")) return;
     const tr = e.target.closest("[data-go]"); if (tr) location.hash = `#/mi/${tr.dataset.go}`;
   });
-  const q = $("#misq");
-  if (q) {
-    if (document.activeElement === q) q.setSelectionRange(q.value.length, q.value.length);
-    q.addEventListener("input", () => { clearTimeout(window._misT); window._misT = setTimeout(() => { MISQ.q = q.value; MISQ.page = 1; render(true); }, 300); });
-  }
-  $("#misstage")?.addEventListener("change", e => { MISQ.stage = e.target.value; MISQ.page = 1; render(true); });
-  $("#misprio")?.addEventListener("change", e => { MISQ.priority = e.target.value; MISQ.page = 1; render(true); });
-  $("#misprev")?.addEventListener("click", () => { MISQ.page--; render(true); });
-  $("#misnext")?.addEventListener("click", () => { MISQ.page++; render(true); });
+  $("#misq").addEventListener("input", e => { clearTimeout(window._misT); window._misT = setTimeout(() => { MISQ.q = e.target.value; reload(); }, 300); });
+  $("#misstage").addEventListener("change", e => { MISQ.stage = e.target.value; reload(); });
+  $("#misprio").addEventListener("change", e => { MISQ.priority = e.target.value; reload(); });
+  loadMis();
 };
 
+let APQ = {who: "me", q: ""};
 VIEWS.approvals = async () => {
-  const [pend, done] = await Promise.all([api("/api/approvals?status=pending"), api("/api/approvals?status=approved")]);
-  const rej = await api("/api/approvals?status=rejected");
-  const by = {}; pend.forEach(a => (by[a.incident] ||= []).push(a));
+  const [pend, done, rej] = await Promise.all([api("/api/approvals?status=pending"), api("/api/approvals?status=approved&limit=40"), api("/api/approvals?status=rejected&limit=40")]);
+  const shown = pend.filter(a => APQ.who === "all" || a.can_decide);
+  const by = {}; shown.forEach(a => (by[a.incident] ||= []).push(a));
+  const mineN = pend.filter(a => a.can_decide).length;
   return `<div class="row"><h1>Approvals</h1><span class="spacer"></span><span class="muted small">Agents never approve their own actions. Unanswered approvals escalate (15/30/60 business minutes).</span></div>
-  ${Object.keys(by).length ? Object.entries(by).map(([inc, list]) => `<div class="card" style="margin-top:14px"><div class="row"><h2><a href="#/mi/${esc(inc)}">${esc(inc)}</a></h2></div>${list.map(a => approvalCard(a, inc)).join("")}</div>`).join("")
-    : `<div class="empty" style="margin-top:14px">Nothing waiting for a decision.</div>`}
-  <div class="card" style="margin-top:16px"><h3>Decided</h3><table><tr><th>Approval</th><th>Action</th><th>Tier</th><th>Decision</th><th>By</th><th>When</th></tr>
+  <div class="row" style="margin-top:10px"><div class="seg" role="group" aria-label="Whose approvals" style="padding:0">
+      <button data-apwho="me" class="${APQ.who === "me" ? "on" : ""}">I can decide · ${mineN}</button><button data-apwho="all" class="${APQ.who === "all" ? "on" : ""}">All pending · ${pend.length}</button></div>
+    <input type="search" id="apq" placeholder="Filter by MI, approval or action…" value="${esc(APQ.q)}" style="width:280px" aria-label="Filter approvals" autocomplete="off">
+    <span class="small muted">${Object.keys(by).length} MI(s)</span></div>
+  ${Object.keys(by).length ? Object.entries(by).map(([inc, list]) => `<div class="card" data-apinc="${esc(inc)}" style="margin-top:14px"><div class="row"><h2><a href="#/mi/${esc(inc)}">${esc(inc)}</a></h2><span class="small muted">${list.length} waiting</span></div>${list.map(a => approvalCard(a, inc)).join("")}</div>`).join("")
+    : `<div class="empty" style="margin-top:14px">${APQ.who === "me" && pend.length ? `Nothing waiting for <b>you</b>. ${pend.length} approval(s) wait for other roles — <a href="#" data-apwho="all">show all</a>.` : "Nothing waiting for a decision. 👍"}</div>`}
+  <div class="card" style="margin-top:16px"><h3>Recently decided</h3><table><tr><th>Approval</th><th>Action</th><th>Tier</th><th>Decision</th><th>By</th><th>When</th></tr>
   ${[...done, ...rej].sort((a, b) => (b.decided_at || "").localeCompare(a.decided_at || "")).slice(0, 40).map(a => `<tr><td class="mono"><a href="#/mi/${esc(a.incident)}">${esc(a.id)}</a></td><td>${esc(a.title)}</td><td>T${a.tier}</td>
   <td>${a.status === "approved" ? st("ok").replace("Healthy", "Approved") : st("critical").replace("Critical", "Rejected")}</td><td>${esc(a.decided_by)}</td><td>${dt(a.decided_at)}</td></tr>`).join("") || `<tr><td colspan="6" class="dim">None yet</td></tr>`}</table></div>`;
 };
+AFTER.approvals = () => {          // filtering hides cards in place: the box keeps focus and caret
+  const q = $("#apq"); if (!q) return;
+  const apply = () => { const t = q.value.trim().toLowerCase(); APQ.q = q.value;
+    document.querySelectorAll("#view .card[data-apinc]").forEach(c => c.hidden = !!t && !c.textContent.toLowerCase().includes(t)); };
+  q.oninput = apply; apply();
+};
+document.addEventListener("click", e => { const b = e.target.closest("[data-apwho]"); if (!b) return; e.preventDefault(); APQ.who = b.dataset.apwho; render(true); });
 
 /* ---------------------------------------------------------------- MI workspace */
 VIEWS.mi = async () => {
@@ -834,15 +1046,16 @@ VIEWS.mi = async () => {
   const pending = w.approvals.filter(a => a.status === "pending");
   const tabs = [["Incident", [["overview", "Overview"], ["context", "Context"], ["warroom", "War room", i.war_room.invited ? `${i.war_room.joined}/${i.war_room.invited}` : ""], ["teams", "Teams channels"],
       ["timeline", "Timeline", w.events.length]]],
-    ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""]]],
+    ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""], ["ai", "AI usage"]]],
     ["Communications", [["updates", "Updates", i.comms_pending ? "1 to approve" : ""], ["summary", "Summary", w.summary ? "v" + w.summary.version : ""], ["report", "RCA report", w.report ? "✓" : ""]]]];
   const loading = (id, t) => () => `<div id="${id}"><div class="muted small"><span class="spin"></span> Loading ${t}…</div></div>`;
   const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions,
     summary: wsSummary, report: wsReport, teams: loading("teamspane", "Teams"), run: loading("runpane", "workflow run"),
-    updates: loading("commspane", "updates"), context: loading("ctxpane", "context")}[tab] || wsOverview;
+    updates: loading("commspane", "updates"), context: loading("ctxpane", "context"), ai: loading("aipane", "AI usage")}[tab] || wsOverview;
   const commsDue = i.comms_pending && !i.historical;
   return `
-  <div class="wshead"><a href="#/mis" class="small">← Incidents</a></div>
+  <div class="wshead"><a href="#/mis" class="small">← Incidents</a><span class="spacer"></span>
+    <button class="ghost focusbtn" id="btn-focus" title="Focus mode: hide the top bar and activity ticker (F, Esc to leave)">⛶ Focus mode</button></div>
   <div class="mihead" id="mihead"><div class="wshead"><div style="flex:1;min-width:300px">
       <div class="row"><span class="num">${esc(i.number)}</span>${prio(i.priority)}<span class="pill">${esc(i.mode === "mi" ? "Major incident" : i.mode)}</span>
       <span class="pill">${esc(STAGE_LABEL[i.stage] || i.stage)}</span>
@@ -889,6 +1102,24 @@ document.addEventListener("click", async e => {
   try { const r = await post(`/api/mi/${encodeURIComponent(n)}/owner`, body); toast(r.owner ? `${esc(r.owner_name)} owns ${esc(n)}.` : `${esc(n)} is unassigned.`, "ok"); render(true); }
   catch (x) { toast(esc(x.message), "err"); }
 }, true);
+/* Focus mode belongs to the MI page: it is left on when you move between MIs, and off anywhere else. */
+let FOCUS = (() => { try { return localStorage.getItem("mi.focus") === "1"; } catch { return false; } })();
+function applyFocus() {
+  const on = FOCUS && ROUTE.r === "mi";
+  document.body.classList.toggle("focus", on);
+  const b = $("#btn-focus"); if (b) b.textContent = on ? "⤢ Exit focus" : "⛶ Focus mode";
+  if ($("#mihead")) stickyHead();
+}
+function setFocus(on) { FOCUS = on; try { localStorage.setItem("mi.focus", on ? "1" : "0"); } catch {} applyFocus(); }
+document.addEventListener("click", e => {
+  if (e.target.closest("#btn-focus")) { e.preventDefault(); setFocus(!document.body.classList.contains("focus")); }
+  if (e.target.closest("#focus-exit")) { e.preventDefault(); setFocus(false); }
+});
+document.addEventListener("keydown", e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+  if (e.key === "Escape" && document.body.classList.contains("focus") && !document.querySelector(".dlg-back") && !typing) setFocus(false);
+  else if ((e.key === "f" || e.key === "F") && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && ROUTE.r === "mi" && !document.querySelector(".dlg-back")) setFocus(!document.body.classList.contains("focus"));
+});
 function stickyHead() {
   const h = $("#mihead"); if (!h) return;
   document.documentElement.style.setProperty("--hdr", $("header").offsetHeight + "px");
@@ -907,6 +1138,7 @@ AFTER.mi = () => {
   });
   if (ROUTE.tab === "updates") commsPane(i);
   if (ROUTE.tab === "context") ctxPane(i);
+  if (ROUTE.tab === "ai") aiPane(i);
   $("#btn-retry")?.addEventListener("click", async () => {
     try { const r = await post(`/api/mi/${i.number}/retry-resolve`); toast(r.via === "direct" ? "Resolved." : "Retrying the resolve now…", "ok"); setTimeout(() => render(true), 2500); }
     catch (e) { toast(esc(e.message), "err", 9000); }
@@ -1013,18 +1245,31 @@ function wsWarroom(w) {
   const joined = w.war_room.members.some(m => m.name === myName && m.status === "joined");
   const byTag = t => w.war_room.captured.filter(c => (c.tags || []).includes(t));
   return `<div class="wr">
-    <div class="card" style="overflow:auto"><h3>People (${w.war_room.members.filter(m => m.status === "joined").length}/${w.war_room.members.length})</h3>
-      ${w.war_room.members.map(m => `<div class="member ${m.status}"><div class="av">${esc(m.name.split(" ").map(x => x[0]).join("").slice(0, 2))}</div><div><div>${esc(m.name)}</div><div class="small dim">${esc(m.team || "")}${m.status === "invited" ? " · invited" : ""}</div></div></div>`).join("")}
-      <div class="member"><div class="av" style="background:var(--bub-agent);color:var(--accent)">AI</div><div><div>MI Commander + Scribe</div><div class="small dim">AI agents · always in</div></div></div>
+    <div class="card" style="overflow:auto">${peoplePanel(w.war_room.members)}
       ${!joined && canDo("warroom_post") ? `<button class="primary" id="wr-join" style="margin-top:10px;width:100%">Join war room</button>` : ""}</div>
     <div class="card chat"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">War room · ${esc(i.number)}</h3><span class="spacer"></span><span class="small dim">Mirrored to Teams when the outgoing webhook is set</span></div>
-      <div class="msgs" id="msgs">${w.war_room.messages.map(msgHtml).join("")}</div>
+      <div class="msgs" id="msgs">${(w.war_room.messages_total || 0) > w.war_room.messages.length ? `<div class="earlier"><button class="ghost" id="wr-earlier" data-before="${w.war_room.messages[0]?.id || 0}">Load earlier messages · ${w.war_room.messages_total - w.war_room.messages.length} more</button></div>` : ""}${w.war_room.messages.map(msgHtml).join("")}</div>
       ${canDo("warroom_post") && i.stage !== "RESOLVED" ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
       <div class="small dim" style="margin-top:4px">Enter to send · the Scribe tags decisions, actions, customer impact and hypotheses for the RCA and exec updates.</div>` : `<div class="small dim" style="margin-top:8px">${i.stage === "RESOLVED" ? "War room closed (read-only)." : "Read-only for your role."}</div>`}</div>
     <div class="card" style="overflow:auto"><h3>Captured for RCA &amp; comms</h3>
       ${[["decision", "Decisions"], ["action", "Actions"], ["customer_impact", "Customer impact"], ["hypothesis", "Hypotheses"]].map(([t, l]) => `<div style="margin-bottom:10px"><div class="small"><span class="tag ${t}">${l}</span> <span class="dim">${byTag(t).length}</span></div>
         ${byTag(t).slice(-4).map(c => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)"><b>${esc(c.author)}:</b> ${esc(c.text)}</div>`).join("")}</div>`).join("")}</div>
   </div>`;
+}
+/* People: grouped by team, joined first, searchable; large teams fold so a 60-person war room stays readable. */
+function peoplePanel(members) {
+  const joinedN = members.filter(m => m.status === "joined").length, teams = {};
+  members.forEach(m => (teams[m.team || "Guests"] ||= []).push(m));
+  const order = Object.entries(teams).sort((a, b) => b[1].filter(m => m.status === "joined").length - a[1].filter(m => m.status === "joined").length || a[0].localeCompare(b[0]));
+  const big = members.length > 12;
+  const person = m => `<div class="member ${m.status}" data-name="${esc((m.name + " " + (m.team || "")).toLowerCase())}"><div class="av">${esc(m.name.split(" ").map(x => x[0]).join("").slice(0, 2))}</div><div><div>${esc(m.name)}</div><div class="small dim">${m.status === "invited" ? "invited · not joined yet" : "joined"}</div></div></div>`;
+  return `<div class="row"><h3 style="margin:0">People</h3><span class="spacer"></span><span class="small muted" title="joined / invited">${joinedN} of ${members.length} joined</span></div>
+    ${big ? `<input type="search" id="wr-people-q" placeholder="Find person or team" aria-label="Find a person" style="width:100%;margin:8px 0" autocomplete="off">` : ""}
+    <div id="wr-people">${order.map(([t, ms]) => { const j = ms.filter(m => m.status === "joined").length;
+      const sorted = [...ms].sort((a, b) => (a.status === "joined" ? 0 : 1) - (b.status === "joined" ? 0 : 1) || a.name.localeCompare(b.name));
+      return big ? `<details class="team" ${j ? "open" : ""}><summary><b>${esc(t)}</b> <span class="small dim">${j}/${ms.length}</span></summary>${sorted.map(person).join("")}</details>`
+        : `<div class="small dim" style="margin-top:8px">${esc(t)} · ${j}/${ms.length}</div>${sorted.map(person).join("")}`; }).join("")}
+    <div class="member"><div class="av" style="background:var(--bub-agent);color:var(--accent)">AI</div><div><div>MI Commander + Scribe</div><div class="small dim">AI agents · always in</div></div></div></div>`;
 }
 function msgHtml(m) {
   const agent = m.source === "agent", me = !agent && m.author === CACHE.myName;
@@ -1034,6 +1279,22 @@ function msgHtml(m) {
 }
 function wrInit() {
   const box = $("#msgs"); if (box) box.scrollTop = box.scrollHeight;
+  $("#wr-people-q")?.addEventListener("input", e => {
+    const q = e.target.value.trim().toLowerCase();
+    document.querySelectorAll("#wr-people .member[data-name]").forEach(m => m.hidden = !!q && !m.dataset.name.includes(q));
+    document.querySelectorAll("#wr-people details.team").forEach(d => { const any = [...d.querySelectorAll(".member")].some(m => !m.hidden); d.hidden = !any; if (q && any) d.open = true; });
+  });
+  box?.addEventListener("click", async e => {
+    const b = e.target.closest("#wr-earlier"); if (!b) return;
+    b.disabled = true; b.textContent = "Loading…";
+    try {
+      const r = await api(`/api/mi/${encodeURIComponent(ROUTE.id)}/warroom/messages?before=${b.dataset.before}&limit=100`);
+      const h0 = box.scrollHeight, wrap = b.parentElement;
+      wrap.insertAdjacentHTML("afterend", r.messages.map(msgHtml).join(""));
+      if (r.more && r.messages.length) { b.dataset.before = r.messages[0].id; b.disabled = false; b.textContent = "Load earlier messages"; } else wrap.remove();
+      box.scrollTop += box.scrollHeight - h0;           // keep the reader where they were
+    } catch (x) { toast(esc(x.message), "err"); b.disabled = false; }
+  });
   const send = async () => {
     const t = $("#wr-text"); const text = t.value.trim(); if (!text) return;
     $("#wr-send").disabled = true;
@@ -1177,6 +1438,7 @@ function paintMenu() {
     <hr>
     <a class="mi-item" role="menuitem" href="#/profile"><span class="ic">⚙</span>Profile &amp; settings</a>
     <button class="mi-item" role="menuitem" data-pm="access"><span class="ic">🛡</span>Your access and role</button>
+    <a class="mi-item" role="menuitem" href="#/usage"><span class="ic">∑</span>My AI usage</a>
     ${ME.admin ? `<a class="mi-item" role="menuitem" href="#/admin"><span class="ic">⚒</span>Admin</a>` : ""}
     <hr><div class="mi-label">Theme</div>
     <div class="seg" role="group" aria-label="Theme">${THEMES.map(([k, l, i]) => `<button data-theme-pick="${k}" class="${PROFILE.theme === k ? "on" : ""}" aria-pressed="${PROFILE.theme === k}">${i} ${l}</button>`).join("")}</div>
@@ -1211,6 +1473,13 @@ async function removePhoto() {
   if (!await confirmDlg("Remove your profile photo?", "Your initials are shown instead.", "Remove", true)) return;
   PROFILE = await api("/api/profile/photo", {method: "DELETE"}); paintMe(); if (ROUTE.r === "profile") render(true);
 }
+function initTicker() {
+  const sel = $("#tickscope"); if (!sel) return;
+  sel.value = TICK;
+  sel.onchange = () => { TICK = sel.value; try { localStorage.setItem("mi.ticker", TICK); } catch {}
+    $("#ticker").innerHTML = `<span class="dim">${TICK === "off" ? "Activity ticker is off." : "Waiting for activity…"}</span>`; };
+}
+function noteMine(rows) { (rows || []).forEach(m => { if (m.owner === ME.name) MY_MIS.add(m.number); }); }
 function initMenu() {
   $("#me").onclick = e => { e.stopPropagation(); toggleMenu(); };
   $("#pdrop").addEventListener("click", e => {
@@ -1225,6 +1494,96 @@ function initMenu() {
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#pdrop").hidden) { toggleMenu(false); $("#me").focus(); } });
 }
 
+/* ---------------------------------------------------------------- AI usage (tokens, requests)
+   Standard metrics everywhere: requests, input tokens, output tokens, total, estimated cost, latency, failures. */
+const fmtN = n => n == null ? "—" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
+const fmtUsd = n => !n ? "—" : n < 0.01 ? "<$0.01" : "$" + n.toFixed(n < 10 ? 2 : 0);
+const agentName = a => ({"agent-commander": "Commander", "agent-scribe": "Scribe (war room)", "agent-comms": "Comms", "agent-summary": "Summary",
+  "agent-rca": "RCA", "agent-erp": "ERP (A2A)", "agent-network": "Network (A2A)", "agent-security": "Security (A2A)", "agent-cloud": "Cloud (A2A)"})[a] || (a || "unknown").replace(/^agent-/, "");
+function usageNote(llm) {
+  if (!llm || llm.mode !== "rules") return llm?.emulator ? `<p class="small dim" style="margin:0 0 10px">Model calls go to the bundled LiteLLM emulator: token counts are real for the text sent, the costs use your prices in Admin → AI models.</p>` : "";
+  return `<div class="now" style="margin-bottom:12px"><div class="ic">ℹ</div><div><div class="h">LLM mode is <b>rules</b>: agents make no model calls, so there is nothing to meter</div>
+    <div class="d">${ME.admin ? `Set the mode to <b>live</b> in <a href="#/admin/models">Admin → AI models</a> (with no URL set, the bundled LiteLLM emulator is used). Earlier usage is still shown below.` : "An administrator can turn model calls on in Admin → AI models."}</div></div></div>`;
+}
+function usageTiles(t, showCost = true) {
+  t = t || {};
+  const tile = (label, val, sub = "") => `<div class="stat"><div class="k">${label}</div><div class="v">${val}</div>${sub ? `<div class="small dim">${sub}</div>` : ""}</div>`;
+  return `<div class="stats">${tile("Requests", fmtN(t.requests), t.failed ? `<span style="color:var(--crit)">${t.failed} failed</span>` : "model calls")}
+    ${tile("Input tokens", fmtN(t.input_tokens), "sent to the model")}${tile("Output tokens", fmtN(t.output_tokens), "generated")}
+    ${tile("Total tokens", fmtN(t.total_tokens), t.requests ? `${fmtN(Math.round((t.total_tokens || 0) / t.requests))} per request` : "")}
+    ${showCost ? tile("Est. cost", fmtUsd(t.cost_usd), "from Admin prices") : ""}${tile("Avg latency", t.requests ? `${(t.avg_latency_ms / 1000).toFixed(2)} s` : "—", t.last_call ? `last ${tm(t.last_call)}` : "")}</div>`;
+}
+function usageTable(rows, kind, opts = {}) {
+  if (!rows?.length) return `<div class="empty small">No model calls yet.</div>`;
+  const max = Math.max(...rows.map(r => r.total_tokens || 0), 1);
+  const head = {agent: "Agent", model: "Model", incident: "Major incident", alias: "Alias"}[kind];
+  const cell = r => kind === "agent" ? `<b>${esc(agentName(r.agent))}</b><div class="small dim mono">${esc(r.agent)}</div>`
+    : kind === "incident" ? `<a href="#/mi/${esc(r.incident)}/ai" class="mono"><b>${esc(r.incident)}</b></a>` : `<span class="mono">${esc(r[kind] || "—")}</span>`;
+  return `<table class="usage"><tr><th>${head}</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Output</th><th style="width:28%">Total tokens</th>${opts.cost ? `<th class="num">Est. cost</th>` : ""}<th class="num">Avg latency</th>${opts.filter ? "<th></th>" : ""}</tr>
+    ${rows.map(r => `<tr><td>${cell(r)}</td><td class="num">${fmtN(r.requests)}${r.failed ? ` <span class="small" style="color:var(--crit)" title="failed calls">(${r.failed}✕)</span>` : ""}</td>
+      <td class="num">${fmtN(r.input_tokens)}</td><td class="num">${fmtN(r.output_tokens)}</td>
+      <td><div class="ubar" title="${(r.total_tokens || 0).toLocaleString()} tokens"><span style="width:${Math.max(2, 100 * (r.total_tokens || 0) / max)}%"></span><b>${fmtN(r.total_tokens)}</b></div></td>
+      ${opts.cost ? `<td class="num">${fmtUsd(r.cost_usd)}</td>` : ""}<td class="num">${(r.avg_latency_ms / 1000).toFixed(2)} s</td>
+      ${opts.filter ? `<td><button class="ghost" style="padding:2px 8px;font-size:12px" data-ufilter="${kind}" data-val="${esc(r[kind])}" title="Show only this ${head.toLowerCase()}">Filter</button></td>` : ""}</tr>`).join("")}</table>`;
+}
+function usageDays(rows) {
+  if (!rows?.length) return "";
+  const W = 760, H = 120, max = Math.max(...rows.map(r => r.total_tokens || 0), 1), bw = Math.max(3, Math.min(28, (W - 40) / rows.length - 2));
+  const x = i => 36 + i * ((W - 40) / rows.length);
+  return `<svg viewBox="0 0 ${W} ${H + 22}" class="uchart" role="img" aria-label="Total tokens per day">
+    <line x1="34" x2="${W}" y1="${H}" y2="${H}" class="axis"/><text x="30" y="10" class="lbl" text-anchor="end">${fmtN(max)}</text><text x="30" y="${H}" class="lbl" text-anchor="end">0</text>
+    ${rows.map((r, i) => { const h = Math.max(1, (H - 8) * (r.total_tokens || 0) / max);
+      return `<g class="ub"><rect x="${x(i) - 4}" y="0" width="${bw + 8}" height="${H}" fill="transparent"/><path d="M${x(i)},${H} v${-(h - 4)} q0,-4 4,-4 h${bw - 8} q4,0 4,4 v${h - 4} z" class="bar"/>
+      <title>${esc(r.day)} — ${(r.total_tokens || 0).toLocaleString()} tokens (${(r.input_tokens || 0).toLocaleString()} in, ${(r.output_tokens || 0).toLocaleString()} out) · ${r.requests} requests${r.cost_usd ? " · " + fmtUsd(r.cost_usd) : ""}</title></g>`; }).join("")}
+    ${rows.map((r, i) => i % Math.ceil(rows.length / 8) === 0 ? `<text x="${x(i) + bw / 2}" y="${H + 16}" class="lbl" text-anchor="middle">${esc(new Date(r.day + "T00:00").toLocaleDateString([], {day: "2-digit", month: "short"}))}</text>` : "").join("")}</svg>`;
+}
+async function aiPane(i) {
+  const box = $("#aipane"); if (!box) return;
+  try {
+    const d = await api(`/api/mi/${encodeURIComponent(i.number)}/ai-usage`);
+    const cost = (d.totals?.cost_usd || 0) > 0;
+    box.innerHTML = `<div class="card"><div class="row"><h2 style="margin:0">AI usage on ${esc(i.number)}</h2><span class="spacer"></span><a href="#/usage" class="small">My AI usage across my MIs →</a></div>
+      <p class="small muted">Every model call the agents made for this MI. Numbers, tags and decisions always come from code; the model only rewords text.</p>
+      ${usageNote(d.llm)}${usageTiles(d.totals, cost)}
+      <div class="grid2" style="margin-top:14px"><div><h3>By agent</h3>${usageTable(d.by_agent, "agent", {cost})}</div><div><h3>By model</h3>${usageTable(d.by_model, "model", {cost})}</div></div></div>`;
+  } catch (e) { box.innerHTML = `<div class="empty">Could not load AI usage: ${esc(e.message)}</div>`; }
+}
+VIEWS.usage = async () => {
+  const days = Number(new URLSearchParams(location.hash.split("?")[1] || "").get("days")) || 90;
+  const d = await api(`/api/me/ai-usage?days=${days}`), cost = (d.totals?.cost_usd || 0) > 0;
+  return `<div class="row" style="margin-bottom:12px"><h1>My AI usage</h1><span class="spacer"></span>
+      <div class="seg" role="group" aria-label="Period">${[7, 30, 90, 365].map(n => `<a href="#/usage?days=${n}"><button class="${n === days ? "on" : ""}">${n === 365 ? "1 year" : n + " days"}</button></a>`).join("")}</div></div>
+    <p class="muted small" style="margin-top:-6px">Model calls made by the agents on the major incidents you handled (owned, or acted on while nobody owned them). ${ME.admin ? `For everything, see <a href="#/admin/usage">Admin → AI usage</a>.` : ""}</p>
+    ${usageNote(d.llm)}<div class="card">${usageTiles(d.totals, cost)}</div>
+    <div class="grid2" style="margin-top:14px"><div class="card"><h2>By major incident</h2>${usageTable(d.by_mi, "incident", {cost})}</div>
+      <div class="card"><h2>By agent</h2>${usageTable(d.by_agent, "agent", {cost})}<h2 style="margin-top:16px">By model</h2>${usageTable(d.by_model, "model", {cost})}</div></div>`;
+};
+let UQ = {days: 30, incident: "", agent: "", model: ""};
+async function admUsage() {
+  const box = $("#admusage"); if (!box) return;
+  const d = await api(`/api/admin/ai-usage?${new URLSearchParams(UQ)}`).catch(e => ({error: e.message}));
+  if (d.error) { box.innerHTML = `<div class="empty">Could not load: ${esc(d.error)}</div>`; return; }
+  const cost = (d.totals?.cost_usd || 0) > 0, f = d.filters || {};
+  const chips = ["incident", "agent", "model"].filter(k => f[k]).map(k => `<span class="pill">${k}: <b>${esc(k === "agent" ? agentName(f[k]) : f[k])}</b> <a href="#" data-uclear="${k}" title="Remove filter">✕</a></span>`).join(" ");
+  box.innerHTML = `<div class="card"><div class="row" style="flex-wrap:wrap"><h2 style="margin:0">AI usage</h2>${chips}<span class="spacer"></span>
+      <div class="seg" role="group" aria-label="Period">${[1, 7, 30, 90, 365].map(n => `<button data-udays="${n}" class="${n === UQ.days ? "on" : ""}">${n === 1 ? "24 h" : n === 365 ? "1 year" : n + " days"}</button>`).join("")}</div>
+      <input id="uinc" type="search" placeholder="MI number…" value="${esc(UQ.incident)}" style="width:150px" aria-label="Filter by MI"></div>
+    <p class="small muted">Every model call on the platform, by MI, agent, model and day. Costs use the prices in <a href="#/admin/models">AI models</a>${(d.totals?.cost_usd || 0) ? "" : " (none set yet, so costs show —)"}.</p>
+    ${usageNote(d.llm)}${usageTiles(d.totals, cost)}
+    <h3 style="margin-top:16px">Total tokens per day</h3>${usageDays(d.by_day) || `<div class="empty small">No model calls in this period.</div>`}</div>
+    <div class="grid2" style="margin-top:14px"><div class="card"><h2>By agent</h2>${usageTable(d.by_agent, "agent", {cost, filter: true})}</div>
+      <div class="card"><h2>By model</h2>${usageTable(d.by_model, "model", {cost, filter: true})}<h2 style="margin-top:16px">By alias</h2>${usageTable(d.by_alias, "alias", {cost})}</div></div>
+    <div class="card" style="margin-top:14px"><h2>By major incident <span class="small muted">· top 50 by tokens</span></h2>${usageTable(d.by_mi, "incident", {cost, filter: true})}</div>`;
+  box.onclick = e => {
+    const b = e.target.closest("[data-udays],[data-ufilter],[data-uclear]"); if (!b) return;
+    e.preventDefault();
+    if (b.dataset.udays) UQ.days = Number(b.dataset.udays);
+    if (b.dataset.ufilter) UQ[b.dataset.ufilter] = b.dataset.val;
+    if (b.dataset.uclear) UQ[b.dataset.uclear] = "";
+    admUsage();
+  };
+  const inc = $("#uinc"); inc.onchange = () => { UQ.incident = inc.value.trim().toUpperCase(); admUsage(); };
+}
 VIEWS.profile = async () => {
   PROFILE = await api("/api/profile"); paintMe();
   const m = PROFILE.m365 || {}, p = PERM(), back = encodeURIComponent("/#/profile");
@@ -1486,7 +1845,7 @@ const ADM_NAV = [
   ["Monitoring", [["health", "Integration health"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
+  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (change records for context; emergency changes for Tier 3 steps), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
@@ -1510,6 +1869,7 @@ function field(s) {
   else if (s.kind === "bool") input = `<label style="padding:0;color:var(--text)"><input type="checkbox" id="${id}" data-key="${esc(s.key)}" ${v ? "checked" : ""}> ${v ? "on" : "off"}</label>`;
   else if (s.kind === "secret") input = `<input type="password" id="${id}" data-key="${esc(s.key)}" autocomplete="new-password" placeholder="${s.is_set ? esc(v) + " (set) · leave blank to keep" : "not set"}">`;
   else if (s.kind === "text") input = `<textarea id="${id}" data-key="${esc(s.key)}">${esc(v ?? "")}</textarea>`;
+  else if (s.kind === "json") input = `<textarea id="${id}" data-key="${esc(s.key)}" class="mono" rows="2">${esc(typeof v === "string" ? v : JSON.stringify(v ?? {}))}</textarea>`;
   else input = `<input type="text" id="${id}" data-key="${esc(s.key)}" value="${esc(v ?? "")}">`;
   return `<label for="${id}">${esc(s.label)}</label><div class="fv">${input}<span class="src">${s.help ? esc(s.help) + " · " : ""}${SRC(s)}</span></div>`;
 }
@@ -1592,6 +1952,8 @@ VIEWS.admin = async () => {
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
       <div class="out"></div></div>${g === "general" ? brandingCard() : ""}`;
+  } else if (tab === "usage") {
+    body = `<div id="admusage"><div class="card"><div class="muted small"><span class="spin"></span> Loading AI usage…</div></div></div>`;
   } else if (tab === "network") {
     body = `<div class="card" data-group="network"><div class="row"><h2>Outbound network</h2><span class="spacer"></span><button data-test="servicenow">Test ServiceNow through it</button><button data-test="entra">Test Entra ID</button><button class="primary" data-save="network">Save</button></div>
       <p class="small muted">Use these when this host reaches the internet through a corporate proxy or TLS inspection. Postman on a laptop uses the laptop's proxy and certificate store; containers don't, so set them here. Internal service names are never proxied.</p>
@@ -1695,6 +2057,7 @@ function agentBody(root) {
 const keysBox = r => `<div class="now human" style="margin-top:10px"><div><b>Copy these now: they are not shown again.</b><div class="small mono" style="margin-top:6px">Tool key (agent → platform, X-Agent-Key): ${esc(r.tool_key)}<br>A2A key (platform → agent, X-API-Key): ${esc(r.a2a_key)}</div></div></div>`;
 AFTER.admin = () => {
   const v = $("#view");
+  if (ROUTE.tab === "usage") admUsage();
   v.querySelector("[data-discover]")?.addEventListener("click", async () => {
     const root = $("#newagent"), url = root.querySelector('[data-a="url"]').value;
     try {
@@ -1785,7 +2148,7 @@ AFTER.admin = () => {
 /* ---------------------------------------------------------------- boot */
 (async () => {
   ME = await api("/api/me"); ALIAS = ME.aliases || {}; brandNode(document.body); loadBrand();
-  initMenu(); await loadProfile();
+  initMenu(); initTicker(); await loadProfile();
   CACHE.myName = ME.display || ME.name;
   if (canDo("presenter")) {
     $("#presenter").style.display = "flex";

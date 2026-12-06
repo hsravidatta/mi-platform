@@ -8,7 +8,7 @@ PY=${PY:-$RUN/venv/bin/python}
 start(){
   [ -x "$PY" ] || { python3 -m venv $RUN/venv; $RUN/venv/bin/pip install -q -e . ; for a in erp network security cloud; do $RUN/venv/bin/pip install -q -r agents/mi-agent-$a/requirements.txt; done; }
   set -a; [ -f .env ] && . ./.env; set +a
-  export PG_DSN=${PG_DSN:-postgresql://mi:mi@localhost:5432/mi} SNOW_INSTANCE_URL=${SNOW_INSTANCE_URL:-http://localhost:8100}
+  export PG_DSN=${PG_DSN:-postgresql://mi:mi@localhost:5432/mi} SNOW_INSTANCE_URL=${SNOW_INSTANCE_URL:-http://localhost:8100} LITELLM_BASE_URL=${LITELLM_BASE_URL:-http://localhost:8800}
   pgrep -x nats-server >/dev/null || nohup nats-server -js -sd $RUN/nats > $RUN/logs/nats.log 2>&1 &
   pgrep -f "temporal server start-dev" >/dev/null || nohup temporal server start-dev --ip 127.0.0.1 --db-filename $RUN/temporal.db > $RUN/logs/temporal.log 2>&1 &
   for i in $(seq 1 30); do temporal operator cluster health >/dev/null 2>&1 && break; sleep 2; done
@@ -18,6 +18,7 @@ start(){
   l mock-servicenow $PY -m uvicorn mi.mocks.servicenow_app:app --port 8100
   l mock-opsramp $PY -m uvicorn mi.mocks.opsramp_app:app --port 8200
   l mock-observability $PY -m uvicorn mi.mocks.observability_app:app --port 8700
+  l mock-litellm $PY -m uvicorn mi.mocks.litellm_app:app --port 8800
   l mock-graph $PY -m uvicorn mi.mocks.graph_app:app --port 8600
   l lab-sap $PY -m uvicorn mi.lab.sap_app:app --port 8300
   l lab-sfdc $PY -m uvicorn mi.lab.sfdc_app:app --port 8400

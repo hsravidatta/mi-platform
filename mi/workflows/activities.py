@@ -184,6 +184,11 @@ def investigate_lob(lob: str, context: dict) -> dict:
     except Exception as exc:
         f = {"lob": lob, "status": "inconclusive", "hypothesis": f"{lob} agent unavailable: {exc}", "confidence": 0.0,
              "evidence": []}
+    try:                                       # the LOB agent reports its own model calls with the finding
+        from mi import usage
+        usage.record_remote(number, f"agent-{lob}", f.pop("llm_usage", None))
+    except Exception:
+        pass
     events.emit(number, f"agent-{lob}", "finding", f"[{f['status'].replace('_', ' ')}] {f['hypothesis']}",
                 evidence=f.get("evidence", []), payload={"confidence": f.get("confidence"), "lob": lob, "via": "A2A"})
     return f

@@ -101,6 +101,8 @@ LiteLLM, Entra ID): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Gui
 **Tools and technologies used, and why:** [`docs/13_Technology_Stack.md`](docs/13_Technology_Stack.md).
 **Teams per MI, integrations, Context and Comms agents, agent registry, workflow editor, white-labelling:** [`docs/14_Teams_Integrations_Agents_Workflow.md`](docs/14_Teams_Integrations_Agents_Workflow.md).
 
+**Enterprise scale, usability (role welcome, ? help, focus mode, sortable lists) and AI usage metering (requests, input/output tokens, cost by MI, agent and model):** [`docs/15_Enterprise_Scale_and_UX.md`](docs/15_Enterprise_Scale_and_UX.md).
+
 ## Deploy, step by step
 
 Tested on **Ubuntu 22.04/24.04**, x86_64, 4 vCPU, 8 GB RAM, 20 GB disk. Everything runs on this one host.

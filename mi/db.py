@@ -150,6 +150,8 @@ CREATE INDEX IF NOT EXISTS mi_incident_mode_stage ON mi_incident (mode, stage);
 CREATE INDEX IF NOT EXISTS mi_incident_owner ON mi_incident (owner) WHERE owner IS NOT NULL;
 CREATE INDEX IF NOT EXISTS mi_event_incident_kind ON mi_event (incident, kind, id);
 CREATE INDEX IF NOT EXISTS mi_approval_status ON mi_approval (status, incident);
+CREATE INDEX IF NOT EXISTS mi_incident_created ON mi_incident (created_at DESC);
+CREATE INDEX IF NOT EXISTS mi_event_human_actor ON mi_event (actor, incident) WHERE actor_type='human';
 """
 
 
@@ -189,10 +191,17 @@ def conn() -> Iterator[psycopg.Connection]:
 
 
 def init_schema() -> None:
-    with conn() as c:
-        c.execute(SCHEMA)
-    from mi import runtime          # settings, users, roles, health tables + one-time import from access.yaml
-    runtime.init()
+    """Idempotent. Serialised with a Postgres advisory lock, so several API workers, workers and replicas starting
+    together never race on CREATE TABLE / ALTER TABLE."""
+    with psycopg.connect(settings.pg_dsn, autocommit=True) as lockc:
+        lockc.execute("SELECT pg_advisory_lock(727001)")
+        try:
+            with conn() as c:
+                c.execute(SCHEMA)
+            from mi import runtime          # settings, users, roles, health tables + one-time import from access.yaml
+            runtime.init()
+        finally:
+            lockc.execute("SELECT pg_advisory_unlock(727001)")
 
 
 def q(sql: str, params: tuple | dict | None = None) -> list[dict[str, Any]]:

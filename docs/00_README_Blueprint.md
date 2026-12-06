@@ -21,6 +21,7 @@ This set of documents is a **blueprint for generating the code and the applicati
 | `12_Configuration_Guide.md` | **What to configure** for real systems: ServiceNow PDI, Teams channels + war room, agents, on-call roster, landscape, LiteLLM, sign-in (local + Entra ID) | Whoever deploys it |
 | `13_Technology_Stack.md` | **Every tool and technology** (front end, back end, data, agents, integrations, delivery, security), with purpose and as-built vs target | Everyone |
 | `14_Teams_Integrations_Agents_Workflow.md` | **Teams per MI** (war-room channel + meeting from ServiceNow, exec channel from the MIM manager, permissions), the **integrations** (ServiceNow modules, OpsRamp, Dynatrace, Splunk, AppDynamics), the **Context** and **Comms** agents, the **agent registry**, the **workflow** and its update cadence, and **white-labelling** | Whoever deploys it, agent owners, MIM leads |
+| `15_Enterprise_Scale_and_UX.md` | **Scale** (hundreds of MIs, 50+ person war rooms, sizing knobs, load test), **usability** (role welcome, help on every page, shortcuts, focus mode, sortable lists) and **AI usage metering** (requests, input/output tokens, cost by MI, agent, model) | Whoever sizes and runs it, MIM leads, admins |
 | `07_Multi_Incident_and_A2A.md` | Managing **multiple concurrent P1/P2** incidents (sync, watch mode, Incident Coordinator, fairness) and **A2A without admin or client ID/secret** (API key, tunnels, Copilot Studio steps, admin-free showcase) | Architects, engineers |
 
 ## Key decisions

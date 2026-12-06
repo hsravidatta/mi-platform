@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
@@ -19,8 +20,10 @@ async def main() -> None:
     from mi import runtime
     runtime.start_refresher()
     client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace)
+    ACT = int(os.environ.get("WORKER_ACTIVITIES", "64"))      # concurrent activities per worker replica
     worker = Worker(client, task_queue=settings.task_queue, workflows=workflows.ALL, activities=activities.ALL,
-                    activity_executor=ThreadPoolExecutor(32), max_concurrent_activities=32)
+                    activity_executor=ThreadPoolExecutor(ACT), max_concurrent_activities=ACT,
+                    max_concurrent_workflow_tasks=int(os.environ.get("WORKER_WORKFLOW_TASKS", "100")))
     logging.info("worker started on task queue %s", settings.task_queue)
 
     async def keep_pollers() -> None:

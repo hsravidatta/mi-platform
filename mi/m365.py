@@ -584,7 +584,7 @@ def ingest_transcript(incident: str, content: str, source: str, name: str, by: s
             turns.append([ts, who, text])
     captured = 0
     for ts, who, text in turns:
-        tags = scribe.classify(text)
+        tags = scribe.classify(text, incident)
         if not any(t in tags for t in ("decision", "action", "customer_impact", "hypothesis", "observation")):
             continue
         warroom.post(incident, who, "transcript", f"(war-room meeting {ts}) {text}"[:2000], team="War-room meeting")

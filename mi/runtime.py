@@ -148,6 +148,9 @@ DEFS: list[Def] = [
     Def("litellm_key", "litellm", "LiteLLM API key", "secret", "litellm_key", "LITELLM_API_KEY"),
     Def("model_fast", "litellm", "Alias: fast", "str", "model_fast", "LITELLM_MODEL_FAST", "model name or alias in LiteLLM"),
     Def("model_reasoning", "litellm", "Alias: reasoning", "str", "model_reasoning", "LITELLM_MODEL_REASONING"),
+    Def("llm_prices", "litellm", "Prices for cost estimates", "json", None, "LLM_PRICES",
+        'USD per 1M tokens, input and output, by model name or alias; "*" for any other. '
+        'e.g. {"mi-fast": [0.25, 1.25], "mi-reasoning": [3, 15]}. Empty = no cost shown.', default="{}"),
     # Microsoft 365 / Teams (delegated Graph)
     Def("m365_mode", "teams", "Teams integration", "select", "m365_mode", "M365_MODE",
         "live = your tenant via each MIM manager's Microsoft 365 token; emulator = built-in demo Teams; off = webhook only",
@@ -311,6 +314,8 @@ def init() -> None:
     _comms.init()
     from mi import brand as _brand
     _brand.init()
+    from mi import usage as _usage
+    db.q(_usage.SQL)
 
 
 def _raw() -> dict[str, dict]:

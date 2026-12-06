@@ -288,6 +288,15 @@ Card per agent (Commander, ERP, Security, Network, Cloud, Runbook, Comms, Scribe
 | Knowledge, history, memory search | pgvector | REST |
 | Jobs | Temporal visibility API | REST |
 
+## 5b. Scale, guidance and AI usage (added)
+
+* Incidents lists sort by **Opened** (default newest first), stage, owner and number; search keeps the caret; *My MIs*
+  includes unowned MIs the user acted on, resolved ones for 30 days.
+* Dashboard shows a stage × priority matrix when more than 6 MIs run; each count opens the filtered list.
+* MI workspace: **Focus mode** (⛶ / F / Esc), **AI usage** tab; war-room people grouped by team and searchable, messages paged.
+* Role-based welcome, **?** help on every page, activity ticker scope (smart / all / mine / key / off).
+* **My AI usage** (profile menu) and **Admin → AI usage**. Details: [docs/15](15_Enterprise_Scale_and_UX.md).
+
 ## 6. Visual design
 - **Projector-first:** 1920×1080; body ≥ 14 px; light theme default.
 - **Colour encodes meaning only:** severity, health, agent vs human.

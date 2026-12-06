@@ -86,7 +86,8 @@ def narrate(s: Triage) -> Triage:
                 + "".join(f"Open problem {p['number']}: {p['short_description']}. " for p in s.get("problems", [])[:1])
                 + ("Recommend declaring a Major Incident." if s["recommend_mi"] else "Monitoring; MI criteria not met."))
     text = llm.complete("reasoning", "You are the IT Major Incident Commander. Write 3 factual sentences. "
-                        "Only use the facts given. No speculation.", template) or template
+                        "Only use the facts given. No speculation.", template,
+                        agent="agent-commander", incident=s.get("number")) or template
     return {"narrative": text}
 
 

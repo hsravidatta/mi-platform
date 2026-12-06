@@ -422,7 +422,7 @@ def diag_litellm(deep: bool = True) -> dict:
         return st.result()
     if not network_steps(st, url):
         return st.result()
-    with _client(base_url=url, headers={"Authorization": f"Bearer {settings.litellm_key}"}) as c:
+    with _client(base_url=url, headers={"Authorization": f"Bearer {settings.litellm_key}"} if settings.litellm_key else {}) as c:
         t = time.time()
         r = c.get("/v1/models")
         if r.status_code >= 400:

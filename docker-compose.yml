@@ -18,6 +18,7 @@ x-core: &core
     APPD_URL: ${APPD_URL:-http://mock-observability:8700/appd}
     SPLUNK_URL: ${SPLUNK_URL:-http://mock-observability:8700/splunk}
     GRAPH_URL: ${GRAPH_URL:-http://mock-graph:8600/v1.0}
+    LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://mock-litellm:8800}   # bundled LiteLLM emulator unless you set yours
     GRAPH_LAB_URL: http://mock-graph:8600
     ENTRA_AUTHORITY: ${ENTRA_AUTHORITY:-}
     LAB_SAP_URL: http://lab-sap:8300
@@ -36,12 +37,15 @@ x-agent: &agent
   restart: unless-stopped
   environment: &agentenv
     MI_TOOLS_URL: http://api:8000
+    LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://mock-litellm:8800}
 
 services:
   # ---------------------------------------------------------------- platform core
   postgres:
     image: pgvector/pgvector:pg16
     environment: { POSTGRES_USER: mi, POSTGRES_PASSWORD: mi, POSTGRES_DB: mi }
+    # room for API workers × worker replicas × PG_POOL_MAX, plus Temporal-less helpers
+    command: ["postgres", "-c", "max_connections=${PG_MAX_CONNECTIONS:-300}", "-c", "shared_buffers=${PG_SHARED_BUFFERS:-512MB}"]
     volumes: [pgdata:/var/lib/postgresql/data]
     ports: ["127.0.0.1:5432:5432"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U mi"], interval: 5s, retries: 30 }
@@ -81,6 +85,11 @@ services:
     command: ["uvicorn", "mi.mocks.observability_app:app", "--host", "0.0.0.0", "--port", "8700"]
     ports: ["8700:8700"]
 
+  mock-litellm:                                      # LiteLLM emulator (OpenAI-compatible, returns token usage)
+    <<: *core
+    command: ["uvicorn", "mi.mocks.litellm_app:app", "--host", "0.0.0.0", "--port", "8800"]
+    ports: ["8800:8800"]
+
   mock-graph:                                        # Microsoft Graph + sign-in emulator (Teams channels, transcripts)
     <<: *core
     command: ["uvicorn", "mi.mocks.graph_app:app", "--host", "0.0.0.0", "--port", "8600"]
@@ -105,8 +114,8 @@ services:
   # ---------------------------------------------------------------- MI platform
   api:
     <<: *core
-    command: ["uvicorn", "mi.api.app:app", "--host", "0.0.0.0", "--port", "8000",
-              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    # API_WORKERS: one per CPU core for large estates (sessions are signed cookies, so any worker serves anyone)
+    command: ["sh", "-c", "exec uvicorn mi.api.app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*' --workers $${API_WORKERS:-2}"]
     ports: ["${API_BIND:-127.0.0.1}:8000:8000"]        # direct HTTP for this host only; others use nginx
   nginx:
     image: nginx:1.27-alpine                           # TLS reverse proxy in front of the MI Cockpit

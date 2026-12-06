@@ -71,7 +71,7 @@ def join(incident: str, name: str, team: str | None = None, role: str | None = N
 
 def post(incident: str, author: str, source: str, text: str, team: str | None = None,
          classify_it: bool = True) -> dict:
-    tags = scribe.classify(text) if classify_it and source != "agent" else []
+    tags = scribe.classify(text, incident) if classify_it and source != "agent" else []
     row = db.q1("INSERT INTO mi_warroom_msg (incident, author, team, source, text, tags) VALUES (%s,%s,%s,%s,%s,%s) "
                 "RETURNING *", (incident, author, team, source, text, db.j(tags)))
     _pub({"incident": incident, "event": "message", "message": row})
@@ -95,6 +95,17 @@ def post(incident: str, author: str, source: str, text: str, team: str | None = 
 
 def messages(incident: str, after: int = 0) -> list[dict]:
     return db.q("SELECT * FROM mi_warroom_msg WHERE incident=%s AND id>%s ORDER BY id", (incident, after))
+
+
+def latest(incident: str, limit: int = 150, before: int | None = None) -> list[dict]:
+    """The newest `limit` messages (older than `before`), oldest first: a busy war room never loads whole."""
+    rows = db.q("SELECT * FROM mi_warroom_msg WHERE incident=%s AND (%s::bigint IS NULL OR id < %s::bigint) "
+                "ORDER BY id DESC LIMIT %s", (incident, before, before, limit))
+    return rows[::-1]
+
+
+def count(incident: str) -> int:
+    return (db.q1("SELECT count(*) AS n FROM mi_warroom_msg WHERE incident=%s", (incident,)) or {"n": 0})["n"]
 
 
 def members(incident: str) -> list[dict]:

@@ -266,8 +266,10 @@ async def api_badges(request: Request) -> dict:
 
 @app.get("/api/dashboard")
 async def api_dashboard(request: Request) -> dict:
-    need_user(request)
-    return await ck.dashboard()
+    u = need_user(request)
+    shared = await ck.dashboard()
+    mine = await asyncio.to_thread(ck.my_cards, u["name"])
+    return {**shared, "mine": mine["cards"], "mine_count": mine["count"]}
 
 
 @app.get("/api/agents")
@@ -322,6 +324,14 @@ def warroom_post(number: str, request: Request, body: dict = Body(...)) -> dict:
         raise HTTPException(409, "the war room opens when the Major Incident is declared")
     name, team = _display(u)
     return warroom.post(number, name, "cockpit", text[:2000], team)
+
+
+@app.get("/api/mi/{number}/warroom/messages")
+async def warroom_earlier(number: str, request: Request, before: int = 0, limit: int = 100) -> dict:
+    """Older war-room messages, a page at a time (the MI page loads only the latest 150)."""
+    need_user(request)
+    rows = await asyncio.to_thread(warroom.latest, number, max(10, min(limit, 300)), before or None)
+    return {"messages": rows, "more": bool(rows) and len(rows) >= max(10, min(limit, 300))}
 
 
 @app.post("/api/mi/{number}/warroom/join")
@@ -493,6 +503,40 @@ def comms_discard(cid: int, request: Request) -> dict:
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- AI usage (tokens, requests)
+def _llm_status() -> dict:
+    from mi import runtime
+    return {"mode": runtime.get("llm_mode"), "url_set": bool(runtime.get("litellm_url")),
+            "emulator": "mock-litellm" in str(runtime.get("litellm_url") or "") or ":8800" in str(runtime.get("litellm_url") or "")}
+
+
+@app.get("/api/mi/{number}/ai-usage")
+async def ai_usage_mi(number: str, request: Request) -> dict:
+    """The AI used by this MI's agents: anyone who can open the MI can see it."""
+    need_user(request)
+    from mi import usage
+    return {**await asyncio.to_thread(usage.for_incident, number), "llm": _llm_status()}
+
+
+@app.get("/api/me/ai-usage")
+async def ai_usage_me(request: Request, days: int = 90) -> dict:
+    """The AI used on the MIs I handled — and nothing else."""
+    u = need_user(request)
+    from mi import usage
+    return {**await asyncio.to_thread(usage.for_user, u["name"], u.get("display", u["name"]), max(1, min(days, 365))),
+            "llm": _llm_status()}
+
+
+@app.get("/api/admin/ai-usage")
+async def ai_usage_admin(request: Request, days: int = 30, incident: str = "", agent: str = "", model: str = "") -> dict:
+    u = need_user(request)
+    if not access.is_admin(u):
+        raise HTTPException(403, "admins only")
+    from mi import usage
+    return {**await asyncio.to_thread(usage.overall, max(1, min(days, 365)), incident.strip(), agent.strip(), model.strip()),
+            "llm": _llm_status()}
+
+
 @app.get("/api/mi/{number}/context")
 def context_get(number: str, request: Request) -> dict:
     need_user(request)
@@ -560,7 +604,11 @@ def people(request: Request) -> list[dict]:
 
 VIEWS_SQL = {
     "all": "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')",
-    "mine": "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED') AND owner=%(me)s",
+    # Mine = what I own, plus an unowned MI I acted on as a person (resolved, approved, pushed an update…) from any
+    # channel, so nothing I handled is lost; resolved ones stay listed for 30 days.
+    "mine": "mode='mi' AND NOT historical AND (owner=%(me)s OR (owner IS NULL AND EXISTS (SELECT 1 FROM mi_event e "
+            "WHERE e.incident=mi_incident.number AND e.actor_type='human' AND e.actor IN (%(me)s, %(disp)s)))) "
+            "AND (stage NOT IN ('RESOLVED','REJECTED') OR coalesce(resolved_at, created_at) > now() - interval '30 days')",
     "unassigned": "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED') AND owner IS NULL",
     "decision": "mode='mi' AND NOT historical AND number IN (SELECT incident FROM mi_approval WHERE status='pending')",
     "watch": "mode='watch' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')",
@@ -569,14 +617,19 @@ VIEWS_SQL = {
 }
 
 
+SORTS = {"opened": "created_at", "priority": "priority", "owner": "coalesce(owner_name,'~')",
+         "stage": "array_position(ARRAY['DETECTED','QUALIFYING','DECLARED','INVESTIGATING','MITIGATING','MONITORING','RESOLVED','REJECTED','WATCH'], stage)",
+         "resolved": "resolved_at", "number": "number"}
+
+
 @app.get("/api/mis")
 async def mi_list(request: Request, view: str = "all", q: str = "", stage: str = "", priority: int = 0,
-                  page: int = 1, size: int = 50) -> dict:
+                  page: int = 1, size: int = 50, sort: str = "opened", dir: str = "desc") -> dict:
     """Paged, searchable MI list for the Incidents page, plus the count of every view (one query each)."""
     u = need_user(request)
     view = view if view in VIEWS_SQL else "all"
     size = max(10, min(size, 100))
-    params: dict = {"me": u["name"], "q": f"%{q.strip()}%", "stage": stage, "prio": priority,
+    params: dict = {"me": u["name"], "disp": u.get("display", u["name"]), "q": f"%{q.strip()}%", "stage": stage, "prio": priority,
                     "lim": size, "off": (max(page, 1) - 1) * size}
     extra = ""
     if q.strip():
@@ -591,20 +644,27 @@ async def mi_list(request: Request, view: str = "all", q: str = "", stage: str =
         counts = db.q1("SELECT " + ", ".join(f"count(*) FILTER (WHERE {w}) AS {k}" for k, w in VIEWS_SQL.items())
                        + " FROM mi_incident", params)
         total = db.q1(f"SELECT count(*) AS n FROM mi_incident WHERE {VIEWS_SQL[view]}{extra}", params)["n"]
-        order = "resolved_at DESC" if view == "resolved" else "priority, created_at"
+        col = SORTS.get(sort, "created_at")
+        d = "ASC" if dir == "asc" else "DESC"
+        order = f"{col} {d} NULLS LAST, created_at DESC"
         rows = db.q(f"SELECT * FROM mi_incident WHERE {VIEWS_SQL[view]}{extra} ORDER BY {order} LIMIT %(lim)s OFFSET %(off)s", params)
         cards = ck.cards_for(rows) if view in ("all", "mine", "unassigned", "decision", "resolved") else [
             {k: r.get(k) for k in ("number", "title", "priority", "stage", "service", "parent", "created_at", "owner", "owner_name")}
             for r in rows]
-        return {"view": view, "counts": counts, "total": total, "page": max(page, 1), "size": size, "rows": cards}
+        return {"view": view, "counts": counts, "total": total, "page": max(page, 1), "size": size, "rows": cards,
+                "sort": sort if sort in SORTS else "opened", "dir": "asc" if dir == "asc" else "desc"}
     return await asyncio.to_thread(run)
 
 
 # ------------------------------------------------------------------ approvals
 @app.get("/api/approvals")
-def approvals(request: Request, status: str = "pending") -> list[dict]:
+def approvals(request: Request, status: str = "pending", limit: int = 500, mine: bool = False) -> list[dict]:
+    """Pending: oldest first. Decided: newest first. Bounded either way, so years of history never load at once."""
     u = need_user(request)
-    return [annotate(a, u["role"]) for a in db.q("SELECT * FROM mi_approval WHERE status=%s ORDER BY created_at", (status,))]
+    order = "created_at" if status == "pending" else "decided_at DESC NULLS LAST"
+    rows = db.q(f"SELECT * FROM mi_approval WHERE status=%s ORDER BY {order} LIMIT %s", (status, max(1, min(limit, 1000))))
+    out = [annotate(a, u["role"]) for a in rows]
+    return [a for a in out if a["can_decide"]] if mine else out
 
 
 def annotate(a: dict, role: str) -> dict:
@@ -633,8 +693,12 @@ async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> 
         raise HTTPException(400, "decision must be approve or reject")
     r = await _decide(approval_id, body["decision"], f"{u.get('display', u['name'])} ({u['auth']})", u["role"],
                       body.get("reason", ""))
-    if body["decision"] == "approve" and approval_id.endswith("-declare") and (not isinstance(r, dict) or r.get("ok", True)):
-        await asyncio.to_thread(auto_own, approval_id[: -len("-declare")], u, "declared it")
+    if body["decision"] == "approve" and (not isinstance(r, dict) or r.get("ok", True)) and \
+            (access.can(u["role"], "warroom_post") or access.is_admin(u)):
+        row = await asyncio.to_thread(db.q1, "SELECT incident FROM mi_approval WHERE id=%s", (approval_id,))
+        if row:
+            await asyncio.to_thread(auto_own, row["incident"], u,
+                                    "declared it" if approval_id.endswith("-declare") else "approved a remediation step")
     return r
 
 

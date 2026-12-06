@@ -22,13 +22,14 @@ RULES = [
 ]
 
 
-def classify(text: str) -> list[str]:
+def classify(text: str, incident: str | None = None) -> list[str]:
     t = text.lower()
     tags = [name for name, rx in RULES if re.search(rx, t)]
     if t.rstrip().endswith("?"):
         tags.append("question")
     extra = llm.complete("fast", "Tag this major-incident war-room message. Answer with a comma-separated subset of: "
-                         + ", ".join(TAGS) + ". Nothing else.", text, max_tokens=20)
+                         + ", ".join(TAGS) + ". Nothing else.", text, max_tokens=20,
+                         agent="agent-scribe", incident=incident)
     if extra:
         tags += [x.strip() for x in extra.lower().split(",") if x.strip() in TAGS]
     return list(dict.fromkeys(tags))

@@ -6,6 +6,7 @@ probes (A2A agent cards, Temporal pollers, lab health). No numbers are typed in 
 from __future__ import annotations
 
 import asyncio
+import os
 import datetime as dt
 import time
 
@@ -318,43 +319,64 @@ async def dashboard() -> dict:
         return v
 
 
+DASH_CARDS = int(os.environ.get("DASH_CARDS", "12"))
+
+
 def _dashboard_db(ag: dict, ls: dict) -> dict:
-    active = db.q(f"SELECT * FROM mi_incident WHERE {ACTIVE} ORDER BY priority, created_at")
-    cards = cards_for(active)
+    """Built for hundreds of running MIs: counts and the stage × priority matrix are SQL aggregates; full cards are
+    built only for a bounded set (P1s first, then any with a pending approval). Each viewer's own MIs are added per
+    request by my_cards()."""
+    agg = db.q1(f"SELECT count(*) AS n, count(*) FILTER (WHERE priority=1) AS p1, count(*) FILTER (WHERE owner IS NULL) AS unowned, "
+                f"count(*) FILTER (WHERE number IN (SELECT incident FROM mi_approval WHERE status='pending')) AS deciding "
+                f"FROM mi_incident WHERE {ACTIVE}") or {}
+    matrix = db.q(f"SELECT stage, priority, count(*) AS n FROM mi_incident WHERE {ACTIVE} GROUP BY 1, 2")
+    top = db.q(f"SELECT * FROM mi_incident WHERE {ACTIVE} ORDER BY (number IN (SELECT incident FROM mi_approval "
+               f"WHERE status='pending')) DESC, priority, created_at DESC LIMIT %s", (DASH_CARDS,))
+    cards = cards_for(top)
     watch = db.q("SELECT number, title, priority, stage, parent FROM mi_incident WHERE mode IN ('watch') AND NOT historical "
                  "AND stage NOT IN ('RESOLVED','REJECTED') ORDER BY created_at DESC LIMIT 10")
-    resolved = db.q("SELECT number, title, priority, impacted_services, service, created_at, declared_at, resolved_at, "
-                    "root_cause, historical FROM mi_incident WHERE mode='mi' AND stage='RESOLVED' AND resolved_at IS NOT NULL "
-                    "ORDER BY resolved_at DESC")
-    last90 = [r for r in resolved if r["resolved_at"] > _now() - dt.timedelta(days=90)]
-    dur = sorted(_mins(r["created_at"], r["resolved_at"]) for r in last90)
-    ttd = sorted(x for x in (_mins(r["created_at"], r["declared_at"]) for r in last90) if x is not None)
-    med = lambda xs: xs[len(xs) // 2] if xs else None  # noqa: E731
-    weeks = []
+    nwatch = (db.q1("SELECT count(*) AS n FROM mi_incident WHERE mode='watch' AND NOT historical "
+                    "AND stage NOT IN ('RESOLVED','REJECTED')") or {"n": 0})["n"]
+    stats = db.q1("SELECT count(*) AS n, percentile_disc(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM resolved_at-created_at)/60) AS mttr, "
+                  "percentile_disc(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM declared_at-created_at)/60) "
+                  "FILTER (WHERE declared_at IS NOT NULL) AS ttd FROM mi_incident WHERE mode='mi' AND stage='RESOLVED' "
+                  "AND resolved_at > now() - interval '90 days'") or {}
     start = (_now() - dt.timedelta(weeks=12)).date()
-    for w in range(12):
-        a = start + dt.timedelta(weeks=w)
-        b = a + dt.timedelta(weeks=1)
-        rows = [r for r in resolved if a <= r["created_at"].date() < b]
-        weeks.append({"week": a.isoformat(), "p1": sum(1 for r in rows if r["priority"] == 1),
-                      "p2": sum(1 for r in rows if r["priority"] == 2), "total": len(rows)})
+    wk = {str(r["w"]): r for r in db.q(
+        "SELECT ((created_at::date - %(s)s::date) / 7) AS w, count(*) FILTER (WHERE priority=1) AS p1, "
+        "count(*) FILTER (WHERE priority=2) AS p2, count(*) AS total FROM mi_incident WHERE mode='mi' AND stage='RESOLVED' "
+        "AND resolved_at IS NOT NULL AND created_at::date >= %(s)s::date GROUP BY 1", {"s": start})}
+    weeks = [{"week": (start + dt.timedelta(weeks=w)).isoformat(), "p1": wk.get(str(w), {}).get("p1", 0),
+              "p2": wk.get(str(w), {}).get("p2", 0), "total": wk.get(str(w), {}).get("total", 0)} for w in range(12)]
+    recent = db.q("SELECT number, title, priority, impacted_services, service, created_at, resolved_at, root_cause, historical "
+                  "FROM mi_incident WHERE mode='mi' AND stage='RESOLVED' AND resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT 8")
     pend = db.q1("SELECT count(*) AS n FROM mi_approval WHERE status='pending'")["n"]
     auto = db.q1("SELECT count(*) AS n FROM mi_report r JOIN mi_incident i ON i.number=r.incident WHERE NOT i.historical")["n"]
+    num = lambda v: None if v is None else round(float(v))  # noqa: E731
     return {
-        "kpis": {"active_mis": len(active), "active_p1": sum(1 for a in active if a["priority"] == 1),
-                 "pending_approvals": pend, "watching": len(watch),
+        "kpis": {"active_mis": agg.get("n", 0), "active_p1": agg.get("p1", 0), "unowned": agg.get("unowned", 0),
+                 "deciding": agg.get("deciding", 0), "pending_approvals": pend, "watching": nwatch,
                  "agents_up": ag["up"], "agents_total": ag["total"], "agents_busy": ag["busy"],
-                 "mis_90d": len(last90), "mttr_median_min": med(dur), "time_to_declare_median_min": med(ttd),
-                 "rca_drafted_by_agent": auto,
+                 "mis_90d": stats.get("n", 0), "mttr_median_min": num(stats.get("mttr")),
+                 "time_to_declare_median_min": num(stats.get("ttd")), "rca_drafted_by_agent": auto,
                  "landscape_issues": ls["counts"]["critical"] + ls["counts"]["warning"], "landscape_total": ls["total"]},
-        "active": cards, "watch": watch,
+        "matrix": [{"stage": m["stage"], "priority": m["priority"], "n": m["n"]} for m in matrix],
+        "active": cards, "active_truncated": agg.get("n", 0) > len(cards), "watch": watch,
         "recent": [{**{k: r[k] for k in ("number", "title", "priority", "root_cause", "historical", "resolved_at")},
                     "services": r["impacted_services"] or [r["service"]],
-                    "duration_min": _mins(r["created_at"], r["resolved_at"])} for r in resolved[:8]],
+                    "duration_min": _mins(r["created_at"], r["resolved_at"])} for r in recent],
         "trend": weeks, "agents": ag,
         "landscape": {k: ls[k] for k in ("total", "counts", "families", "sap_total", "salesforce_total")},
         "landscape_hot": [s for s in ls["systems"] if s["status"] in ("critical", "warning")][:8],
     }
+
+
+def my_cards(login: str, limit: int = 6) -> dict:
+    """The viewer's own running MIs (cheap: indexed by owner) for the dashboard's 'yours first' list."""
+    rows = db.q(f"SELECT * FROM mi_incident WHERE {ACTIVE} AND owner=%s ORDER BY priority, created_at DESC LIMIT %s",
+                (login, limit))
+    n = (db.q1(f"SELECT count(*) AS n FROM mi_incident WHERE {ACTIVE} AND owner=%s", (login,)) or {"n": 0})["n"]
+    return {"cards": cards_for(rows), "count": n}
 
 
 # ------------------------------------------------------------------ MI workspace
@@ -401,7 +423,8 @@ def _workspace_db(number: str, inc: dict, card: dict) -> dict:
     rep = db.q1("SELECT body FROM mi_report WHERE incident=%s", (number,))
     return {"incident": {**inc, **card}, "events": ev, "approvals": appr, "summary": summ["body"] if summ else None,
             "findings": findings, "plan": plan, "children": kids, "stages": STAGES,
-            "war_room": {"members": warroom.members(number), "messages": warroom.messages(number)[-200:],
+            "war_room": {"members": warroom.members(number), "messages": warroom.latest(number, 150),
+                         "messages_total": warroom.count(number),
                          "captured": warroom.captured(number)},
             "report": rep["body"] if rep else None}
 
