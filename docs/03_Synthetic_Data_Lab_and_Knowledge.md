@@ -2,11 +2,25 @@
 
 | | |
 |---|---|
-| Version | 0.5 · December 2026 (S3 = SAP S/4HANA + Salesforce + SAP Integration Suite; RCA ground truth and summary/RCA templates added) |
+| Version | 0.9 · 6 December 2026 (§0 = as built) · 0.5 (S3 = SAP S/4HANA + Salesforce + SAP Integration Suite; RCA ground truth and summary/RCA templates added) |
 | Scope | Everything the agents diagnose, fix, read and remember, for three scenarios: **S1 Email service down · S2 Internet service down · S3 ERP service down: SAP S/4HANA + Salesforce order flow (hero)** |
 | Principle | **Real symptoms, synthetic world.** The three services actually run (small containers on the same Linux host). Faults are injected for real, alerts come from real monitoring, and runbooks really fix them. Everything else (company, people, history, documents) is synthetic and fictional ("Northwind Global", `*.example`/`*.test` domains). |
 
 ---
+
+## 0. As built (v0.9)
+
+| Blueprint item | As built | Still planned |
+|---|---|---|
+| Lab topology (§1) | `lab-sap` (:8300, S/4HANA OData `API_SALES_ORDER_SRV` with CSRF, Basis SM50/SM12/SM37/ST22, fault `billing-job-lock`), `lab-sfdc` (:8400, Salesforce REST + CPI `MessageProcessingLogs`, iFlow `SFDC_Order_to_S4` running every second), `lab-monitor` (alert rules → **OpsRamp create-alert API**, raise and clear) | Mail relay/Mailpit, DNS/proxy (S2), Prometheus + Alertmanager + `am-bridge`, `lab-traffic` (the monitor plays these roles) |
+| Fault injection (§3) | `labctl status · break sap [--mode billing-job-lock] · fix sap · reset`; the Cockpit presenter bar (**Start / Reset**) runs the same | `labctl` for email and internet |
+| Scenarios (§4) | **S3** (hero, SAP + Salesforce + CPI, month-end billing job lock, CHG0031902 as the suspicious change) and **S1** (email gateway / DLP rule; war-room conversation and transcript), plus **S1 + S3 together** for multi-MI | S2 Internet |
+| Monitoring and alerts (§5) | Lab monitor → OpsRamp emulator (`opsramp_alert`); the same alerts surface as **ServiceNow ITOM `em_alert`**, **Dynatrace problems**, **AppDynamics health-rule violations** and **Splunk log events** through the observability emulator (:8700), so every integration shows consistent evidence | — |
+| Synthetic ITSM data (§6) | `mi seed`: Northwind Global CIs, services and `cmdb_rel_ci` relationships, groups, people, 16 historical MIs over about four months, with root causes, changes (incl. CHG0031902), problems, on-call roster (`knowledge/oncall/roster.yaml`), landscape catalogue (55 systems) — idempotent, into the emulator or a PDI | 24-month history for analytics |
+| Knowledge repository (§7) | `knowledge/`: runbook **RB-SAP-002**, known error **KE-SAP-0021** (with five whys and preventive actions), **PIR-2026-09**, service doc **SVC-SAP-order-to-cash**, landscape, on-call | Remaining documents (§7.6), pgvector index, mirror to `kb_knowledge` |
+| Long-term memory (§8) | Similar-incident recall from history and KB (Context agent, Commander) | Episodic/semantic memory in pgvector, review queue |
+| Load data | `scripts/load_test.py` creates N running MIs and a large war room (file 15 §6) | — |
+
 
 ## 1. Lab topology (compose profile `lab`, single Linux host, no remote servers)
 

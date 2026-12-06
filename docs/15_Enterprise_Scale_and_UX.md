@@ -103,3 +103,34 @@ say so.
 LOAD_PASSWORD=<priya's password> python scripts/load_test.py --mis 200 --people 60 --messages 1500
 python scripts/load_test.py --clean        # removes exactly what it created (numbers LOAD…)
 ```
+
+## 7. Scaling across hosts (assessment — not yet built)
+
+**Already horizontal:** Temporal workers (any number of replicas; each MI is a durable workflow, a step left by a
+dead worker is picked up by another); pollers (Temporal workflows with fixed IDs, so exactly one of each runs);
+Cockpit API (signed-cookie sessions, live updates and config changes via Redis, uploads in Postgres, advisory-locked
+schema init); LOB agents (stateless).
+
+**Application changes needed:**
+1. **Intake router** — the NATS JetStream consumers use fixed durable names; a second copy would conflict. Use a
+   queue group (`deliver_group`) or a pull consumer shared by replicas. Duplicate delivery is already harmless
+   (workflow ID `mi-<INC>`).
+2. **Lab monitor** — demo singleton; keep one replica or disable outside demos.
+3. **In-process caches** (dashboard 3 s, agent fleet) — correct but duplicated per replica; move to Redis at very large scale.
+4. **nginx** — upstream pool over API replicas with long timeouts for SSE (no sticky sessions needed).
+5. **LLM record/replay files** — local folder; use shared/object storage, or `live` mode only in production.
+6. **Readiness and liveness probes** for API, worker, intake and agents.
+
+**Infrastructure (the real single points today):**
+
+| Component | Today | For scale-out and HA |
+|---|---|---|
+| Temporal | `start-dev`, SQLite, one node | Temporal cluster (frontend, history, matching, worker) on Postgres/Cassandra, or Temporal Cloud |
+| Postgres | one container | Primary + replicas (Patroni or managed), **PgBouncer**, read routing for history/reports |
+| Redis | one node | Sentinel or managed (low risk: notifications only) |
+| NATS JetStream | one node | 3-node cluster, stream replicas = 3 |
+| nginx | one container | 2+ behind a load balancer / Kubernetes ingress |
+| Orchestration | Docker Compose on one host | Kubernetes (Helm): Deployments, HPA on CPU (API) and Temporal task-queue backlog (workers), anti-affinity, secrets from a vault |
+
+Emulators are demo-only and stay single (or are removed in production). Rough effort: application changes 1–2 days;
+Temporal cluster 2–4, Postgres HA + PgBouncer 1–2, NATS cluster 1, Helm + autoscaling 3–5 days.

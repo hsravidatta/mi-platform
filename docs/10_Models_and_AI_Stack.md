@@ -2,9 +2,22 @@
 
 | | |
 |---|---|
-| Version | 0.6 · December 2026 |
+| Version | 0.9 · 6 December 2026 (§0 = as built) · 0.6 |
 | Read with | `01` §3 (C7 LLM access), `08` (Summary and RCA agents), `11` (resilience), `04` (build steps B09a, B09b) |
 | Principle | **Right-size every call.** Fast typed decisions go to a local decision model (Laya). Language and reasoning go to hosted frontier models through **your LiteLLM server**. Retrieval uses local embedding and reranker models. Deterministic code does arithmetic and policy. |
+
+---
+
+## 0. As built (v0.9)
+
+| Blueprint item | As built | Still planned |
+|---|---|---|
+| Model access | **Your LiteLLM** through its OpenAI-compatible API, aliases `mi-fast` and `mi-reasoning`; mode, URL, key, aliases and prices set in **Admin → AI models** (live). The LOB agents follow the same Admin settings (sent with each A2A request; their API key stays their own) | `mi-decide` (Laya), `mi-deep`, `mi-embed`, `mi-rerank` |
+| Modes | `rules` (no model calls; deterministic templates), `live`, `record`, `replay` (cassettes). Any failure degrades to the rules output; an incident never fails because of a model | — |
+| What the model does | Rewording only: Commander narrative (`reasoning`), exec update and summary text (`fast`), RCA narrative (`reasoning`), Scribe extra tags (`fast`), LOB narrative (`fast`). **Numbers, tags, decisions and approvals always come from code** | Laya decisions D1–D9 |
+| **AI usage metering** | Every call → `mi_llm_call`: time, MI, agent, alias, model, **input tokens, output tokens**, latency, success, estimated **cost** (Admin price list, USD per 1M tokens by model, alias or `*`). Views: MI → *AI usage* (that MI's agents), **My AI usage** (only MIs the user handled), **Admin → AI usage** (totals, per day, by agent, model, alias and MI, with filters) | Budgets enforced per MI/agent; LiteLLM virtual keys per agent |
+| Demo model server | **LiteLLM emulator** (`mock-litellm` :8800): real request/response shapes with a `usage` block; returns given text unchanged for rewrites and keyword tags for tagging, so it never invents facts | — |
+| Local models (§2, §5) | — | Laya, Qwen3 embeddings/reranker, pinned weights (`make models` pulls pinned weights; not wired to the agents yet) |
 
 ---
 

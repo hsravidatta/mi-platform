@@ -2,13 +2,13 @@
 
 | | |
 |---|---|
-| Version | **0.8 · December 2026 (as built: §0)**. §1–§9 keep the 0.6 target design for the larger Next.js Cockpit |
+| Version | **0.9 · 6 December 2026 (as built: §0 and §5b)**. §1–§9 keep the 0.6 target design for the larger Next.js Cockpit |
 | Read with | `01` (architecture), `02` (technical flow), `03` (scenarios, lab, knowledge), `04` (build step B18) |
 | Audience | Build team (UI), demo presenter |
 
 ---
 
-## 0. As built (v0.7): what the running Cockpit does today
+## 0. As built (v0.9): what the running Cockpit does today
 
 The running Cockpit is one page (`mi/api/static/index.html`, vanilla JS, live over SSE) served by the MI API. It
 implements the "command centre" model: **many MIs at once, each in its own workspace**, with the stage stepper
@@ -17,16 +17,17 @@ inside the MI, not across the top of the app.
 ### 0.1 Pages
 | Route | Page | What it shows |
 |---|---|---|
-| `#/` | **Dashboard** | KPIs (running MIs, **waiting on you**, agents healthy/busy, landscape issues, median time to restore, median detect → declare); up to 6 running-MI cards, **yours and those needing you first** (links to All active / My MIs for the rest); a card per running MI (stage bar, *Needs you* / *Waiting on people* / *Agents working* banner, inline Approve, war-room and linked counts, hypothesis); agent fleet; landscape health by family; MI trend (12 weeks); recently resolved with reports |
-| `#/mis[/<view>]` | **Incidents** | Left menu of views with counts: **All active MIs**, **My MIs** (owned by you), **Unassigned**, **Needs a decision**, Watched P2s, Child incidents, Resolved (30 days). Search (number, title, service, CI, owner), stage and priority filters, 50 per page. Each row: stage, owner (**Take** / assign ⇄), what it is doing or waiting for, inline Approve, elapsed. Built for bursts: 25+ MIs at once |
-| `#/mi/<INC>[/<tab>]` | **MI workspace** | **Sticky header** with the incident number in large type, stage, elapsed time and **owner** (Take ownership · Assign/Reassign for MIM managers · Release) that stays on screen while scrolling; Stage stepper with times; now/next banner; approval cards (why, blast radius, rollback, change, domain, who can decide); **left menu**: *Incident* — Overview · **Context** (the Context agent's pack) · War room · **Teams channels** (bindings, Connect Microsoft 365, sync, test post, transcript upload) · Timeline; *Agents* — Investigation · **Workflow run** (why each agent was called, A2A calls, tool calls) · Actions & approvals; *Communications* — **Updates** (Comms agent drafts: edit, approve & post, regenerate, discard; history) · Summary · RCA report; **Post update now** and an *Update ready for approval* banner in the header |
-| `#/approvals` | Approvals | Pending approvals grouped by MI, with decide buttons only where your role allows; decided history |
+| `#/` | **Dashboard** | Role-based **welcome** on first sign-in; KPIs (running MIs, **waiting on you**, agents healthy/busy, landscape issues, median time to restore, median detect → declare); up to 6 running-MI cards, **yours and those needing you first**; with more than 6 running, a **stage × priority grid** whose counts open the filtered list, plus *N without an owner* and *N need a decision*; a card per running MI (stage bar, *Needs you* / *Waiting on people* / *Agents working* banner, inline Approve, war-room and linked counts, hypothesis); agent fleet; landscape health by family; MI trend (12 weeks); recently resolved with reports |
+| `#/mis[/<view>]` | **Incidents** | Left menu of views with counts: **All active MIs**, **My MIs** (owned by you, or unowned MIs you acted on; resolved ones for 30 days), **Unassigned**, **Needs a decision**, Watched P2s, Child incidents, Resolved (30 days); one-line explanation under each title and a next-step empty state. Server-side search (number, title, service, CI, owner — the caret never jumps), stage and priority filters, **sortable columns** (Incident, Stage, Owner, **Opened · elapsed**, newest first by default, click again to reverse), 50 per page, `/` focuses search. Each row: stage, owner (**Take** / assign ⇄), what it is doing or waiting for, inline Approve, opened date and elapsed. Built for hundreds of MIs |
+| `#/mi/<INC>[/<tab>]` | **MI workspace** | **Focus mode** (⛶, `F`, `Esc`) hides the top bar and ticker; **sticky header** with the incident number in large type, stage, elapsed time and **owner** (Take ownership · Assign/Reassign for MIM managers · Release) that stays on screen while scrolling; Stage stepper with times; now/next banner; approval cards (why, blast radius, rollback, change, domain, who can decide); **left menu**: *Incident* — Overview · **Context** (the Context agent's pack) · War room · **Teams channels** (bindings, Connect Microsoft 365, sync, test post, transcript upload) · Timeline; *Agents* — Investigation · **Workflow run** (why each agent was called, A2A calls, tool calls) · Actions & approvals · **AI usage** (requests and tokens of this MI's agents); War room: people grouped by team and searchable, latest 150 messages with *Load earlier*; *Communications* — **Updates** (Comms agent drafts: edit, approve & post, regenerate, discard; history) · Summary · RCA report; **Post update now** and an *Update ready for approval* banner in the header |
+| `#/approvals` | Approvals | **I can decide** (default) / All pending, filter box, grouped by MI, decide buttons only where your role allows; last 40 decided |
 | `#/landscape` | **Landscape** | 42 SAP systems, 7 Salesforce orgs, 6 integrations: status counts, filters (family, environment, status, search, *my team's systems*), tiles outlined red when in a running MI, detail drawer (metrics, owner, CI, host) |
 | `#/agents[/<id>]` | **Agents** | Left menu of platform and registered investigating agents; per agent: what it does, when it is called, tools it may use, whether it is in the active workflow, health, busy/idle, version, tool calls (24 h), last action |
 | `#/workflow` | **Workflow** | The MI workflow left to right with active agents; version history; **Edit** for admins and `workflow_admin` (docs/14 §4) |
 | `#/history` | History & reports | Searchable resolved MIs (16 synthetic historical + live), duration, root cause, report link |
 | `#/governance` | Governance | Tool-call ledger (allowed/denied, tier) and outbound API calls (real paths) |
-| `#/admin/<tab>[/<product>/<config\|test>]` | **Admin** (admin flag only) | Left menu: **Integrations** (one entry; on the right a tab per product: ServiceNow, Microsoft Teams, OpsRamp, Dynatrace, Splunk, AppDynamics, each with *Configuration* and *Test & health* tabs), Integration health, Sign-in (SSO), Users, Roles, Agent registry, General & branding, AI models, Network, Demo lab, Audit log. See docs/12 §9 |
+| `#/admin/<tab>[/<product>/<config\|test>]` | **Admin** (admin flag only) | Left menu: **Integrations** (one entry; on the right a tab per product: ServiceNow, Microsoft Teams, OpsRamp, Dynatrace, Splunk, AppDynamics, each with *Configuration* and *Test & health* tabs), Integration health, Sign-in (SSO), Users, Roles, Agent registry, General & branding, AI models, **AI usage**, **Performance & scale**, Network, Demo lab, Audit log. See docs/12 §9 and docs/15 |
+| `#/usage` | **My AI usage** (everyone) | Requests, input/output tokens, cost and latency of the agents on the MIs you handled, by MI, agent and model; 7/30/90/365 days |
 | `#/profile` | **Profile & settings** (everyone) | Photo (sync from Microsoft 365, upload, remove), theme (Dark / Light / System), Microsoft 365 connection, access. Also reachable from the **avatar menu** at the top right. See docs/12 §9.1 |
 | `/reports/<INC>` | RCA report | Printable post-incident report drafted by the RCA agent |
 | `/approvals/<ID>` | Approval deep link | One-click decision page used from Teams cards |
@@ -34,7 +35,8 @@ inside the MI, not across the top of the app.
 **Feedback after every action:** an action tracker toast follows the platform's response live (e.g. *approved →
 decision recorded → MI declared → war room opened → agents investigating*, or *approved R1 → executor ran R1 →
 next approval / verification*). New approvals, proposals, war-room decisions and RCA drafts raise toasts; a ticker
-under the header shows the last agent actions across all MIs.
+under the header shows the last agent actions (scope: smart, all MIs, my MIs, key events or off). The **?** button
+or key opens help for the current page.
 
 ### 0.1.1 Ownership, dialogs, and many MIs at once
 
@@ -45,8 +47,8 @@ under the header shows the last agent actions across all MIs.
 - **Dialogs** (Mark resolved, Reject, deletes, password) use the Cockpit's own themed dialog, not the browser's.
 - **Many MIs.** Lists read one batch of queries for any number of MIs (no per-MI workflow queries), the dashboard is
   computed at most every 3 s for all viewers, the database uses a connection pool, and live updates re-render at
-  most every 4 s and never while you type or have a dialog open. Measured: 26 running MIs, dashboard 130–230 ms,
-  incident list ~10 ms.
+  most every 4 s and never while you type or have a dialog open. Measured (v0.9): 200 running MIs and a 60-person war
+  room, every Cockpit call 2–12 ms (docs/15).
 - **Resolving.** *Mark resolved* resolves at once (the human has confirmed recovery). If ServiceNow refuses the
   update (data policy, ACL, instance asleep) the MI shows **Couldn't resolve in ServiceNow** with the reason and a
   **Retry resolve** button, and retries every 2 minutes. If the MI's workflow has stopped, the MI says so and

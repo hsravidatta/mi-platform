@@ -2,32 +2,32 @@
 
 | | |
 |---|---|
-| Version | 0.6 · December 2026 |
+| Version | 0.9 · 6 December 2026 (status of each pattern below) · 0.6 |
 | Why | The MI platform is used **when everything else is on fire**. It must be the most stable system in the estate: degrade gracefully, protect P1 work, survive its own failures, and prove it with chaos experiments. |
 | Read with | `01` (components), `07` (multi-incident fairness), `10` (models), `04` (build step B19a) |
 
 ---
 
 ## 1. Patterns adopted
-| # | Pattern | Proven at | How the MI platform applies it | Build in |
-|---|---|---|---|---|
-| R1 | **Durable execution** | Uber (Cadence, which Temporal grew out of) | All long-running work (incidents, approvals, cadences, RCA, PIR tracking) in Temporal workflows; workers are stateless and replaceable | already (B12+) |
-| R2 | **Prioritised load shedding** | Netflix (Zuul, then service-level) | Requests carry a **criticality class**: `C0` P1 approvals and comms → `C1` P1 diagnosis → `C2` P2 work → `C3` background (memory consolidation, evals, analytics). Under overload, the API middleware and `llm_client` shed or defer C3, then C2, and **never C0** | B19a |
-| R3 | **Adaptive concurrency limits** | Netflix (`concurrency-limits`), Uber (Cinnamon auto-tuner) | Per-connector **adaptive in-flight limit** (gradient/Vegas-style: shrink when latency rises above the baseline, grow when it's healthy) for LiteLLM, the PDI, vendor emulators and `mi-decide`, instead of fixed limits | B19a |
-| R4 | **Circuit breakers + bulkheads** | Netflix (Hystrix lineage) | Breaker per connector (open after an error/latency threshold, half-open probes); bulkheads = separate worker pools and task queues (`mi-agents-p1`, `mi-agents-p2`, `mi-background`), separate HTTP connection pools per connector | B19a |
-| R5 | **Retry budgets, not retry storms** | Netflix (retry-storm mitigation in its load-shedding work) | Temporal retry policies with exponential backoff + jitter; a **global retry budget** per connector (retries ≤ 10% of calls in a 1-minute window); no retries on 4xx or on idempotency conflicts; `Retry-After` honoured | B19a |
-| R6 | **Graceful degradation ladder** | Netflix fallbacks | Each dependency has a defined fallback (section 2). The platform keeps declaring, coordinating and communicating even if the LLM, the PDI or Teams is down | B19a |
-| R7 | **Chaos engineering, automated** | Netflix (Chaos Monkey, ChAP) | A chaos-experiment catalogue (section 3) runs nightly and before every demo build, with a steady-state hypothesis and automatic abort; **Toxiproxy** (MIT) injects latency and errors on every connector | B22 |
-| R8 | **Canary and shadow for agent changes** | Netflix automated canary analysis (Kayenta-style) | New prompts, models or Laya checkpoints run in **shadow** on replayed incidents; promoted only if eval scores ≥ baseline and the escalation rate is stable | B22 |
-| R9 | **Distributed tracing everywhere** | Uber (Jaeger originated there) | OTel trace context through API → NATS → Temporal → LangGraph → MCP → vendor APIs; one trace per decision | B19 |
-| R10 | **RAG copilot with feedback** | Uber Genie (chose RAG over fine-tuning for speed to market; addressed hallucination) | Chat responder and Runbook agent ground on the knowledge repo and history; thumbs up/down in the MI Cockpit and Teams feeds evals and knowledge fixes | B14, B18 |
-| R11 | **Transactional outbox + idempotent consumers** | Common at both | Every external write (PDI, Teams, mail) goes through an **outbox table** drained by a worker with idempotency keys; inbound consumers deduplicate in Redis | B11, B12 |
-| R12 | **Backpressure on intake** | Both (overload protection) | NATS JetStream `max_ack_pending` and consumer rate limits; alert storms collapse in the correlation window; the poller page size adapts to lag | B12 |
-| R13 | **Kill switches / feature flags** | Netflix dynamic configuration (Archaius) | **OpenFeature + flagd** (Apache 2.0): per-agent enable, per-tier autonomy, Laya per decision, chaos on/off; changed live from the MI Cockpit Governance page | B19a |
-| R14 | **SLOs and error budgets for the MI platform itself** | SRE practice (both) | SLOs: P1 pickup ≤ 15 s (99%); approval card delivered ≤ 5 s (99%); comms on time (99%); MI Cockpit event lag ≤ 1 s (99%). Burn-rate alerts go to a **separate** channel | B19 |
-| R15 | **Self-monitoring and dead man's switch** | Common | `PlatformWatchdogWorkflow` checks every component each minute. If the platform can't run its own checks, an external cron on the host posts "MI platform degraded" straight to Teams via the Workflows webhook | B19a |
-| R16 | **Blast-radius isolation (cells)** | Both | One workflow, Redis namespace, budget and SSE stream per incident; a failing incident can't starve others (file 07, A5) | already |
-| R17 | **Incident roles and tasks** | Netflix Dispatch (archived; design reference only) | Commander/Scribe/Comms roles, task tracking and reminders mirrored in our agent roles and Temporal timers | already |
+| # | Pattern | Proven at | How the MI platform applies it | Build in | Status (v0.9) |
+|---|---|---|---|---|---|
+| R1 | **Durable execution** | Uber (Cadence, which Temporal grew out of) | All long-running work (incidents, approvals, cadences, RCA, PIR tracking) in Temporal workflows; workers are stateless and replaceable | already (B12+) | ✅ built |
+| R2 | **Prioritised load shedding** | Netflix (Zuul, then service-level) | Requests carry a **criticality class**: `C0` P1 approvals and comms → `C1` P1 diagnosis → `C2` P2 work → `C3` background (memory consolidation, evals, analytics). Under overload, the API middleware and `llm_client` shed or defer C3, then C2, and **never C0** | B19a | ○ |
+| R3 | **Adaptive concurrency limits** | Netflix (`concurrency-limits`), Uber (Cinnamon auto-tuner) | Per-connector **adaptive in-flight limit** (gradient/Vegas-style: shrink when latency rises above the baseline, grow when it's healthy) for LiteLLM, the PDI, vendor emulators and `mi-decide`, instead of fixed limits | B19a | ○ |
+| R4 | **Circuit breakers + bulkheads** | Netflix (Hystrix lineage) | Breaker per connector (open after an error/latency threshold, half-open probes); bulkheads = separate worker pools and task queues (`mi-agents-p1`, `mi-agents-p2`, `mi-background`), separate HTTP connection pools per connector | B19a | ◐ per-MI workflows; per-connector breakers planned |
+| R5 | **Retry budgets, not retry storms** | Netflix (retry-storm mitigation in its load-shedding work) | Temporal retry policies with exponential backoff + jitter; a **global retry budget** per connector (retries ≤ 10% of calls in a 1-minute window); no retries on 4xx or on idempotency conflicts; `Retry-After` honoured | B19a | ◐ Temporal retry policies; pollers catch failures |
+| R6 | **Graceful degradation ladder** | Netflix fallbacks | Each dependency has a defined fallback (section 2). The platform keeps declaring, coordinating and communicating even if the LLM, the PDI or Teams is down | B19a | ◐ LLM → rules templates; ServiceNow resolve retry + direct fallback; Teams outbox |
+| R7 | **Chaos engineering, automated** | Netflix (Chaos Monkey, ChAP) | A chaos-experiment catalogue (section 3) runs nightly and before every demo build, with a steady-state hypothesis and automatic abort; **Toxiproxy** (MIT) injects latency and errors on every connector | B22 | ◐ `make chaos-worker`, load test |
+| R8 | **Canary and shadow for agent changes** | Netflix automated canary analysis (Kayenta-style) | New prompts, models or Laya checkpoints run in **shadow** on replayed incidents; promoted only if eval scores ≥ baseline and the escalation rate is stable | B22 | ○ |
+| R9 | **Distributed tracing everywhere** | Uber (Jaeger originated there) | OTel trace context through API → NATS → Temporal → LangGraph → MCP → vendor APIs; one trace per decision | B19 | ○ (API/tool/AI ledgers instead) |
+| R10 | **RAG copilot with feedback** | Uber Genie (chose RAG over fine-tuning for speed to market; addressed hallucination) | Chat responder and Runbook agent ground on the knowledge repo and history; thumbs up/down in the MI Cockpit and Teams feeds evals and knowledge fixes | B14, B18 | ◐ grounding on KB and history |
+| R11 | **Transactional outbox + idempotent consumers** | Common at both | Every external write (PDI, Teams, mail) goes through an **outbox table** drained by a worker with idempotency keys; inbound consumers deduplicate in Redis | B11, B12 | ◐ Teams outbox + `TeamsSyncWorkflow`; dedup in intake |
+| R12 | **Backpressure on intake** | Both (overload protection) | NATS JetStream `max_ack_pending` and consumer rate limits; alert storms collapse in the correlation window; the poller page size adapts to lag | B12 | ◐ durable consumers, bounded Comms/context passes |
+| R13 | **Kill switches / feature flags** | Netflix dynamic configuration (Archaius) | **OpenFeature + flagd** (Apache 2.0): per-agent enable, per-tier autonomy, Laya per decision, chaos on/off; changed live from the MI Cockpit Governance page | B19a | ◐ live settings in Admin (agents, workflow steps, scale); flagd planned |
+| R14 | **SLOs and error budgets for the MI platform itself** | SRE practice (both) | SLOs: P1 pickup ≤ 15 s (99%); approval card delivered ≤ 5 s (99%); comms on time (99%); MI Cockpit event lag ≤ 1 s (99%). Burn-rate alerts go to a **separate** channel | B19 | ○ |
+| R15 | **Self-monitoring and dead man's switch** | Common | `PlatformWatchdogWorkflow` checks every component each minute. If the platform can't run its own checks, an external cron on the host posts "MI platform degraded" straight to Teams via the Workflows webhook | B19a | ◐ `HealthCheckWorkflow` + banner + Teams alert; pollers self-heal every 5 min |
+| R16 | **Blast-radius isolation (cells)** | Both | One workflow, Redis namespace, budget and SSE stream per incident; a failing incident can't starve others (file 07, A5) | already | ✅ workflow per MI |
+| R17 | **Incident roles and tasks** | Netflix Dispatch (archived; design reference only) | Commander/Scribe/Comms roles, task tracking and reminders mirrored in our agent roles and Temporal timers | already | ✅ Commander/Scribe/Comms roles, owner |
 
 ---
 

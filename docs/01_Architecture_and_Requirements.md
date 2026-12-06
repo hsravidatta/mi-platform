@@ -2,10 +2,44 @@
 
 | | |
 |---|---|
-| Version | **0.6** (models incl. Laya (file 10), resilience patterns (file 11), Entra ID + local sign-in, single-host deployment; earlier: Summary/RCA agents (08), final architecture (09), multi-incident and A2A (07), API reference (06)) |
+| Version | **0.9 — as built, 6 Dec 2026** (status of every requirement in §13; what changed while building in "Changes in v0.9"). Earlier: **0.6** (models incl. Laya (file 10), resilience patterns (file 11), Entra ID + local sign-in, single-host deployment; earlier: Summary/RCA agents (08), final architecture (09), multi-incident and A2A (07), API reference (06)) |
 | Date | December 2026 |
 | Purpose | Blueprint for generating the code and application of an AI-agent-led Major Incident Management prototype for an executive leadership (ELT) demo |
-| Blueprint set | `00_README_Blueprint.md` · **`01_Architecture_and_Requirements.md` (this file)** · `02_Technical_Flow.md` · `03_Synthetic_Data_Lab_and_Knowledge.md` · `04_Build_Sequence_and_Installation.md` · `05_MI_Cockpit_Spec.md` · `06_Integration_API_Reference.md` · `07_Multi_Incident_and_A2A.md` · `08_Summary_and_RCA_Agents.md` · `09_Final_Architecture.md` · `10_Models_and_AI_Stack.md` · `11_Resilience_Patterns.md` |
+| Blueprint set | `00_README_Blueprint.md` · **`01_Architecture_and_Requirements.md` (this file)** · `02_Technical_Flow.md` · `03_Synthetic_Data_Lab_and_Knowledge.md` · `04_Build_Sequence_and_Installation.md` · `05_MI_Cockpit_Spec.md` · `06_Integration_API_Reference.md` · `07_Multi_Incident_and_A2A.md` · `08_Summary_and_RCA_Agents.md` · `09_Final_Architecture.md` · `10_Models_and_AI_Stack.md` · `11_Resilience_Patterns.md` · `12_Configuration_Guide.md` · `13_Technology_Stack.md` · `14_Teams_Integrations_Agents_Workflow.md` · `15_Enterprise_Scale_and_UX.md` |
+
+### Changes in v0.9 (as built, December 2026)
+What the build delivered, and where it deliberately differs from this blueprint. Section 13 now carries a **Status**
+column for every requirement (✅ built · ◐ built differently or in part · ○ planned).
+
+- **Simpler identity, same outcome.** Sign-in is **Microsoft Entra ID (OIDC + PKCE) directly** or local accounts; no
+  Keycloak. People, roles (MIM manager, LOB on-call lead, application engineer, Windows/Linux engineer, executive
+  viewer) and the Entra group/app-role mapping are managed in **Admin**. Agents authenticate with a per-agent key.
+- **Governed tool API instead of the MCP gateway + OPA.** Agents call platform tools through one API with a per-agent
+  allow-list, executor-only write tools and a ledger of every call (`mi_tool_call`). ContextForge and OPA stay the target.
+- **Everything configurable in the UI.** Admin → Integrations (configuration, test and health per product, with
+  **aliases** such as "DSNow"/"IRIS" shown everywhere instead of the product name), Access, Agent registry, AI models,
+  AI usage, Performance & scale, Network (proxy/CA), General & branding (**white-label logos** for dark and light mode).
+  Secrets are encrypted in Postgres; `.env` gives first-run defaults only.
+- **Reduced integration set** (all through APIs): ServiceNow **Major Incident, Change, Problem, ITOM (CMDB, Event
+  Management) and AIOps**, **OpsRamp**, **Dynatrace**, **Splunk**, **AppDynamics**, **Microsoft Teams**.
+  SolarWinds, CloudWatch and Azure Monitor reach the platform through Dynatrace and OpsRamp, so they have no connector.
+- **Teams per MI.** ServiceNow creates one **war-room channel per MI with a scheduled meeting invite** (no separate
+  bridge, no "meet now"); the MIM manager pastes the **executive channel** link. Posting and reading use each MIM
+  manager's own delegated Microsoft Graph token (outbox + `TeamsSyncWorkflow`); webhooks are the fallback.
+- **New agents:** **Context agent** (CMDB impact incl. sibling dependencies, changes in a 72 h window with suspicious
+  ones flagged, problems, ITOM/OpsRamp/Dynatrace/AppDynamics/Splunk signals, history and KB) and **Comms agent**
+  (initial notification at 15 min, then every 30 min or at milestones, whichever first; owner approves or edits;
+  manual "Post update now"; final update). Agents live in an **agent registry**; the MI workflow is a **versioned
+  definition** edited in the Workflow editor.
+- **Ownership.** MIs have an owner (Take / Assign / Release); acting on an unowned MI (declare, approve, resolve, post an
+  update) makes you its owner. Views: All active, My MIs, Unassigned, Needs a decision, Watched P2s, Child incidents,
+  Resolved.
+- **Enterprise scale and usability** (file 15): hundreds of running MIs, 50+ person war rooms, sortable server-side
+  lists, stage × priority dashboard grid, focus mode, role-based welcome and help on every page.
+- **AI usage metering:** requests, input/output tokens, latency and cost per model call, by MI, agent and model; users
+  see their own MIs, admins everything. A LiteLLM emulator ships for the demo.
+- **Not built yet:** Outlook mailbox, OpenBao, OTel/Grafana/Langfuse, Laya and local models, long-term memory in
+  pgvector, eval harness, Copilot Studio, S2 (Internet) scenario. They remain the target in files 09–11.
 
 ### Changes in v0.3
 - **Naming:** the UI is the **MI Cockpit**.
@@ -365,16 +399,16 @@ python -m synth reset --keep-history                    # wipe live demo records
 | Integration | Production mechanism (needs admin/licence) | Prototype trigger | Where it shows in the Cockpit |
 |---|---|---|---|
 | OpsRamp → MI | OpsRamp webhook / integration | **Real lab alerts** (Prometheus → Alertmanager → `am-bridge` → OpsRamp create-alert API) after `labctl break …`; plus **"Fire alert"** (calls the same API); the MI platform **pulls** `alerts/search` | Alert stream, War Room |
-| Outlook inbound | Graph mail subscription on the shared MIM mailbox | **"Inject email"** (template picker), **drag-and-drop `.eml`**, or drop a file into `./inbox-drop/` | Mail tab, timeline |
+| Outlook inbound *(not built yet)* | Graph mail subscription on the shared MIM mailbox | **"Inject email"** (template picker), **drag-and-drop `.eml`**, or drop a file into `./inbox-drop/` | Mail tab, timeline |
 | Outlook outbound | Graph `sendMail` | Mock outbox (always). **Optional** real send through your own Power Automate flow (webhook trigger → Outlook "Send an email (V2)") | Outbox |
-| Teams channel and meeting creation | Graph with admin consent | **Manual**: create `#mim-war-room` once, paste URLs into OpenBao | Integration status page |
-| Teams posts | Bot | **Workflows webhook** (automatic) | Teams mirror |
+| Teams channel and meeting creation | Graph with admin consent | **As built:** ServiceNow creates the war-room channel and its **scheduled meeting** per MI (fields `u_teams_warroom_url`, `u_teams_meeting_url`); the MIM manager pastes the exec channel link (or a default in Admin) | MI → Teams channels |
+| Teams posts | Bot | **As built:** delegated Graph `ChannelMessage.Send` with the MIM manager's token (outbox); Workflows webhook as fallback | Teams mirror |
 | Teams inbound | Bot | **Outgoing webhook** @mentions (automatic via tunnel) | Teams mirror |
 | Paging / on-call acknowledgement | PagerDuty, ServiceNow On-Call notifications | **"Simulate acknowledge"** button per engaged engineer, or `@MIM-Agent ack` in Teams | LOB lanes |
 | Remediation execution | Ansible Automation Platform / SSM on real servers | **Real runbooks on local lab services** (ansible-runner → lab ops APIs); the outcome is real | Action card result + lab health + live runbook output |
 | Teams conversation (Copilot) | Teams bot with Graph | Optional Copilot Studio agent → A2A → `mi-a2a` (section 4.2) | Teams mirror |
 | ServiceNow | Corporate instance | **Automatic** (real PDI); plus a **manual** path: a human creates or promotes an MI in PDI | Native ServiceNow + Cockpit |
-| Bridge call | Teams meeting via Graph | Manual: presenter pastes a meeting link into the Cockpit; agent includes it in posts | Header |
+| Bridge call | Teams meeting via Graph | **As built: no separate bridge.** The war-room channel's scheduled meeting is the bridge; the platform detects the invite in the channel | MI → Teams channels |
 
 Every manual trigger goes through the **same intake path** (NATS → intake-router → Temporal) as a real integration would. The only thing that changes in 2027 is the source.
 
@@ -410,11 +444,12 @@ Every manual trigger goes through the **same intake path** (NATS → intake-rout
 ## 9. Agent design
 
 ### 9.1 Agent roster
-| Agent | Keycloak client / gateway virtual server | Responsibilities | Allowed tools (via ContextForge + OPA) |
+| Agent | Keycloak client / gateway virtual server *(as built: agent key + allow-list in the agent registry)* | Responsibilities | Allowed tools (via ContextForge + OPA; as built: governed tool API) |
 |---|---|---|---|
 | **MIM Commander** (SPOC) | `agent-commander` | Correlate, qualify, propose MI, mobilise, run the incident, handle human commands | M1 read + `add_work_note`, `propose_major_incident`, `resolve_incident`(T2); M4 war-room; M5 |
 | ERP / Security / Network / Cloud agents | `agent-erp` / `agent-sec` / `agent-net` / `agent-cloud` | LOB diagnostics, hypotheses, proposed actions | M1 read, M2, M5 read, M6 `dry_run_action` only |
-| Comms agent | `agent-comms` | War-room, stakeholder and exec drafts; need-to-know enforcement | M3 `send_mail`(T2), M4 all, M1 `add_work_note` |
+| **Context agent** *(v0.9, built)* | `agent-context` | One **context pack** per MI: CMDB impact (incl. sibling dependencies), changes (72 h, suspicious flagged), problems, ITOM/OpsRamp/Dynatrace/AppDynamics/Splunk signals, history and KB; refreshed every 10 min | read-only: ServiceNow tables, observability APIs |
+| Comms agent *(built v0.9: cadence 15 min, then 30 min or milestone; owner approval)* | `agent-comms` | War-room, stakeholder and exec drafts; need-to-know enforcement | M3 `send_mail`(T2), M4 all, M1 `add_work_note` |
 | **Summary agent** *(v0.5)* | `agent-summary` | Maintains the versioned **Major Incident Summary** (exec / full / handover variants). It's the single source of facts that Comms uses (file 08) | M1 read + `add_work_note`, `attach_file`; M5 read; incident state via MI API |
 | **RCA agent** *(v0.5)* | `agent-rca` | Evidence-based **root cause analysis** after resolution: timeline reconstruction, causal chain, 5-whys, contributing factors, recurrence check, CAPA; writes the problem record for human sign-off (file 08) | M1 read + `update_problem`, `create_problem_task`; M2 read (metric/log windows); M5 read + `propose_memory` |
 | Scribe / PIR agent | `agent-scribe` | Keeps the timeline; assembles the PIR from the **approved RCA**, impact, comms review, what went well or badly; memory proposals | M1 read/write problem, M5 `propose_memory` |
@@ -528,53 +563,65 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 ## 13. Requirements
 
 ### 13.1 Functional requirements
-| ID | Requirement | Priority |
-|---|---|---|
-| FR-01 | Seed synthetic ITSM data into the **ServiceNow PDI** (idempotent) and into the mock (same schema) | Must |
-| FR-02 | Activate and use the PDI **MIM plugin**: propose/accept/reject via `major_incident_state` | Must |
-| FR-03 | `servicenow-mcp` server with curated, tiered tools; registered in ContextForge | Must |
-| FR-04 | `ITSMSyncWorkflow` polls PDI changes into NATS (push webhook optional) | Must |
-| FR-05 | Lab monitoring → OpsRamp-format alerts, plus scenario noise and manual alert triggers (UI, JSON upload, API) | Must |
-| FR-06 | Mock mailbox with manual inject and `.eml` drop; optional real send via Power Automate | Must / Could |
-| FR-07 | NATS JetStream intake with dedup and signal-with-start to Temporal | Must |
-| FR-08 | Correlation → MI proposal with evidence and impacted services (from PDI CMDB) | Must |
-| FR-09 | Parallel LOB agents; hypotheses, evidence, proposed actions | Must |
-| FR-10 | Similar-incident and memory recall shown with provenance | Must |
-| FR-11 | Tiered approvals via Cockpit, Teams and ServiceNow; durable SLA escalation | Must |
-| FR-12 | OPA authorisation on every MCP tool call; denials visible in the Cockpit | Must |
-| FR-13 | Deterministic executor; re-validation; emergency CHG in PDI for Tier 3 | Must |
-| FR-14 | Comms cadence (war-room auto; stakeholder/exec approval); Presidio PII scrub | Must |
-| FR-15 | Teams Workflows posting and outgoing-webhook commands; simulated mirror | Must |
-| FR-16 | Human override: pause/resume/takeover/handback | Must |
-| FR-17 | PIR draft, problem record in PDI, action-item tracking (weeks) | Must |
-| FR-18 | Short-term memory in Redis; long-term episodic/semantic/procedural in Postgres/pgvector | Must |
-| FR-19 | Memory review queue and nightly consolidation | Should |
-| FR-20 | Use the existing LiteLLM server through its OpenAI-compatible API; per-agent virtual keys; live/record/replay in `llm_client` | Must |
-| FR-21 | Keycloak login for the Cockpit with role-based views; agent identities as clients | Should |
-| FR-22 | OpenBao for all secrets | Should |
-| FR-23 | End-to-end OTel tracing; Grafana dashboards; Langfuse traces | Should |
-| FR-24 | Eval harness with regression gate | Should |
-| FR-25 | Chaos control (kill worker; kill NATS consumer; PDI offline → mock failover) | Should |
+| ID | Requirement | Priority | Status (v0.9) |
+|---|---|---|---|
+| FR-01 | Seed synthetic ITSM data into the **ServiceNow PDI** (idempotent) and into the mock (same schema) | Must | ✅ emulator + PDI mode |
+| FR-02 | Activate and use the PDI **MIM plugin**: propose/accept/reject via `major_incident_state` | Must | ✅ proposed/accepted sweep |
+| FR-03 | `servicenow-mcp` server with curated, tiered tools; registered in ContextForge | Must | ◐ governed tool API, not MCP |
+| FR-04 | `ITSMSyncWorkflow` polls PDI changes into NATS (push webhook optional) | Must | ✅ 5 s watermark + 1 min sweep |
+| FR-05 | Lab monitoring → OpsRamp-format alerts, plus scenario noise and manual alert triggers (UI, JSON upload, API) | Must | ◐ lab monitor → OpsRamp; demo scenarios |
+| FR-06 | Mock mailbox with manual inject and `.eml` drop; optional real send via Power Automate | Must / Could | ○ |
+| FR-07 | NATS JetStream intake with dedup and signal-with-start to Temporal | Must | ✅ |
+| FR-08 | Correlation → MI proposal with evidence and impacted services (from PDI CMDB) | Must | ✅ Commander + Context agent |
+| FR-09 | Parallel LOB agents; hypotheses, evidence, proposed actions | Must | ✅ 4 A2A agents |
+| FR-10 | Similar-incident and memory recall shown with provenance | Must | ◐ similar incidents + KB; memory store planned |
+| FR-11 | Tiered approvals via Cockpit, Teams and ServiceNow; durable SLA escalation | Must | ✅ Cockpit, Teams, ServiceNow; escalation ladder |
+| FR-12 | OPA authorisation on every MCP tool call; denials visible in the Cockpit | Must | ◐ allow-list + ledger; OPA planned |
+| FR-13 | Deterministic executor; re-validation; emergency CHG in PDI for Tier 3 | Must | ✅ |
+| FR-14 | Comms cadence (war-room auto; stakeholder/exec approval); Presidio PII scrub | Must | ◐ Comms agent built; Presidio planned |
+| FR-15 | Teams Workflows posting and outgoing-webhook commands; simulated mirror | Must | ✅ Graph (delegated) + webhook fallback |
+| FR-16 | Human override: pause/resume/takeover/handback | Must | ◐ pause/resume, manual resolve |
+| FR-17 | PIR draft, problem record in PDI, action-item tracking (weeks) | Must | ◐ RCA + problem; action tracking planned |
+| FR-18 | Short-term memory in Redis; long-term episodic/semantic/procedural in Postgres/pgvector | Must | ◐ short-term only |
+| FR-19 | Memory review queue and nightly consolidation | Should | ○ |
+| FR-20 | Use the existing LiteLLM server through its OpenAI-compatible API; per-agent virtual keys; live/record/replay in `llm_client` | Must | ✅ + usage metering; virtual keys planned |
+| FR-21 | Keycloak login for the Cockpit with role-based views; agent identities as clients | Should | ◐ Entra/local direct, roles in Admin |
+| FR-22 | OpenBao for all secrets | Should | ◐ Fernet-encrypted settings in Postgres |
+| FR-23 | End-to-end OTel tracing; Grafana dashboards; Langfuse traces | Should | ◐ health checks, API/tool/AI ledgers; OTel planned |
+| FR-24 | Eval harness with regression gate | Should | ○ unit tests only |
+| FR-25 | Chaos control (kill worker; kill NATS consumer; PDI offline → mock failover) | Should | ◐ kill worker; self-healing pollers |
 | FR-26 | `ITSM_ADAPTER=pdi|mock` switch without code changes | Must |
 | FR-27 | Lab services for Email, Internet, ERP with `labctl break|fix|status` fault injection | Must |
-| FR-28 | Knowledge repository (Markdown) indexed into pgvector and mirrored to PDI `kb_knowledge` | Must |
-| FR-29 | Runbook agent runs read-only diagnostic steps and proposes remediation runbooks; executor runs approved runbooks and verifies recovery | Must |
-| FR-30 | `mi-a2a` A2A server exposing status/summary/ask/approve skills | Should |
-| FR-31 | Copilot Studio agent connected over A2A (if licence and policy allow) | Could |
-| FR-32 | Sync and manage **multiple concurrent P1/P2** incidents; P2 watch mode with MI-upgrade proposal | Must |
-| FR-33 | Incident Coordinator: link children, propose merges, detect major events | Must |
-| FR-34 | All event sources ingested by **API** (pull with watermark, or push); emulators implement real vendor endpoints (file 06) | Must |
-| FR-35 | SAP S/4HANA, SAP Basis, SAP Integration Suite and Salesforce emulators; real Salesforce Trust API call | Must |
-| FR-37 | **Summary agent**: versioned Major Incident Summary (exec/full/handover), refreshed on stage change, cadence and demand; stored in Postgres and attached to the PDI incident | Must |
-| FR-38 | Comms agent drafts only from the latest approved summary facts | Must |
-| FR-39 | **RCA agent**: preliminary and final RCA with evidence timeline, causal chain, 5-whys, fishbone factors, recurrence check, CAPA with owners and due dates; written to the PDI problem + problem tasks after human approval | Must |
-| FR-40 | RCA quality is scored by evals against scenario ground truth (trigger, root cause, contributing factors) | Should |
-| FR-41 | MI Cockpit sign-in with **Microsoft Entra ID** (via Keycloak broker) and **local accounts** as alternative/break-glass | Must |
-| FR-42 | Local **Laya** decision service for D1–D9 with calibration, thresholds, escalation ladder and shadow mode; weights git-pulled at pinned revisions | Should |
-| FR-43 | Model aliases (`mi-decide`, `mi-fast`, `mi-reasoning`, `mi-deep`, `mi-embed`, `mi-rerank`) resolved by config only | Must |
-| FR-44 | Resilience patterns R1–R17 and chaos experiments CX1–CX10 (file 11) | Must |
-| FR-45 | Whole prototype deployable on one Linux host (Compose profiles) | Must |
-| FR-36 | A2A with API-key auth (no client ID/secret), approval step-up code, admin-free A2A showcase (`sap-basis-agent`) | Should |
+| FR-28 | Knowledge repository (Markdown) indexed into pgvector and mirrored to PDI `kb_knowledge` | Must | ◐ Markdown repo; pgvector index planned |
+| FR-29 | Runbook agent runs read-only diagnostic steps and proposes remediation runbooks; executor runs approved runbooks and verifies recovery | Must | ✅ |
+| FR-30 | `mi-a2a` A2A server exposing status/summary/ask/approve skills | Should | ◐ LOB A2A servers; `mi-a2a` planned |
+| FR-31 | Copilot Studio agent connected over A2A (if licence and policy allow) | Could | ○ |
+| FR-32 | Sync and manage **multiple concurrent P1/P2** incidents; P2 watch mode with MI-upgrade proposal | Must | ✅ views, ownership, scale |
+| FR-33 | Incident Coordinator: link children, propose merges, detect major events | Must | ◐ child linking; merges planned |
+| FR-34 | All event sources ingested by **API** (pull with watermark, or push); emulators implement real vendor endpoints (file 06) | Must | ✅ |
+| FR-35 | SAP S/4HANA, SAP Basis, SAP Integration Suite and Salesforce emulators; real Salesforce Trust API call | Must | ✅ |
+| FR-37 | **Summary agent**: versioned Major Incident Summary (exec/full/handover), refreshed on stage change, cadence and demand; stored in Postgres and attached to the PDI incident | Must | ✅ |
+| FR-38 | Comms agent drafts only from the latest approved summary facts | Must | ✅ from summary + context pack |
+| FR-39 | **RCA agent**: preliminary and final RCA with evidence timeline, causal chain, 5-whys, fishbone factors, recurrence check, CAPA with owners and due dates; written to the PDI problem + problem tasks after human approval | Must | ◐ report, 5 whys, CAPA, problem |
+| FR-40 | RCA quality is scored by evals against scenario ground truth (trigger, root cause, contributing factors) | Should | ○ |
+| FR-41 | MI Cockpit sign-in with **Microsoft Entra ID** (via Keycloak broker) and **local accounts** as alternative/break-glass | Must | ✅ (no Keycloak broker) |
+| FR-42 | Local **Laya** decision service for D1–D9 with calibration, thresholds, escalation ladder and shadow mode; weights git-pulled at pinned revisions | Should | ○ |
+| FR-43 | Model aliases (`mi-decide`, `mi-fast`, `mi-reasoning`, `mi-deep`, `mi-embed`, `mi-rerank`) resolved by config only | Must | ◐ `mi-fast`, `mi-reasoning` |
+| FR-44 | Resilience patterns R1–R17 and chaos experiments CX1–CX10 (file 11) | Must | ◐ see file 11 status |
+| FR-45 | Whole prototype deployable on one Linux host (Compose profiles) | Must | ✅ |
+| FR-36 | A2A with API-key auth (no client ID/secret), approval step-up code, admin-free A2A showcase (`sap-basis-agent`) | Should | ✅ |
+| FR-46 | Admin: per-integration configuration, connection test with step diagnostics, automatic health checks and alerts; integration **aliases** used on every screen and message | Must | ✅ |
+| FR-47 | MI **ownership** (take, assign, release, auto-own on action) and views All / Mine / Unassigned / Decision / Watch / Children / Resolved, server-side search, filters, paging and sorting | Must | ✅ |
+| FR-48 | **Context agent**: per-MI context pack (impact, changes, problems, alerts, logs, history) used by triage, LOB agents, comms and RCA | Must | ✅ |
+| FR-49 | **Comms agent**: initial update at 15 min, then every 30 min or milestone; owner approves/edits; manual push to war-room and exec channels; final update | Must | ✅ |
+| FR-50 | Teams war-room channel + scheduled meeting created by ServiceNow per MI; exec channel pasted by the MIM manager | Must | ✅ |
+| FR-51 | **Agent registry** (A2A discovery, keys, allow-lists) and versioned **workflow definition** editor | Should | ✅ |
+| FR-52 | **White-labelling**: product name and logos (dark and light) | Should | ✅ |
+| FR-53 | Profile: photo from Microsoft 365 or upload, theme (dark/light/system) | Should | ✅ |
+| FR-54 | **AI usage metering**: requests, input/output tokens, latency, cost by MI, agent, model, day; user and admin views | Must | ✅ |
+| FR-55 | Enterprise scale: 500 running MIs, 50+ person war rooms, live controls in Admin → Performance & scale | Must | ✅ (file 15) |
+| FR-56 | Usability: role-based welcome, help on every page, focus mode, keyboard shortcuts | Should | ✅ |
+| FR-57 | Horizontal scale-out across hosts (Temporal cluster, Postgres HA, NATS cluster, Kubernetes) | Could | ○ (file 15 §scale-out) |
 
 ### 13.2 Non-functional requirements
 | ID | Requirement |

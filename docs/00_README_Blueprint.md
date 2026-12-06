@@ -1,8 +1,17 @@
 # 00 · AI-Led Major Incident Management Prototype: Blueprint Index
 
-**Version 0.8 · December 2026** · the code that implements it lives in this repository (`mi-platform`) and four LOB agent repositories (`mi-agent-erp`, `-network`, `-security`, `-cloud`)
+**Version 0.9 · 6 December 2026** · the code that implements it lives in this repository (`mi-platform`) and four LOB agent repositories (`mi-agent-erp`, `-network`, `-security`, `-cloud`)
 
 This set of documents is a **blueprint for generating the code and the application** of an AI-agent-led Major Incident Management (MIM) prototype. The AI agents act as the single IT MIM SPOC across the ERP, Security, Network and Cloud teams. The audience for the finished prototype is the executive leadership team (ELT), as a live demo and walkthrough.
+
+## Where the blueprint and the build stand (v0.9)
+Every plan document now opens with an **"As built (v0.9)"** section (or a status column) that says what the code
+does today, where it deliberately differs from the plan, and what is still the target:
+`01` §13 (status of every requirement, plus FR-46…57 added while building) · `02` §0 (the flow as built) ·
+`03` §0 (lab, scenarios, data, knowledge) · `04` §0 (install, services, status of build steps B00–B26) ·
+`06` §0 (the integrations actually used and their endpoints) · `07` §0 (intake, ownership, views, A2A) ·
+`08` (Summary, Comms, Context and RCA agents) · `09` §0 (consolidated architecture) · `10` §0 (models, AI usage) ·
+`11` §1 (status of each resilience pattern) · `13` (technology, as built vs target) · `14`, `15` (built features).
 
 ## Files
 | File | What it answers | Main readers |
@@ -63,15 +72,16 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D35 | **White-labelling**: product name and dark/light logos | 14 §5 |
 | D8 | Separation of duties: no LLM agent executes changes; a deterministic **executor** runs approved runbooks after an OPA check and re-validation | 01 §9, 03 §7.7 |
 
-## As built (v0.7) vs blueprint
+## As built (v0.9) vs blueprint
 | Area | Running today | Still blueprint (target) |
 |---|---|---|
-| Scenarios | S3 SAP + Salesforce (self-healing, end to end); S1 Email (human-led, war room, *Mark resolved*); S1+S3 together | Email and Internet labs with self-healing runbooks (S2) |
-| Agents | Commander, Runbook, Summary, Scribe, RCA, Executor + 4 LOB agents over A2A in their own repos | Comms agent, chat responder, memory consolidation, Laya decisions |
-| Cockpit | Dashboard, MI workspaces, war room, approvals, landscape (55 systems), agents, history, RCA reports, governance | Runbook-runs, knowledge viewer, insights, memory review, durable-jobs pages |
-| Identity | Local accounts + Entra ID (OIDC) with role mapping; 10 demo users across 5 roles; managed in Admin | Keycloak broker, TOTP, OpenBao |
-| Operations | Admin pages (connections + tests, health, SSO, users, roles, network, audit); automatic health checks | Grafana dashboards, paging integration |
-| Platform | FastAPI, Temporal, LangGraph, NATS, Postgres, Redis, nginx TLS, Compose | OPA, MCP gateway, OTel stack, Langfuse, chaos tooling |
+| Scenarios | S3 SAP + Salesforce (self-healing, end to end); S1 Email (human-led, war room, *Mark resolved*); S1+S3 together; load test (200 MIs) | Email and Internet labs with self-healing runbooks (S2) |
+| Agents | MI intake, **Context**, Commander, Runbook, Summary, **Comms**, Scribe, RCA, Executor + 4 LOB agents over A2A in their own repos; agent registry; workflow editor | Chat responder, PIR agent, memory consolidation, Laya decisions |
+| Integrations | ServiceNow (MIM, Change, Problem, ITOM/AIOps), OpsRamp, Dynatrace, AppDynamics, Splunk, Microsoft Teams (Graph, delegated), Entra ID, LiteLLM — each with config, test, health and alias | Outlook mailbox, Copilot Studio |
+| Cockpit | Dashboard (stage × priority grid), Incidents views with ownership and sorting, MI workspace (focus mode, context, updates, AI usage), war room for 50+, approvals, landscape, agents, workflow, history, RCA reports, governance, My AI usage; role welcome and help | Runbook-runs, knowledge viewer, insights, memory review pages |
+| Identity | Local accounts + Entra ID (OIDC + PKCE) with role mapping; 10 demo users across 5 roles; managed in Admin | Keycloak broker, TOTP, OpenBao |
+| Operations | Admin: integrations, health, SSO, users, roles, agents, AI models, **AI usage**, **performance & scale**, network, branding, audit; automatic health checks | Grafana dashboards, paging integration |
+| Platform | FastAPI (multi-process), Temporal, LangGraph, NATS, Postgres (pooled), Redis, nginx TLS, Compose | OPA, MCP gateway, OTel stack, Langfuse, chaos tooling, multi-host (Kubernetes) |
 
 ## How to generate the application with a coding agent
 1. Put these six files in `docs/` of an empty repository and give the coding agent access to the repo.
@@ -87,6 +97,6 @@ This set of documents is a **blueprint for generating the code and the applicati
 |---|---|
 | — | SAP S/4HANA, SAP Basis, SAP Integration Suite, Salesforce org (emulators with real API paths) |
 | ServiceNow PDI (records, MIM Workbench, KB) | Company, people, history, documents (fictional) |
-| Teams channel posts and @mention commands | OpsRamp source (alerts are OpsRamp-format, generated by real lab monitoring) |
+| Teams channel posts (delegated Graph) and @mention commands | OpsRamp source (alerts are OpsRamp-format, generated by real lab monitoring) |
 | Lab services, their faults, metrics, logs and runbook fixes | Outlook mailbox (mock; optional real send via your Power Automate) |
 | Temporal durability, OPA decisions, memory, traces | Paging/on-call acknowledgements |

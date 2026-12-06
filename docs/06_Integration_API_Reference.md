@@ -2,11 +2,45 @@
 
 | | |
 |---|---|
-| Version | 0.4 · December 2026 |
+| Version | 0.9 · 6 December 2026 (§0 = as built: the integrations the platform actually uses, their endpoints and where they are configured) · 0.4 |
 | Purpose | Every external system the MI platform talks to, with the **real product API endpoints and auth**, what the prototype calls today (real system or an emulator that implements the **same paths and payloads**), and the env vars to switch to the real tenant. **No CSV or flat-file ingestion anywhere**: events arrive by **API pull** (polling) or **API push** (webhooks). |
 | Read with | `01` (components), `02` (flow), `03` (lab and scenarios), `07` (multi-incident and A2A) |
 
 > **Verify before production.** Endpoint paths below come from vendor documentation at the time of writing. API versions (e.g. Salesforce `vXX.X`), tenant hostnames and SAP function modules must be confirmed with each platform owner when you connect to real tenants in 2027.
+
+---
+
+## 0. As built (v0.9)
+
+**The integration set was reduced** to the systems an enterprise MI process actually needs; other monitoring sources
+(SolarWinds, AWS CloudWatch, Azure Monitor) feed **Dynatrace** and **OpsRamp**, so they need no connector. Every
+integration is configured, tested and health-checked in **Admin → Integrations** (one tab per product, Configuration +
+Test & health), can carry an **alias** (e.g. ServiceNow → "DSNow" or "IRIS") that is used on every screen and message,
+and is logged call by call (`mi_api_call`). Emulators implement the same paths, so going live is a base URL and
+credentials in Admin.
+
+| Integration (Admin tab) | Real API used by the platform | Auth | Used by | Emulator |
+|---|---|---|---|---|
+| **ServiceNow — Major Incident** | Table API `incident` (watermark on `sys_updated_on`, MIM `major_incident_state` proposed/accepted sweep), work notes, resolve with close code from `sys_choice`, fields `u_teams_warroom_url`, `u_teams_meeting_url` | Basic (integration user) | intake, Commander, Comms, resolve | `mock-servicenow` :8100 (autocreates war-room + meeting) |
+| **ServiceNow — Change** | `change_request` (72 h window), Change API `POST /api/sn_chg_rest/change/emergency` for Tier 3 | same | Context agent, executor | same |
+| **ServiceNow — Problem** | `problem` (`stateNOT IN106,107` = open), RCA problem record | same | Context agent, RCA agent | same |
+| **ServiceNow — ITOM / AIOps** | `cmdb_ci*`, `cmdb_rel_ci` (impact walk incl. sibling dependencies), Event Management `em_alert`, `kb_knowledge` | same | Context agent, Commander | same (`em_alert` derived from OpsRamp alerts) |
+| **OpsRamp** | `POST {base}/tenancy/auth/oauth/token` (client credentials), `GET /api/v2/tenants/{t}/alerts/search` every 5 s, `POST /api/v2/tenants/{t}/alert` | OAuth 2.0 | `OpsRampPollWorkflow`, lab monitor | `mock-opsramp` :8200 |
+| **Dynatrace** | Environment API v2 `GET /api/v2/problems`, `GET /api/v2/entities` | `Api-Token` | Context, ERP/Network/Cloud agents, Landscape | `mock-observability` :8700`/dynatrace` |
+| **AppDynamics** | `POST /controller/api/oauth/access_token` (client `name@account`), `GET /controller/rest/applications/{app}/problems/healthrule-violations` | OAuth client credentials | Context, ERP/Cloud agents | :8700`/appd` |
+| **Splunk** | `POST /services/search/jobs` (`exec_mode=oneshot`, `output_mode=json`) on port 8089 | Bearer token | Context, ERP/Security agents | :8700`/splunk` |
+| **Microsoft Teams** (Graph, delegated) | `GET /me`, `/me/joinedTeams`, `/teams/{id}/channels`, `POST /teams/{id}/channels/{id}/messages`, `GET …/messages`, `/me/onlineMeetings?$filter=…`, `…/transcripts/{id}/content`, `/me/photo/$value` | Each MIM manager's own token (OAuth code + PKCE; refresh token encrypted) | Comms posts (outbox + `TeamsSyncWorkflow`), war-room reading, transcripts, profile photo | `mock-graph` :8600 |
+| Teams fallback | Workflows webhook (cards out), outgoing webhook with HMAC (`@MI` commands in) | signed URL / HMAC | when no delegated token | — |
+| **AI models (LiteLLM)** | `POST /v1/chat/completions`, `GET /v1/models` | Bearer key (optional) | all agents; usage metered (`mi_llm_call`) | `mock-litellm` :8800 |
+| **Microsoft Entra ID** (Access → Sign-in) | OIDC authorization code + PKCE, `login.microsoftonline.com/{tenant}/v2.0` | app registration | Cockpit sign-in, role mapping | `mock-graph` sign-in |
+| **A2A** (Agent registry) | `GET /.well-known/agent-card.json`, JSON-RPC `message/send` | `X-API-Key` | Commander → LOB agents | real (our agents) |
+| Lab (Demo lab, not an integration) | SAP OData `API_SALES_ORDER_SRV`, Basis, Salesforce REST, CPI `MessageProcessingLogs`, Salesforce Trust API | — | S3 diagnostics and runbook | `lab-sap` :8300, `lab-sfdc` :8400 |
+
+**Platform APIs as built:** `/api/mis` (views, search, sort, paging), `/api/mi/{inc}` (+ `/owner`, `/resolve`,
+`/retry-resolve`, `/comms*`, `/context*`, `/warroom*`, `/ai-usage`), `/api/approvals`, `/api/dashboard`, `/api/badges`,
+`/api/me/ai-usage`, `/api/admin/*` (settings, tests, health, users, roles, agents, workflow, AI usage, scale), `/stream`
+(SSE), `/tools/{tool}` (governed tool API for agents, `X-Agent-Key`), `/teams/outgoing`, `/reports/{inc}`.
+**Not built:** Outlook mail (§3.7), `mi-a2a` server for Copilot Studio (§3.8), MCP gateway, push webhooks.
 
 ---
 
@@ -126,8 +160,8 @@ OpsRampPollWorkflow (Temporal, every 15 s, watermark = last alert updatedTime)
 |---|---|---|
 | Post card to channel | `POST {Workflows webhook URL}` with Adaptive Card envelope | `POST https://graph.microsoft.com/v1.0/teams/{team-id}/channels/{channel-id}/messages` (or a bot) |
 | Receive @mentions | Outgoing webhook → `POST {PUBLIC_BASE_URL}/teams/outgoing` (HMAC) | Bot Framework / M365 Agents SDK messaging endpoint |
-| Create war-room channel | manual | `POST /v1.0/teams/{team-id}/channels` |
-| Bridge meeting | manual link | `POST /v1.0/me/onlineMeetings` (or for a service account) |
+| Create war-room channel | **as built:** ServiceNow creates it per MI | `POST /v1.0/teams/{team-id}/channels` |
+| Bridge meeting | **as built:** the war-room channel's scheduled meeting (no separate bridge) | `POST /v1.0/me/onlineMeetings` (or for a service account) |
 | Read channel conversation | outgoing webhook (@mentions only) / optional Power Automate | `POST /v1.0/subscriptions` on `/teams/{team-id}/channels/{channel-id}/messages` (change notifications) |
 
 ### 3.7 Outlook mail (Graph-shaped emulator)

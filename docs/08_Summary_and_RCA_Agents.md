@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 0.5 · December 2026 |
+| Version | 0.9 · 6 December 2026 (as-built notes below) · 0.5 |
 | Read with | `01` §9 (agent roster), `02` (A11b, A19), `05` §4.14–4.15 (UI), `06` §3.1 (ServiceNow writes) |
 
 How the work splits between the agents that "write things":
@@ -18,13 +18,31 @@ How the work splits between the agents that "write things":
 
 ---
 
-> **As built (v0.7):** the Summary agent (`mi/agents/summary.py`) writes a new version at declaration and at every
-> stage change, includes war-room decisions and customer-impact notes captured by the Scribe, and posts to Teams
-> and ServiceNow. The RCA agent (`mi/agents/rca.py`) runs automatically at resolution: five whys (from the matching
-> known error, otherwise a starter chain for the problem owner), contributing factors (recent changes, SME
-> hypotheses), ruled-out LOBs, what went well / to improve, approvals and waits, war-room contributions, timeline,
-> preventive actions; it raises a ServiceNow problem and links the printable report `/reports/<INC>`. The
-> preliminary → final RCA review flow below remains the target.
+> **As built (v0.9).**
+>
+> **Summary agent** (`mi/agents/summary.py`): new version at declaration and every stage change; war-room decisions and
+> customer-impact notes from the Scribe; it is now the **fact base** for the Comms agent and no longer posts by itself.
+>
+> **Comms agent** (`mi/agents/comms.py`, `CommsWorkflow` every 20 s): drafts the **initial notification** (due 15 min
+> after declaration), then an update **every 30 min or at a milestone, whichever comes first** (cause identified,
+> fix approved, fix applied, service recovering), and a **final update** at resolution. Each draft has a war-room text
+> and an exec text (exec text optionally reworded by the model; numbers, names and times kept). The **MI owner**
+> approves, edits or regenerates it; an edited draft is marked *stale* when a milestone happens instead of being
+> overwritten; MIM managers can **Post update now**; an optional auto-post after N minutes. Posted to the war-room
+> channel, the exec channel and the ServiceNow work notes; times in the configured time zone. Cadence is set on the
+> Comms step in the Workflow editor.
+>
+> **Context agent** (`mi/agents/context.py`): the context pack (impact, changes with suspicious ones, problems, alerts,
+> logs, history, KB) used by triage, LOB agents, comms and the RCA's **context section**.
+>
+> **RCA agent** (`mi/agents/rca.py`): runs at resolution — five whys (from the matching known error, otherwise a starter
+> chain), contributing factors (suspicious changes from the context pack, SME hypotheses), ruled-out LOBs, what went
+> well / to improve, approvals and waits, war-room contributions, timeline, preventive actions, root-cause statement from
+> the human resolution note ("what fixed it?"); raises a ServiceNow problem and links the printable report
+> `/reports/<INC>`. Every model call is metered (file 15 §5).
+>
+> Still the target: the preliminary → final RCA review flow, fishbone, problem tasks per CAPA, PIR agent and memory
+> proposals.
 
 ## Part A — Summary agent (`agent-summary`)
 

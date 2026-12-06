@@ -2,12 +2,31 @@
 
 | | |
 |---|---|
-| Version | 0.5 · December 2026 |
+| Version | 0.9 · 6 December 2026 (§0 = the flow as built; §1–§5 = the blueprint flow, still the target) |
 | Read with | `01_Architecture_and_Requirements.md` (components C1–C20, MCP servers M1–M6) |
 
 There are two ways an incident enters the system. Any number of P1/P2 incidents can run at the same time: each gets its own workflow, and the **Incident Coordinator** links related ones (file 07, Part A). **Build Path A first.** It's the simplest end-to-end slice and starts exactly where you asked: a Priority 1 incident in ServiceNow. Path B (event-led) reuses everything from step A5 onwards.
 
 ---
+
+## 0. As built (v0.9): a major incident from ServiceNow to RCA
+
+| # | Component | What happens (as built) |
+|---|---|---|
+| 1 | ServiceNow (alias e.g. "DSNow") | A P1 is raised, or a MIM manager proposes/accepts a major incident in the MIM Workbench. ServiceNow creates the **war-room Teams channel with its scheduled meeting** and writes both links on the incident |
+| 2 | `ITSMSyncWorkflow` (MI intake agent) | Reads incident changes every **5 s** (watermark on `sys_updated_on`) and **sweeps** every minute and at start-up for active P1s and MIs proposed/accepted (query in Admin → Integrations → ServiceNow) → NATS `events.itsm` |
+| 2b | `OpsRampPollWorkflow` | Pulls `alerts/search` every 5 s → NATS `events.alerts`; correlated critical alerts can raise the P1 themselves (Path B) |
+| 3 | Intake router | Dedup, then `MajorIncidentWorkflow(id="mi-<INC>")` — one durable workflow per MI; a P2/P3 on the same CI/service as a running MI is linked as a **child**; other P2s are **watched** |
+| 4 | **Context agent** | Builds the MI's context pack: CMDB impact (with sibling dependencies), changes in 72 h with suspicious ones flagged (ended/started within 48 h, emergency), open problems, ITOM/OpsRamp/Dynatrace/AppDynamics/Splunk signals, similar MIs and KB. Refreshed every 10 min |
+| 5 | MI Commander (triage) | Recommends declaring with evidence from the context pack → approval card in the Cockpit, Teams and ServiceNow |
+| 6 | MIM manager | Approves the declaration (and becomes **owner** if nobody owns the MI) — or accepts it in ServiceNow |
+| 7 | Workflow (declared) | War room opened with the on-call SMEs; **Summary v1**; **Comms agent** drafts the **initial notification** (due at 15 min) |
+| 8 | LOB agents (A2A) + Runbook agent | ERP / Network / Security / Cloud investigate in parallel (context pack attached); the Runbook agent runs read-only diagnostics and proposes tiered steps |
+| 9 | Approvals → Executor | Each step needs an approval of the right tier and domain; Tier 3 opens an emergency change; only the executor writes |
+| 10 | Comms agent | Next update every **30 min or at a milestone, whichever first**; the owner approves, edits or posts now; posts to the war-room channel, the exec channel and ServiceNow work notes |
+| 11 | Resolve | Agents verify recovery, or the owner uses **Mark resolved** ("what fixed it?" → resolution note and RCA root cause). Resolution in ServiceNow with a valid close code; retry and direct-resolve fallback |
+| 12 | RCA agent | RCA report (timeline, five whys, contributing factors, preventive actions, context section) and a ServiceNow problem; **final update** posted by the Comms agent |
+| — | Throughout | Every step is an event (Postgres) streamed live to the Cockpit; AI calls are metered (file 15 §5); pollers self-heal |
 
 ## 1. Path A — human-led: P1 raised in ServiceNow (build this first)
 

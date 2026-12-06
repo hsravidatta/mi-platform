@@ -2,41 +2,51 @@
 
 | | |
 |---|---|
-| Version | 0.7 · December 2026 (§0 = as built; §1–§5 = target) |
+| Version | 0.9 · 6 December 2026 (§0 = as built; §1–§5 = target) |
 | Companion | The **MI Final Architecture** diagram page (published artifact; HTML source `MI_Final_Architecture.html`) |
 | Read with | All files 00–08; this file is the one-page consolidated view |
 
-## 0. As built (v0.7)
+## 0. As built (v0.9)
 
 ```
- OpsRamp emulator ──alerts/search──┐                          ┌── mi-agent-erp ┐
- ServiceNow (emulator│PDI) ─Table API┤  pollers (Temporal)       ├── -network     │ A2A JSON-RPC
-                                   ├─► NATS JetStream ─► intake ─┤   -security    │ X-API-Key
- SAP / Salesforce / CPI lab ──metrics → monitor → OpsRamp        └── -cloud ──────┘   │
-                                   │                                        governed tool API
-                                   ▼                                        (X-Agent-Key, allow-list, audit)
-            Temporal: MajorIncidentWorkflow (one per MI) · ApprovalWorkflow (escalation ladder)
-                 │ activities: triage · propose/declare · open war room · investigate (A2A) ·
-                 │ runbook diagnostics · merge · emergency change · execute (approved only) ·
-                 │ verify · resolve · summary vN · RCA report + problem
-                 ▼
-   Postgres (event log, MIs, approvals, summaries, war room, reports, ledgers) · Redis (live fan-out)
-                 │
-   MI API (FastAPI) ── SSE ──► MI Cockpit (dashboard · MI workspaces · war room · landscape · agents · history)
-        │  ▲                    ▲ nginx TLS :443
-        │  └─ Teams outgoing webhook (@MI, HMAC)   Entra ID (OIDC + PKCE) / local sign-in → config/access.yaml roles
-        └──► Teams Workflows webhooks (cards: declared, war room, exec summary, RCA)
+ ServiceNow (alias, e.g. DSNow) ── MIM · Change · Problem · ITOM/CMDB · em_alert ─┐
+ OpsRamp ── alerts/search (5 s) ──────────────────────────────────────────────────┤ pollers (Temporal, self-healing)
+ Dynatrace · AppDynamics · Splunk ── problems · health rules · log search ─┐      ├─► NATS JetStream ─► intake router
+ Lab: SAP S/4HANA · Salesforce · CPI ── monitor → OpsRamp                 │      │        (dedup · MI / watch / child)
+                                                                           ▼      ▼
+       Temporal: MajorIncidentWorkflow (one per MI) · ApprovalWorkflow · CommsWorkflow (20 s) · TeamsSyncWorkflow ·
+                 ITSMSync · OpsRampPoll · HealthCheck            workers ×N (WORKER_ACTIVITIES each)
+          │ Context agent → Commander triage → declare (human) → war room · Summary vN · Comms drafts
+          │ LOB agents over A2A (ERP · Network · Security · Cloud, agent registry) + Runbook agent
+          │ approvals (tier × domain) → emergency change → Executor (only writer) → verify → resolve → RCA + problem
+          ▼
+   Postgres (MIs + owners, events, approvals, comms, context packs, war room, reports, settings (encrypted secrets),
+             agent registry, workflow definitions, API/tool/AI-usage ledgers, brand assets) · Redis (live fan-out, config)
+          │
+   MI API (FastAPI × API_WORKERS) ── SSE ──► MI Cockpit: dashboard · Incidents views · MI workspace (focus mode) ·
+          │   ▲                                          approvals · landscape · agents · workflow · history · Admin
+          │   └ Entra ID (OIDC + PKCE) / local sign-in → roles managed in Admin          nginx TLS :443
+          ├──► Microsoft Graph (each MIM manager's delegated token, outbox): war-room channel + meeting from ServiceNow,
+          │     exec channel, posts, reading, transcripts, profile photo     · Workflows/outgoing webhooks = fallback
+          └──► LiteLLM (or the bundled emulator): every call metered — requests, input/output tokens, latency, cost
 ```
 
 | Agent | As built in | Writes | Human gate |
 |---|---|---|---|
+| MI intake agent | `ITSMSyncWorkflow` + `mi/intake/router.py` | starts MI / watch / child workflows | — |
+| Context agent | `mi/agents/context.py` | context pack per MI (`mi_context`) | — (read-only) |
 | MI Commander | `mi/agents/commander.py` + workflow | proposal, declaration, war room, work notes | declaration (MIM manager / LOB lead) |
 | Runbook agent | `mi/agents/runbook.py` | diagnostics, proposed steps | — (read-only) |
-| ERP, Network, Security, Cloud | `mi-agent-*` repos (A2A) | findings | — (read-only) |
-| Summary agent | `mi/agents/summary.py` | summary vN, exec card, work note | — |
+| ERP, Network, Security, Cloud | `mi-agent-*` repos (A2A) | findings (+ their model usage) | — (read-only) |
+| Summary agent | `mi/agents/summary.py` | summary vN (the fact base) | — |
+| Comms agent | `mi/agents/comms.py` + `CommsWorkflow` | update drafts; posts after approval | MI owner approves / edits (or MIM manager pushes now) |
 | War-room Scribe | `mi/agents/scribe.py` | tags, `@mi` answers | — |
 | RCA agent | `mi/agents/rca.py` | RCA report, ServiceNow problem | problem owner review |
-| Executor | `execute_step` activity | remediation actions | approved approval of the right tier and domain |
+| Executor | `execute_step` activity | remediation actions | approval of the right tier and domain |
+
+**Sizing as built:** 200 running MIs and a 60-person war room answered in 2–12 ms per Cockpit call on one small host
+(file 15). Scaling across hosts needs a Temporal cluster, Postgres HA with PgBouncer, a NATS cluster and Kubernetes
+(file 15 §7).
 
 ## 1. Layers (top to bottom)
 | # | Layer | Components | Purpose |

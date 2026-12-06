@@ -2,12 +2,26 @@
 
 | | |
 |---|---|
-| Version | 0.4 · December 2026 |
+| Version | 0.9 · 6 December 2026 (§0 = as built) · 0.4 |
 | Read with | `01` §10 (Temporal), `02` (flow), `06` (API reference) |
 
 ---
 
 # Part A — Managing multiple P1/P2 incidents from ServiceNow
+
+## 0. As built (v0.9)
+
+| Blueprint item | As built | Still planned |
+|---|---|---|
+| Intake (A2) | `ITSMSyncWorkflow` every **5 s** with a watermark, **plus a sweep** every minute and at start-up of all open MIs (active P1s, MIM `proposed`/`accepted`; query editable in Admin). Pollers catch failures and never die; workers re-start any missing poller every 5 min, and Admin has **Start pollers** | Continue-as-new hourly, token bucket |
+| Priority policy (A3) | P1 → full `MajorIncidentWorkflow`; human-proposed/accepted → joins at the right stage; P2 → **watch** mode; P2/P3 on the same CI/service as a running MI → **child** (linked, closed with the parent) | Watch → MI upgrade proposal by re-evaluation |
+| Coordinator (A4) | Child linking on shared CI/service in the intake router | Scored relationships, merge proposals, major-event detection |
+| Capacity (A5) | One workflow per MI; `WORKER_ACTIVITIES` per worker replica (default 64), 2 replicas; Comms pass in parallel with a per-pass context cap; AI usage metered per MI (budgets not enforced yet) | P1/P2 task queues, token budgets, rate limits |
+| Human workload (A6) | **Ownership**: Take / Assign (MIM managers) / Release; auto-own on declare, approve, resolve, retry, comms post. **Views**: All active, My MIs (owned or acted on, resolved for 30 days), Unassigned, Needs a decision, Watched P2s, Child incidents, Resolved — server-side search, stage/priority filters, sortable columns (Opened newest first by default), 50 per page. Dashboard puts *yours and those needing you* first, with a stage × priority grid at scale. Approvals inbox defaults to *I can decide*. Per-MI exec updates by the Comms agent; MI owner approves | Shift handover variant, consolidated exec digest |
+| Targets (A7) | Measured: 200 running MIs + 60-person war room, every Cockpit API call 2–12 ms (file 15) | — |
+| A2A (Part B) | Commander ↔ LOB agents over A2A (agent card, JSON-RPC `message/send`, `X-API-Key`); agents discovered and registered at runtime in the **agent registry** with their own tool key and allow-list; LOB agents receive the context pack and Admin's LLM settings, and return their model usage with each finding | `mi-a2a` server for Copilot Studio |
+
+---
 
 ## A1. What v0.3 already supported, and what v0.4 adds
 - **Already structural in v0.3:** one `MajorIncidentWorkflow` per incident (`mi-{INC}`), per-incident Redis namespaces and per-incident SSE streams. Any number of incidents can run in parallel without sharing state.

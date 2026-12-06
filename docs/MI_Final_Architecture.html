@@ -25,16 +25,296 @@ header{display:flex;gap:14px;align-items:flex-start;margin-bottom:20px}
 @keyframes p{70%{box-shadow:0 0 0 10px rgba(52,211,153,0)}100%{box-shadow:0 0 0 0 rgba(52,211,153,0)}}
 h1{font-size:clamp(20px,2.6vw,30px);line-height:1.15;margin:0;font-weight:700;text-wrap:balance}
 .sub{color:var(--mute);margin:6px 0 0;font-size:13px;max-width:110ch}
+h2{font-size:15px;margin:28px 0 10px;color:#f8fafc}h2.sec{font-size:18px;margin:34px 0 4px;color:#a3e635}
+.lead{color:var(--mute);font-size:12.5px;margin:0 0 12px;max-width:120ch}.m{color:#cbd5e1}
+.flow{margin:14px 0 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px}
+.flow span{background:#0f172a;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+.flow i{color:#475569;font-style:normal}.flow b{color:#a3e635;font-weight:600}
 </style>
 <header><span class="dot"></span><div>
 <h1>AI-led Major Incident Management: final architecture</h1>
-<p class="sub">Northwind Global prototype · blueprint v0.6 · one Linux host · LangGraph agents on Temporal, governed by an MCP gateway and OPA, with ServiceNow (PDI) as the record. Companies, people and data are synthetic.</p>
+<p class="sub">Northwind Global prototype · <b>as built 6 December 2026 (v0.9)</b> and the blueprint target · one Linux host · LangGraph agents on Temporal with ServiceNow as the record, OpsRamp · Dynatrace · AppDynamics · Splunk as signals, Microsoft Teams per MI. Companies, people and data are synthetic.</p>
 </div></header>
 
 <style>
 .diagram{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;overflow-x:auto}
 .diagram svg{display:block;width:100%;min-width:1080px;height:auto}
 </style>
+<h2 class="sec">As built · v0.9</h2>
+<p class="lead">What the code in <span class="m">mi-platform</span> and the four LOB agent repositories runs today. Everything is configured live in Admin; 200 running MIs and a 60-person war room answer in 2–12 ms per Cockpit call.</p>
+<div class="diagram">
+<svg viewBox="0 0 1400 900" role="img" aria-label="As-built architecture of the MI platform, December 2026" font-family="JetBrains Mono, monospace"><defs><pattern id="gridb" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5"/></pattern><marker id="ab" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#64748b"/></marker><marker id="abs" markerWidth="10" markerHeight="7" refX="1" refY="3.5" orient="auto"><polygon points="10 0, 0 3.5, 10 7" fill="#64748b"/></marker></defs>
+<rect width="1400" height="900" fill="#020617"/><rect width="1400" height="900" fill="url(#gridb)"/>
+<path d="M123 106 L123 138" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M289 106 L289 138" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M455 106 L455 138" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M621 106 L621 138" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M787 106 L787 138" fill="none" stroke="#475569" stroke-width="1.2"/>
+<path d="M123 138 L787 138" fill="none" stroke="#64748b" stroke-width="1.2"/>
+<text x="455" y="132" fill="#64748b" font-size="7.5" text-anchor="middle">API pull (watermarks) — every call logged, aliases shown</text>
+<path d="M560 138 L560 186" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)"/>
+<path d="M953 106 L953 186" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)" marker-start="url(#abs)"/>
+<text x="960" y="150" fill="#64748b" font-size="7.5" text-anchor="start">delegated Graph · outbox</text>
+<path d="M1119 106 L1119 186" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)" marker-start="url(#abs)"/>
+<text x="1126" y="150" fill="#64748b" font-size="7.5" text-anchor="start">OIDC + PKCE</text>
+<path d="M1285 106 L1285 140 L1388 140 L1388 712 L1014 712 L1014 646 L998 646" fill="none" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#ab)"/>
+<text x="1380" y="724" fill="#64748b" font-size="7.5" text-anchor="end">every model call metered</text>
+<path d="M560 250 L560 272" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)"/>
+<path d="M740 274 L740 250" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)"/>
+<path d="M690 296 L690 326" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)"/>
+<path d="M350 250 L350 318" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)" marker-start="url(#abs)"/>
+<text x="358" y="290" fill="#64748b" font-size="7.5" text-anchor="start">start · signal · query</text>
+<path d="M500 432 L500 462" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)" marker-start="url(#abs)"/>
+<text x="508" y="452" fill="#64748b" font-size="7.5" text-anchor="start">activities</text>
+<path d="M1012 380 L1054 380" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)" marker-start="url(#abs)"/>
+<path d="M1012 560 L1054 560" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)" marker-start="url(#abs)"/>
+<path d="M171 692 L171 732" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#ab)"/>
+<text x="179" y="716" fill="#64748b" font-size="7.5" text-anchor="start">X-Agent-Key · allow-list</text>
+<path d="M921 692 L921 722 L460 722 L460 752" fill="none" stroke="#fb7185" stroke-width="1.4" marker-end="url(#ab)"/>
+<text x="913" y="716" fill="#fb7185" font-size="7.5" text-anchor="end">approved steps only</text>
+<rect x="30" y="20" width="830" height="100" rx="12" fill="rgba(15,23,42,0.35)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="37" fill="#94a3b8" font-size="9" font-weight="600" letter-spacing="0.5">MONITORING & ITSM SOURCES · same API paths (real or emulator)</text>
+<rect x="46" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="46" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="123.0" y="66.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">ServiceNow</text>
+<text x="123.0" y="80.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">MIM · Change · Problem</text>
+<text x="123.0" y="93.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">ITOM · CMDB · em_alert</text>
+<rect x="160.0" y="50" width="36.0" height="12" rx="3" fill="#020617" stroke="#34d399" stroke-width="0.8"/>
+<text x="178.0" y="59" fill="#34d399" font-size="7" text-anchor="middle">ALIAS</text>
+<rect x="212" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="212" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="289.0" y="73.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">OpsRamp</text>
+<text x="289.0" y="87.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">OAuth · alerts/search</text>
+<rect x="378" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="378" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="455.0" y="73.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Dynatrace</text>
+<text x="455.0" y="87.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">problems · entities v2</text>
+<rect x="544" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="544" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="621.0" y="73.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">AppDynamics</text>
+<text x="621.0" y="87.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">health-rule violations</text>
+<rect x="710" y="46" width="154" height="60" rx="6" fill="#0b1222"/>
+<rect x="710" y="46" width="154" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="787.0" y="73.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Splunk</text>
+<text x="787.0" y="87.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">oneshot search :8089</text>
+<rect x="874" y="20" width="496" height="100" rx="12" fill="rgba(15,23,42,0.35)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="888" y="37" fill="#94a3b8" font-size="9" font-weight="600" letter-spacing="0.5">MICROSOFT 365 · AI MODELS</text>
+<rect x="890" y="46" width="126" height="60" rx="6" fill="#0b1222"/>
+<rect x="890" y="46" width="126" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="953.0" y="66.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">Teams</text>
+<text x="953.0" y="80.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">war-room channel</text>
+<text x="953.0" y="93.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">+ meeting · exec</text>
+<rect x="1056" y="46" width="126" height="60" rx="6" fill="#0b1222"/>
+<rect x="1056" y="46" width="126" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1119.0" y="73.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">Entra ID</text>
+<text x="1119.0" y="87.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">sign-in · roles</text>
+<rect x="1222" y="46" width="126" height="60" rx="6" fill="#0b1222"/>
+<rect x="1222" y="46" width="126" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1285.0" y="73.0" fill="#f8fafc" font-size="10" font-weight="600" text-anchor="middle">LiteLLM</text>
+<text x="1285.0" y="87.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">or bundled emulator</text>
+<rect x="30" y="166" width="1340" height="96" rx="12" fill="rgba(15,23,42,0.35)" stroke="#22d3ee" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="183" fill="#22d3ee" font-size="9" font-weight="600" letter-spacing="0.5">EDGE & INTAKE</text>
+<rect x="46" y="186" width="200" height="62" rx="6" fill="#0b1222"/>
+<rect x="46" y="186" width="200" height="62" rx="6" fill="rgba(8,51,68,0.55)" stroke="#22d3ee" stroke-width="1.5"/>
+<text x="146.0" y="207.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">MI Cockpit</text>
+<text x="146.0" y="221.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">nginx TLS · SSE · Admin</text>
+<text x="146.0" y="234.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">focus mode · help · themes</text>
+<rect x="262" y="186" width="200" height="62" rx="6" fill="#0b1222"/>
+<rect x="262" y="186" width="200" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="362.0" y="214.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">MI API (FastAPI × N)</text>
+<text x="362.0" y="228.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">REST · SSE · /tools · webhooks</text>
+<rect x="478" y="186" width="170" height="62" rx="6" fill="#0b1222"/>
+<rect x="478" y="186" width="170" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="563.0" y="207.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Pollers</text>
+<text x="563.0" y="221.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">ITSM 5 s + sweep · OpsRamp</text>
+<text x="563.0" y="234.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Teams sync · health 60 s</text>
+<rect x="664" y="186" width="150" height="62" rx="6" fill="#0b1222"/>
+<rect x="664" y="186" width="150" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="739.0" y="214.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Intake router</text>
+<text x="739.0" y="228.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">dedup · MI / watch / child</text>
+<rect x="830" y="186" width="250" height="62" rx="6" fill="#0b1222"/>
+<rect x="830" y="186" width="250" height="62" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="955.0" y="207.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Teams outbox</text>
+<text x="955.0" y="221.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">each MIM manager's token</text>
+<text x="955.0" y="234.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">posts · reads · transcripts</text>
+<rect x="1096" y="186" width="258" height="62" rx="6" fill="#0b1222"/>
+<rect x="1096" y="186" width="258" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1225.0" y="207.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">People</text>
+<text x="1225.0" y="221.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">MIM managers · LOB engineers</text>
+<text x="1225.0" y="234.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">exec viewers · admins</text>
+<rect x="478" y="274" width="336" height="20" rx="4" fill="rgba(251,146,60,0.3)" stroke="#fb923c" stroke-width="1"/>
+<text x="646" y="288" fill="#fb923c" font-size="8" text-anchor="middle">NATS JetStream · events.itsm · events.alerts</text>
+<rect x="30" y="304" width="980" height="138" rx="12" fill="rgba(15,23,42,0.35)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="321" fill="#fbbf24" font-size="9" font-weight="600" letter-spacing="0.5">DURABLE ORCHESTRATION · TEMPORAL (workers × N, WORKER_ACTIVITIES each)</text>
+<rect x="46" y="330" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="46" y="330" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="121.0" y="349.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">MajorIncident</text>
+<text x="121.0" y="363.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">one per MI · versioned def</text>
+<rect x="206" y="330" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="206" y="330" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="281.0" y="349.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Approval</text>
+<text x="281.0" y="363.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">tier × domain · ladder</text>
+<rect x="366" y="330" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="366" y="330" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="441.0" y="349.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Comms</text>
+<text x="441.0" y="363.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">every 20 s · parallel</text>
+<rect x="526" y="330" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="526" y="330" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="601.0" y="349.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">ITSMSync</text>
+<text x="601.0" y="363.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">5 s · sweep · self-heal</text>
+<rect x="686" y="330" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="686" y="330" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="761.0" y="349.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">OpsRampPoll</text>
+<text x="761.0" y="363.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">5 s · self-heal</text>
+<rect x="846" y="330" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="846" y="330" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="921.0" y="349.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">HealthCheck</text>
+<text x="921.0" y="363.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">60 s · alerts</text>
+<rect x="46" y="384" width="150" height="44" rx="6" fill="#0b1222"/>
+<rect x="46" y="384" width="150" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="121.0" y="403.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">TeamsSync</text>
+<text x="121.0" y="417.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">outbox drain</text>
+<rect x="206" y="384" width="310" height="44" rx="6" fill="#0b1222"/>
+<rect x="206" y="384" width="310" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="361.0" y="403.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Pollers restart themselves</text>
+<text x="361.0" y="417.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">workers re-check every 5 min</text>
+<rect x="526" y="384" width="470" height="44" rx="6" fill="#0b1222"/>
+<rect x="526" y="384" width="470" height="44" rx="6" fill="rgba(120,53,15,0.4)" stroke="#fbbf24" stroke-width="1.5"/>
+<text x="761.0" y="410.0" fill="#f8fafc" font-size="9.5" font-weight="600" text-anchor="middle">Resolve: immediate · close code · retry · direct fallback</text>
+<rect x="1040" y="304" width="330" height="388" rx="12" fill="rgba(15,23,42,0.35)" stroke="#a78bfa" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="1054" y="321" fill="#a78bfa" font-size="9" font-weight="600" letter-spacing="0.5">STATE · KNOWLEDGE</text>
+<rect x="1056" y="330" width="298" height="60" rx="6" fill="#0b1222"/>
+<rect x="1056" y="330" width="298" height="60" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="350.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">PostgreSQL 16 (+pgvector)</text>
+<text x="1205.0" y="364.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">MIs · owners · events · approvals · comms</text>
+<text x="1205.0" y="377.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">context packs · war room · reports</text>
+<rect x="1056" y="398" width="298" height="48" rx="6" fill="#0b1222"/>
+<rect x="1056" y="398" width="298" height="48" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="419.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Settings · registry · workflow</text>
+<text x="1205.0" y="433.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">secrets encrypted · agents · versions</text>
+<rect x="1056" y="454" width="298" height="48" rx="6" fill="#0b1222"/>
+<rect x="1056" y="454" width="298" height="48" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="475.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Ledgers</text>
+<text x="1205.0" y="489.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">API calls · tool calls · AI usage (tokens)</text>
+<rect x="1056" y="510" width="298" height="40" rx="6" fill="#0b1222"/>
+<rect x="1056" y="510" width="298" height="40" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="527.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Redis</text>
+<text x="1205.0" y="541.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">live fan-out · config changes</text>
+<rect x="1056" y="558" width="298" height="48" rx="6" fill="#0b1222"/>
+<rect x="1056" y="558" width="298" height="48" rx="6" fill="rgba(76,29,149,0.45)" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="1205.0" y="579.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Knowledge repo (Markdown)</text>
+<text x="1205.0" y="593.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">runbook · known error · PIR · services</text>
+<rect x="1056" y="614" width="298" height="62" rx="6" fill="#0b1222"/>
+<rect x="1056" y="614" width="298" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1205.0" y="635.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Admin-controlled, live</text>
+<text x="1205.0" y="649.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">integrations · access · agents · AI models</text>
+<text x="1205.0" y="662.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">performance & scale · branding</text>
+<rect x="30" y="462" width="980" height="230" rx="12" fill="rgba(15,23,42,0.35)" stroke="#34d399" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="479" fill="#34d399" font-size="9" font-weight="600" letter-spacing="0.5">AGENTS (Python · LangGraph) — numbers and decisions from code, words from the model</text>
+<rect x="46" y="488" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="46" y="488" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#a3e635" stroke-width="1.5"/>
+<text x="121.0" y="511.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Context agent</text>
+<text x="121.0" y="525.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">impact · changes · signals</text>
+<rect x="166.4" y="492" width="25.6" height="12" rx="3" fill="#020617" stroke="#a3e635" stroke-width="0.8"/>
+<text x="179.2" y="501" fill="#a3e635" font-size="7" text-anchor="middle">NEW</text>
+<rect x="206" y="488" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="206" y="488" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="281.0" y="511.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">MI Commander</text>
+<text x="281.0" y="525.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">triage · declare · merge</text>
+<rect x="366" y="488" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="366" y="488" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="441.0" y="511.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Runbook agent</text>
+<text x="441.0" y="525.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">diagnostics · steps</text>
+<rect x="526" y="488" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="526" y="488" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="601.0" y="511.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Summary agent</text>
+<text x="601.0" y="525.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">fact base vN</text>
+<rect x="686" y="488" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="686" y="488" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#a3e635" stroke-width="1.5"/>
+<text x="761.0" y="511.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Comms agent</text>
+<text x="761.0" y="525.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">15 min · 30 min / milestone</text>
+<rect x="806.4" y="492" width="25.6" height="12" rx="3" fill="#020617" stroke="#a3e635" stroke-width="0.8"/>
+<text x="819.2" y="501" fill="#a3e635" font-size="7" text-anchor="middle">NEW</text>
+<rect x="846" y="488" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="846" y="488" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="921.0" y="511.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">War-room Scribe</text>
+<text x="921.0" y="525.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">tags · @mi answers</text>
+<rect x="46" y="552" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="46" y="552" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="121.0" y="575.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">MI intake agent</text>
+<text x="121.0" y="589.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">ServiceNow → workflows</text>
+<rect x="206" y="552" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="206" y="552" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="281.0" y="575.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">RCA agent</text>
+<text x="281.0" y="589.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">report · 5 whys · problem</text>
+<rect x="366" y="552" width="310" height="52" rx="6" fill="#0b1222"/>
+<rect x="366" y="552" width="310" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="521.0" y="575.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">ERP · Network · Security · Cloud</text>
+<text x="521.0" y="589.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">A2A agents, own repos · agent registry</text>
+<rect x="686" y="552" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="686" y="552" width="150" height="52" rx="6" fill="rgba(6,78,59,0.45)" stroke="#34d399" stroke-width="1.5"/>
+<text x="761.0" y="575.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Owner & views</text>
+<text x="761.0" y="589.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">take · assign · auto-own</text>
+<rect x="846" y="552" width="150" height="52" rx="6" fill="#0b1222"/>
+<rect x="846" y="552" width="150" height="52" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="921.0" y="575.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Executor (no LLM)</text>
+<text x="921.0" y="589.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">only writer · approved</text>
+<rect x="46" y="616" width="950" height="60" rx="6" fill="#0b1222"/>
+<rect x="46" y="616" width="950" height="60" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="521.0" y="643.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">LLM client · modes rules / live / record / replay</text>
+<text x="521.0" y="657.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">every call metered: requests · input / output tokens · latency · cost — by MI, agent, model</text>
+<rect x="30" y="732" width="980" height="100" rx="12" fill="rgba(15,23,42,0.35)" stroke="#fb7185" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="44" y="749" fill="#fb7185" font-size="9" font-weight="600" letter-spacing="0.5">GOVERNED TOOL API · LAB (same Linux host)</text>
+<rect x="46" y="752" width="250" height="62" rx="6" fill="#0b1222"/>
+<rect x="46" y="752" width="250" height="62" rx="6" fill="rgba(136,19,55,0.45)" stroke="#fb7185" stroke-width="1.5"/>
+<text x="171.0" y="780.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Governed tool API</text>
+<text x="171.0" y="794.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">per-agent key · allow-list · ledger</text>
+<rect x="312" y="752" width="200" height="62" rx="6" fill="#0b1222"/>
+<rect x="312" y="752" width="200" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="412.0" y="780.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">SAP S/4HANA lab</text>
+<text x="412.0" y="794.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">OData · Basis · ZBILL_MONTHEND</text>
+<rect x="522" y="752" width="170" height="62" rx="6" fill="#0b1222"/>
+<rect x="522" y="752" width="170" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="607.0" y="780.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Salesforce + CPI</text>
+<text x="607.0" y="794.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">org · iFlow SFDC→S4</text>
+<rect x="702" y="752" width="294" height="62" rx="6" fill="#0b1222"/>
+<rect x="702" y="752" width="294" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="849.0" y="773.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">Lab monitor</text>
+<text x="849.0" y="787.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">rules → OpsRamp create-alert</text>
+<text x="849.0" y="800.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">(also em_alert · Dynatrace · AppD · Splunk)</text>
+<rect x="1040" y="732" width="330" height="100" rx="12" fill="rgba(15,23,42,0.35)" stroke="#94a3b8" stroke-width="1" stroke-dasharray="8,4"/>
+<text x="1054" y="749" fill="#94a3b8" font-size="9" font-weight="600" letter-spacing="0.5">EMULATORS (demo)</text>
+<rect x="1056" y="752" width="298" height="62" rx="6" fill="#0b1222"/>
+<rect x="1056" y="752" width="298" height="62" rx="6" fill="rgba(30,41,59,0.6)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="1205.0" y="773.0" fill="#f8fafc" font-size="10.5" font-weight="600" text-anchor="middle">ServiceNow · OpsRamp · Observability</text>
+<text x="1205.0" y="787.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">Graph + sign-in · LiteLLM</text>
+<text x="1205.0" y="800.0" fill="#94a3b8" font-size="8.5" text-anchor="middle">same vendor paths</text>
+<rect x="46" y="856" width="14" height="10" rx="2" fill="rgba(30,41,59,0.6)" stroke="#94a3b8"/><text x="66" y="865" fill="#94a3b8" font-size="8">External / emulated</text>
+<rect x="226" y="856" width="14" height="10" rx="2" fill="rgba(8,51,68,0.55)" stroke="#22d3ee"/><text x="246" y="865" fill="#94a3b8" font-size="8">UI</text>
+<rect x="406" y="856" width="14" height="10" rx="2" fill="rgba(6,78,59,0.45)" stroke="#34d399"/><text x="426" y="865" fill="#94a3b8" font-size="8">Service · agent</text>
+<rect x="586" y="856" width="14" height="10" rx="2" fill="rgba(6,78,59,0.45)" stroke="#a3e635"/><text x="606" y="865" fill="#94a3b8" font-size="8">New agent</text>
+<rect x="766" y="856" width="14" height="10" rx="2" fill="rgba(120,53,15,0.4)" stroke="#fbbf24"/><text x="786" y="865" fill="#94a3b8" font-size="8">Temporal workflow</text>
+<rect x="946" y="856" width="14" height="10" rx="2" fill="rgba(76,29,149,0.45)" stroke="#a78bfa"/><text x="966" y="865" fill="#94a3b8" font-size="8">State</text>
+<rect x="1126" y="856" width="14" height="10" rx="2" fill="rgba(136,19,55,0.45)" stroke="#fb7185"/><text x="1146" y="865" fill="#94a3b8" font-size="8">Governance</text>
+<rect x="1306" y="856" width="14" height="10" rx="2" fill="rgba(251,146,60,0.3)" stroke="#fb923c"/><text x="1326" y="865" fill="#94a3b8" font-size="8">Bus</text>
+</svg>
+</div>
+<h2>One major incident, end to end (as built)</h2>
+<div class="flow">
+<span>P1 / MIM proposal in ServiceNow, or OpsRamp alerts</span><i>→</i>
+<span>Pollers (5 s + sweep) → NATS → intake: MI, watch or child</span><i>→</i>
+<span><b>Context agent</b>: impact · changes · signals</span><i>→</i>
+<span>Commander proposes → MIM manager declares (owner)</span><i>→</i>
+<span>War-room channel + meeting (from ServiceNow) · Summary v1</span><i>→</i>
+<span><b>Comms</b>: 15 min, then 30 min or milestone · owner approves</span><i>→</i>
+<span>LOB agents (A2A) + Runbook diagnose</span><i>→</i>
+<span>Approval by tier × domain → Executor</span><i>→</i>
+<span>Resolve (agents or "what fixed it?")</span><i>→</i>
+<span>RCA report + problem · final update</span>
+</div>
+
+<h2 class="sec">Target · blueprint (files 01, 09–11)</h2>
+<p class="lead">The production-grade design the build is heading to: MCP gateway with OPA, Keycloak/OpenBao, local Laya models, long-term memory, OTel and chaos tooling, and the full lab.</p>
 <div class="diagram">
 <svg viewBox="0 0 1400 1040" role="img" aria-label="Layered architecture of the AI-led major incident management prototype" font-family="JetBrains Mono, monospace">
 <defs>
@@ -401,8 +681,10 @@ h1{font-size:clamp(20px,2.6vw,30px);line-height:1.15;margin:0;font-weight:700;te
 .flow i{color:#475569;font-style:normal}
 .flow b{color:#a3e635;font-weight:600}
 h2{font-size:15px;margin:28px 0 10px;color:#f8fafc}
+h2.sec{font-size:18px;margin:34px 0 4px;color:#a3e635}
+.lead{color:var(--mute);font-size:12.5px;margin:0 0 12px;max-width:120ch}.m{color:#cbd5e1}
 </style>
-<h2>One P1, end to end</h2>
+<h2>One P1, end to end (target)</h2>
 <div class="flow">
 <span>P1 in ServiceNow / lab fault → OpsRamp API</span><i>→</i>
 <span>API pollers → NATS</span><i>→</i>
@@ -427,46 +709,45 @@ h2{font-size:15px;margin:28px 0 10px;color:#f8fafc}
 .card em{color:var(--mute);font-style:normal}
 </style>
 <div class="cards">
-<div class="card"><h3><i style="background:#34d399"></i>Agents (12)</h3><ul>
-<li>MIM Commander: single SPOC, triage, next step</li>
-<li>ERP (SAP · Salesforce · CPI), Security, Network, Cloud</li>
-<li>Runbook agent: read-only diagnostics, selects the runbook</li>
-<li><b style="color:#a3e635">Summary agent</b>: versioned MI Summary (exec · full · handover · closure)</li>
-<li>Comms agent: phrases only the latest summary facts</li>
-<li><b style="color:#a3e635">RCA agent</b>: evidence timeline, 5-whys, fishbone, CAPA, human sign-off</li>
-<li>Scribe/PIR, Chat responder; <em>Executor is deterministic (no LLM)</em></li>
+<div class="card"><h3><i style="background:#34d399"></i>Agents as built (12)</h3><ul>
+<li>MI intake agent: ServiceNow every 5 s plus a sweep of proposed/accepted MIs</li>
+<li><b style="color:#a3e635">Context agent</b>: CMDB impact, suspicious changes, problems, alerts, logs, history</li>
+<li>MI Commander, Runbook agent, Summary agent (fact base), War-room Scribe</li>
+<li><b style="color:#a3e635">Comms agent</b>: 15 min, then 30 min or milestone; owner approves, edits, posts now</li>
+<li>ERP · Network · Security · Cloud over A2A, in their own repos, via the agent registry</li>
+<li>RCA agent: report, five whys, preventive actions, ServiceNow problem</li>
+<li><em>Executor is deterministic: the only writer, approval-gated</em></li>
 </ul></div>
-<div class="card"><h3><i style="background:#fb7185"></i>Control and governance</h3><ul>
-<li>Tiers 0–3; Tier 3 needs approval + emergency CHG, never auto-approved</li>
-<li>Every tool call: ContextForge → OPA decision → audit ledger</li>
-<li>Only the Executor runs changes, after re-validation</li>
-<li>Sign-in: Microsoft Entra ID via Keycloak, or local accounts (break-glass)</li>
-<li>Approvals from MI Cockpit, Teams, MIM Workbench or A2A (one-time code)</li>
-<li>RCA and long-term memory written only after human review</li>
-<li>Presidio PII scrub; grounding check on every summary statement</li>
+<div class="card"><h3><i style="background:#fb7185"></i>Control and governance as built</h3><ul>
+<li>Roles → approval tier × domain; Tier 3 opens an emergency change</li>
+<li>Governed tool API: per-agent key, allow-list, every call in a ledger</li>
+<li>Sign-in: Microsoft Entra ID (OIDC + PKCE) or local; roles and mapping in Admin</li>
+<li>MI ownership: take, assign, release; acting on an MI makes you its owner</li>
+<li>All integrations, agents, workflow, models and scale configured live in Admin; secrets encrypted</li>
+<li>Integration health checks with banner and Teams alert; aliases and white-label logos</li>
 </ul></div>
-<div class="card"><h3><i style="background:#22d3ee"></i>Models and resilience</h3><ul>
-<li>Laya (local, Apache 2.0): typed decisions in milliseconds, calibrated, with escalation</li>
-<li>Claude Haiku / Sonnet / Opus 5.5 by alias through your LiteLLM</li>
-<li>Qwen3 embeddings and reranker for grounding; weights pinned and git-pulled</li>
-<li>Prioritised load shedding and adaptive concurrency (Netflix, Uber patterns)</li>
-<li>Breakers, retry budgets, outbox, kill switches, automated chaos</li>
-<li>Reduced-intelligence mode: coordination continues if the LLM is down</li>
+<div class="card"><h3><i style="background:#22d3ee"></i>AI, scale and usability as built</h3><ul>
+<li>LiteLLM aliases mi-fast / mi-reasoning; modes rules · live · record · replay; emulator for demos</li>
+<li><b style="color:#a3e635">AI usage</b>: requests, input/output tokens, latency, cost by MI, agent, model</li>
+<li>Hundreds of MIs: SQL aggregates, stage × priority grid, server-side sorted lists</li>
+<li>War rooms of 50+: grouped and searchable people, paged messages</li>
+<li>Focus mode, role-based welcome, help on every page, shortcuts</li>
+<li>API processes, worker concurrency, DB pool sized per deployment</li>
 </ul></div>
-<div class="card"><h3><i style="background:#fbbf24"></i>Prototype → production (2027)</h3><ul>
-<li>ServiceNow PDI → corporate instance <em>(same Table API)</em></li>
-<li>OpsRamp / SAP / Salesforce / CPI emulators → real tenants <em>(base URL + credentials)</em></li>
-<li>Teams webhooks → Teams bot with Graph</li>
-<li>Agent workers → AgentCore Runtime or EKS; Temporal stays</li>
-<li>ContextForge + OPA + Keycloak → AgentCore Gateway / Policy / Entra</li>
-<li>Redis / Postgres → ElastiCache / Aurora pgvector; NATS → EventBridge</li>
+<div class="card"><h3><i style="background:#fbbf24"></i>Next: target and production</h3><ul>
+<li>MCP gateway + OPA, OpenBao, Presidio <em>(governance)</em></li>
+<li>Laya + Qwen3 local models, long-term memory in pgvector, evals</li>
+<li>OTel · Grafana · Langfuse, Toxiproxy chaos, kill switches</li>
+<li>Scale across hosts: Temporal cluster, Postgres HA + PgBouncer, NATS cluster, Kubernetes</li>
+<li>Emulators → real tenants by base URL + credentials in Admin</li>
+<li>Outlook mailbox, Copilot Studio over A2A, S2 Internet scenario</li>
 </ul></div>
 </div>
 
 <style>
 footer{margin-top:22px;color:#64748b;font-size:11px;border-top:1px solid var(--line);padding-top:12px}
 </style>
-<footer>Blueprint files 00–11 · runs on one Linux host · scenarios: Email, Internet, SAP + Salesforce (hero) · real: ServiceNow PDI, Teams, Salesforce Trust API, your LiteLLM · emulated with real API paths: OpsRamp, SAP, SAP Integration Suite, Salesforce org, Graph mail</footer>
+<footer>Blueprint files 00–15 · as built 6 December 2026 (v0.9) · runs on one Linux host · scenarios built: SAP + Salesforce (hero), Email · real or emulated with the same API paths: ServiceNow (MIM, Change, Problem, ITOM), OpsRamp, Dynatrace, AppDynamics, Splunk, Microsoft Graph (Teams, Entra), LiteLLM · lab: SAP S/4HANA, Salesforce, SAP Integration Suite</footer>
 </div>
 </body>
 </html>

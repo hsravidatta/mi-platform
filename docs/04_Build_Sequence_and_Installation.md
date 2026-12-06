@@ -2,11 +2,64 @@
 
 | | |
 |---|---|
-| Version | 0.6 · December 2026 (single-host sizing; models; Entra + local auth; resilience; additions in section 4.1) |
+| Version | 0.9 · 6 December 2026 (§0 = as built: status of every build step, real Makefile targets and services) · 0.6 (single-host sizing; models; Entra + local auth; resilience; additions in section 4.1) |
 | Purpose | Step-by-step instructions to **generate the code and the application**: host installation, repository scaffold, scripts, and build steps **B00–B22**, each with files to create, commands to run and a "done when" test |
 | How to use with a coding agent | Load files `00`–`05` as context. Implement **one B-step per session or PR**. Don't start a step until the previous step's "done when" passes. Commit after each step with the step ID in the message (e.g. `B13: first end-to-end slice`). |
 
 ---
+
+## 0. As built (v0.9)
+
+### 0.1 Install and run (what the repository does today)
+```bash
+git clone --recurse-submodules https://github.com/hsravidatta/mi-platform && cd mi-platform
+make install      # Docker + Compose on Ubuntu (idempotent)
+make bootstrap    # fetches the LOB agent repos, creates .env with secrets and passwords (git-ignored)
+make preflight    # ports, memory, disk, Docker
+make up           # builds and starts everything; the one-shot bootstrap service creates the schema,
+                  # seeds ServiceNow (emulator or PDI) and starts the pollers (they also self-heal)
+make demo         # or the Start button in the Cockpit presenter bar (S3, S1, S1+S3)
+```
+Other targets: `help status reset break-sap chaos-worker logs down clean test users certs models native-up native-down`.
+Without Docker: `scripts/dev_native.sh start|stop|status` (system Postgres/Redis, `nats-server`, `temporal` CLI).
+After start-up, every integration, person, role, agent, workflow step, AI model and scale setting is configured in
+**Admin** (file 12); `.env` only supplies first-run values and process sizes.
+
+### 0.2 Services (docker-compose.yml)
+| Group | Services |
+|---|---|
+| Platform | `postgres` (pgvector/pg16, max_connections 300), `redis`, `nats` (JetStream), `temporal` (dev server + UI :8233), `api` (FastAPI, `API_WORKERS` processes), `nginx` (TLS :443), `worker` ×2 (Temporal), `intake`, `bootstrap` (one-shot) |
+| LOB agents (A2A, submodules) | `agent-erp` :8501, `agent-network` :8502, `agent-security` :8503, `agent-cloud` :8504 |
+| Emulators (real vendor API paths) | `mock-servicenow` :8100 (profile `mock-itsm`, off with a PDI), `mock-opsramp` :8200, `mock-observability` :8700 (Dynatrace `/dynatrace`, AppDynamics `/appd`, Splunk `/splunk`), `mock-graph` :8600 (Microsoft Graph + sign-in), `mock-litellm` :8800 (OpenAI-compatible, with token usage) |
+| Lab | `lab-sap` :8300, `lab-sfdc` :8400 (Salesforce + CPI), `lab-monitor` |
+
+### 0.3 Build-step status
+✅ done · ◐ done differently or in part · ○ not started
+
+| Step | Status | As built |
+|---|---|---|
+| B00 scaffold · B01 install/preflight | ✅ | `scripts/install.sh`, `bootstrap.sh`, `preflight.sh`, Makefile |
+| B02 platform core | ✅ ◐ | Postgres, Redis, NATS, Temporal, API, workers, intake, nginx; no Traefik/Keycloak/OpenBao/OPA/ContextForge |
+| B03 ServiceNow PDI | ✅ | Emulator by default; PDI with Basic auth from Admin → Integrations → ServiceNow (test checks roles, time zone, modules, numbers) |
+| B04 Teams and Copilot | ◐ | Teams through delegated Microsoft Graph (+ emulator), webhooks as fallback; Copilot Studio not started |
+| B05 lab services · B06 lab monitoring | ◐ | SAP + Salesforce/CPI lab, monitor → OpsRamp; email/internet lab and Prometheus/Alertmanager not built |
+| B07 knowledge · B08 synthetic data and memory | ◐ | Runbook, known error, PIR, service doc, landscape, on-call; seed + history; no pgvector memory |
+| B09 shared libraries | ✅ | `mi/clients/*` (ServiceNow, OpsRamp, observability, Graph, LLM), events, db pool |
+| B10 MCP servers and policies | ◐ | Governed tool API (`POST /tools/{tool}`, agent key, allow-list, ledger) instead of MCP + OPA |
+| B11 API · B12 intake and ITSM sync · B13 first slice | ✅ | Plus ServiceNow MIM sweep, self-healing pollers |
+| B14 investigation agents | ✅ ◐ | 4 A2A LOB agents + Runbook + **Context agent**; memory not built |
+| B15 approvals · B16 executor | ✅ ◐ | Tiers and domains by role, escalation ladder, emergency change; executor calls lab APIs directly (no ansible-runner) |
+| B17 comms and human control | ✅ | **Comms agent** cadence and owner approval; pause/resume; Mark resolved; ownership |
+| B18 MI Cockpit | ✅ | Files 05, 14, 15 |
+| B19 observability | ◐ | Integration health checks and alerts, API/tool/AI-usage ledgers; OTel/Grafana/Langfuse not built |
+| B20 PIR, problem, long-running | ◐ | RCA report + problem; action tracking over weeks not built |
+| B21 A2A and Copilot Studio | ◐ | A2A between Commander and LOB agents with agent registry; Copilot Studio not built |
+| B22 evals, record/replay, chaos | ◐ | LLM modes rules/live/record/replay, `chaos-worker`, load test; eval harness not built |
+| *New* B23 Admin and settings | ✅ | DB-backed settings, connection tests, health, aliases, users/roles/SSO, network, branding |
+| *New* B24 Teams per MI | ✅ | War-room channel + scheduled meeting from ServiceNow, exec channel, outbox, transcripts |
+| *New* B25 Context and Comms agents, agent registry, workflow editor | ✅ | File 14 |
+| *New* B26 Scale, usability, AI usage | ✅ | File 15 |
+
 
 ## 1. Host prerequisites: **everything runs on one Linux host**
 
