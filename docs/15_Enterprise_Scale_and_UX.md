@@ -17,7 +17,19 @@ Measured on one small VM with 200 synthetic running MIs and a 60-person war room
 (`scripts/load_test.py`): every Cockpit endpoint answered in **2–12 ms**; the dashboard payload is ~36 KB and a list page ~43 KB
 regardless of the number of MIs.
 
-## 2. What changed, component by component
+## 2. Where the controls are
+
+Everything that can change while the platform runs is set in the **Admin** screens and applies within about 10 seconds;
+`.env` only gives first-run defaults, and a value saved in Admin always wins.
+
+| Control | Where | Live? |
+|---|---|---|
+| LLM mode, LiteLLM URL/key, model aliases, prices | Admin → AI models | yes — the LOB agents follow it too (sent with each request; their API key stays their own) |
+| Comms parallelism, context packs per pass, dashboard cards | Admin → Performance & scale | yes |
+| Update cadence (15 min first, then every 30 min or milestone) | Workflow editor → Comms step | yes |
+| API processes, agent steps per worker, DB pool, Postgres connection limit | `.env` + `make up`; **shown** in Admin → Performance & scale with current load | no — they size the processes and Postgres themselves, so they are read once at start-up |
+
+## 3. What changed, component by component
 
 **API (FastAPI).** `API_WORKERS` uvicorn workers (default 2; one per core for big estates). Sessions are signed cookies, so
 any worker serves anyone. Schema initialisation takes a Postgres advisory lock, so workers and replicas can start together.
@@ -44,7 +56,7 @@ messages load the newest 150, **Load earlier messages** pages back 100 at a time
 approvals, owner changes, failures, posted updates) plus everything on MIs you own or have open. Also *all*, *my MIs*,
 *key events* and *off* — remembered per browser.
 
-## 3. Usability for people without training
+## 4. Usability for people without training
 
 * **Welcome by role** on first sign-in (MIM manager, LOB lead, application or infrastructure engineer, executive viewer):
   the four things that role does, with links. *Got it* hides it; **?** → *Show the welcome again* brings it back.
@@ -62,7 +74,7 @@ approvals, owner changes, failures, posted updates) plus everything on MIs you o
 * **My MIs** = MIs you own **plus** unowned MIs you acted on as a person from any channel (resolved, approved, pushed an
   update…); resolved ones stay for 30 days. Approving any step on an unowned MI also makes you its owner.
 
-## 4. AI usage metering
+## 5. AI usage metering
 
 Every model call is one row in `mi_llm_call`: time, **incident, agent, model alias and name, input tokens, output tokens,
 latency, success** and **estimated cost**. Platform agents meter themselves in `mi.clients.llm`; the LOB agents (A2A)
@@ -82,10 +94,10 @@ name or alias, `"*"` for the rest, e.g. `{"mi-fast": [0.25, 1.25], "mi-reasoning
 
 **LiteLLM emulator** (`mock-litellm`, port 8800) is used when `LITELLM_BASE_URL` is empty. It returns real
 OpenAI-format responses with a `usage` block; "rewrite" prompts get the given text back unchanged and tag prompts get
-keyword tags, so it never invents facts. Set `LLM_MODE=live` to meter; in `rules` mode no model is called and the pages
+keyword tags, so it never invents facts. Set **Admin → AI models → LLM mode** to *live* to meter; in `rules` mode no model is called and the pages
 say so.
 
-## 5. Load test
+## 6. Load test
 
 ```bash
 LOAD_PASSWORD=<priya's password> python scripts/load_test.py --mis 200 --people 60 --messages 1500

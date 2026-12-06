@@ -1845,7 +1845,7 @@ const ADM_NAV = [
   ["Monitoring", [["health", "Integration health"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
+  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["scale", "Performance & scale"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (change records for context; emergency changes for Tier 3 steps), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
@@ -1952,6 +1952,16 @@ VIEWS.admin = async () => {
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
       <div class="out"></div></div>${g === "general" ? brandingCard() : ""}`;
+  } else if (tab === "scale") {
+    const sc = await api("/api/admin/scale"), L = sc.load;
+    body = `<div class="card" data-group="scale"><div class="row"><h2>Performance &amp; scale</h2><span class="spacer"></span><button class="primary" data-save="scale">Save</button></div>
+      <p class="small muted">Applied live within about 10 seconds, no restart. Raise them when many major incidents run at once.</p>
+      <div class="stats" style="margin:10px 0 14px">${[["Running MIs", L.running_mis], ["Largest war room", `${L.largest_war_room} people`], ["Approvals pending", L.pending_approvals], ["DB connections in use", L.db_connections], ["Database size", L.db_size]]
+        .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v" style="font-size:20px">${esc(String(v ?? "—"))}</div></div>`).join("")}</div>
+      <div class="form">${by("scale").map(field).join("")}</div><div class="out"></div></div>
+    <div class="card" style="margin-top:14px"><h2>Fixed when the platform starts</h2>
+      <p class="small muted">These size the processes and Postgres themselves, so they are read once at start-up and can't change while running. They are set in the deployment (<span class="mono">.env</span>, then <span class="mono">make up</span>) — shown here so you can see the current values.</p>
+      <table><tr><th>Setting</th><th>Now</th><th>Applies to</th><th>Guidance</th></tr>${sc.startup.map(x => `<tr><td><b>${esc(x.label)}</b><div class="small dim mono">${esc(x.key)}</div></td><td><b>${esc(String(x.value))}</b></td><td class="small">${esc(x.where)}</td><td class="small muted">${esc(x.why)}</td></tr>`).join("")}</table></div>`;
   } else if (tab === "usage") {
     body = `<div id="admusage"><div class="card"><div class="muted small"><span class="spin"></span> Loading AI usage…</div></div></div>`;
   } else if (tab === "network") {

@@ -102,6 +102,34 @@ async def test_connection(connector: str, request: Request, body: dict = Body(de
     return res
 
 
+@router.get("/api/admin/scale")
+def get_scale(request: Request) -> dict:
+    """What the platform is carrying now, and the sizes fixed when its processes start (shown, not editable:
+    they size processes and Postgres itself, so they change with a restart — see docs/15)."""
+    admin(request)
+    import os
+    one = lambda sql: (db.q1(sql) or {}).get("v")  # noqa: E731
+    load = {
+        "running_mis": one("SELECT count(*) AS v FROM mi_incident WHERE mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')"),
+        "largest_war_room": one("SELECT coalesce(max(n),0) AS v FROM (SELECT count(*) AS n FROM mi_warroom_member m JOIN mi_incident i "
+                                "ON i.number=m.incident WHERE i.stage NOT IN ('RESOLVED','REJECTED') GROUP BY m.incident) x"),
+        "pending_approvals": one("SELECT count(*) AS v FROM mi_approval WHERE status='pending'"),
+        "db_connections": one("SELECT count(*) AS v FROM pg_stat_activity WHERE datname=current_database()"),
+        "db_size": one("SELECT pg_size_pretty(pg_database_size(current_database())) AS v"),
+    }
+    startup = [
+        {"key": "API_WORKERS", "label": "Cockpit API processes", "value": os.environ.get("API_WORKERS", "2"),
+         "where": "API container", "why": "one per CPU core for large estates"},
+        {"key": "WORKER_ACTIVITIES", "label": "Agent steps in parallel per worker", "value": os.environ.get("WORKER_ACTIVITIES", "64"),
+         "where": "worker container", "why": "add worker replicas to scale out"},
+        {"key": "PG_POOL_MAX", "label": "DB connections per process", "value": os.environ.get("PG_POOL_MAX", "16"),
+         "where": "every process", "why": ""},
+        {"key": "PG_MAX_CONNECTIONS", "label": "Postgres connection limit", "value": one("SELECT current_setting('max_connections') AS v"),
+         "where": "Postgres", "why": "≥ API processes × pool + workers × pool + 40"},
+    ]
+    return {"load": load, "startup": startup}
+
+
 @router.get("/api/admin/health")
 def get_health(request: Request) -> dict:
     admin(request)

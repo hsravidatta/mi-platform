@@ -179,6 +179,10 @@ def investigate_lob(lob: str, context: dict) -> dict:
         context = {**context, "context": ctx.for_agents(number)}
     except Exception:
         pass
+    # The LOB agents follow Admin → AI models (mode, LiteLLM URL, model alias) instead of their own .env; their API
+    # key stays their own (never sent to an agent).
+    context = {**context, "llm": {"mode": settings.llm_mode, "base_url": settings.litellm_url or "",
+                                  "model": settings.model_fast}}
     try:
         f = a2a_client.investigate(lob, context)
     except Exception as exc:

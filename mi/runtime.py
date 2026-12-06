@@ -202,6 +202,13 @@ DEFS: list[Def] = [
     Def("comms_timezone", "general", "Time zone for update times", "str", "comms_timezone", "COMMS_TIMEZONE",
         "IANA name used in war-room and exec updates, e.g. Asia/Kolkata, Europe/Berlin, UTC"),
     Def("demo_speed", "general", "Demo speed (business time ÷ wall time)", "float", "demo_speed", "DEMO_SPEED"),
+    # Performance & scale (live: read on every pass, no restart)
+    Def("comms_workers", "scale", "Comms agent: MIs prepared in parallel", "int", None, "COMMS_WORKERS",
+        "each 20-second pass; raise when hundreds of MIs run", default=8),
+    Def("context_per_tick", "scale", "Context agent: packs refreshed per pass", "int", None, "CONTEXT_PER_TICK",
+        "stalest first; each pack queries ServiceNow, OpsRamp, Dynatrace, AppDynamics and Splunk", default=10),
+    Def("dash_cards", "scale", "Dashboard: full MI cards", "int", None, "DASH_CARDS",
+        "the rest are counted in the stage × priority grid", default=12),
     Def("health_interval_s", "health", "Health check interval (s)", "int", "health_interval_s", "HEALTH_INTERVAL_S", "", default=60),
     Def("health_fail_threshold", "health", "Failures before alerting", "int", "health_fail_threshold", "HEALTH_FAIL_THRESHOLD", "consecutive failed checks", default=2),
     Def("health_notify_teams", "health", "Post integration alerts to Teams", "bool", "health_notify_teams", "HEALTH_NOTIFY_TEAMS", "", default=True),

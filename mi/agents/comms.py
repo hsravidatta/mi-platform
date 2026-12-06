@@ -247,13 +247,18 @@ def listing(number: str) -> dict:
 
 
 # ------------------------------------------------------------------ cadence (called every 20 s)
-COMMS_WORKERS = int(os.environ.get("COMMS_WORKERS", "8"))
-CONTEXT_PER_TICK = int(os.environ.get("CONTEXT_PER_TICK", "10"))
+def _knob(key: str, default: int) -> int:
+    """Admin → Performance & scale (live), else .env, else the default."""
+    try:
+        from mi import runtime
+        return max(1, int(runtime.get(key) or default))
+    except Exception:
+        return default
 
 
 def tick() -> dict:
-    """One pass over the running MIs. Built for hundreds of them: MIs are handled in parallel (COMMS_WORKERS), and
-    context refresh — the expensive part — is capped per pass (CONTEXT_PER_TICK, stalest first)."""
+    """One pass over the running MIs. Built for hundreds of them: MIs are handled in parallel, and
+    context refresh — the expensive part — is capped per pass (stalest first). Both are set in Admin → Performance & scale."""
     cfg = _cfg()
     out = {"drafted": 0, "auto_posted": 0, "context": 0, "mis": 0}
     if not cfg["enabled"]:
@@ -265,9 +270,9 @@ def tick() -> dict:
     stale = db.q("SELECT i.number FROM mi_incident i LEFT JOIN mi_context c ON c.incident=i.number WHERE i.mode='mi' "
                  "AND NOT i.historical AND i.declared_at IS NOT NULL AND i.stage NOT IN ('RESOLVED','REJECTED') "
                  "AND (c.updated_at IS NULL OR c.updated_at < now() - interval '10 minutes') "
-                 "ORDER BY c.updated_at NULLS FIRST LIMIT %s", (CONTEXT_PER_TICK,))
+                 "ORDER BY c.updated_at NULLS FIRST LIMIT %s", (_knob("context_per_tick", 10),))
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=max(1, COMMS_WORKERS)) as pool:
+    with ThreadPoolExecutor(max_workers=_knob("comms_workers", 8)) as pool:
         out["context"] = sum(pool.map(_context_one, [r["number"] for r in stale]))
         for r in pool.map(lambda m: _tick_one(m, cfg, now), mis):
             out["drafted"] += r["drafted"]

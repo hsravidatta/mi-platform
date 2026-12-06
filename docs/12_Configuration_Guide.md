@@ -404,7 +404,9 @@ Fixed in v0.8 (these broke real instances even with correct credentials):
 - ServiceNow errors are reported in plain words (401/403/404, hibernation, HTML instead of JSON) in logs, Health and
   the test, instead of a bare HTTP error.
 
-## Scale and AI usage settings (.env)
+## Scale and AI usage settings
+
+Live controls are in **Admin → Performance & scale** and **Admin → AI models** (saved values win over `.env`). Only the process sizes (first four rows) need `.env` and a restart.
 
 | Variable | Default | Meaning |
 |---|---|---|

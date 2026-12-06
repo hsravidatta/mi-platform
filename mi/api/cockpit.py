@@ -319,7 +319,12 @@ async def dashboard() -> dict:
         return v
 
 
-DASH_CARDS = int(os.environ.get("DASH_CARDS", "12"))
+def _dash_cards() -> int:
+    try:
+        from mi import runtime
+        return max(3, int(runtime.get("dash_cards") or 12))
+    except Exception:
+        return 12
 
 
 def _dashboard_db(ag: dict, ls: dict) -> dict:
@@ -331,7 +336,7 @@ def _dashboard_db(ag: dict, ls: dict) -> dict:
                 f"FROM mi_incident WHERE {ACTIVE}") or {}
     matrix = db.q(f"SELECT stage, priority, count(*) AS n FROM mi_incident WHERE {ACTIVE} GROUP BY 1, 2")
     top = db.q(f"SELECT * FROM mi_incident WHERE {ACTIVE} ORDER BY (number IN (SELECT incident FROM mi_approval "
-               f"WHERE status='pending')) DESC, priority, created_at DESC LIMIT %s", (DASH_CARDS,))
+               f"WHERE status='pending')) DESC, priority, created_at DESC LIMIT %s", (_dash_cards(),))
     cards = cards_for(top)
     watch = db.q("SELECT number, title, priority, stage, parent FROM mi_incident WHERE mode IN ('watch') AND NOT historical "
                  "AND stage NOT IN ('RESOLVED','REJECTED') ORDER BY created_at DESC LIMIT 10")
