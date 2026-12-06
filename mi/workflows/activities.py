@@ -158,6 +158,9 @@ def summarize(number: str, post_exec: bool = False) -> dict:
                 f"Major Incident Summary v{body['version']}: {body['headline']}",
                 evidence=body["current_understanding"]["evidence"],
                 payload={"version": body["version"], "changed": body["changed_since_previous"]})
+    from mi import workflowdef
+    if workflowdef.enabled(workflowdef.active(), "comms"):
+        return {"version": body["version"]}     # the Comms agent posts updates (with owner approval)
     inc = _inc(number)
     if inc:
         _sn().work_note("incident", inc["sys_id"], f"MI Summary v{body['version']}: {body['exec']}")
@@ -171,6 +174,11 @@ def summarize(number: str, post_exec: bool = False) -> dict:
 @activity.defn(name="investigate_lob")
 def investigate_lob(lob: str, context: dict) -> dict:
     number = context["number"]
+    try:                                       # the Context agent's pack travels with the request
+        from mi.agents import context as ctx
+        context = {**context, "context": ctx.for_agents(number)}
+    except Exception:
+        pass
     try:
         f = a2a_client.investigate(lob, context)
     except Exception as exc:
@@ -468,6 +476,12 @@ def load_workflow_def(number: str) -> dict:
     return wf
 
 
+@activity.defn(name="comms_tick")
+def comms_tick() -> dict:
+    from mi.agents import comms
+    return comms.tick()
+
+
 @activity.defn(name="teams_sync")
 def teams_sync() -> dict:
     from mi import m365
@@ -482,6 +496,6 @@ def health_checks() -> int:
     return max(15, int(settings.health_interval_s))
 
 
-ALL = [teams_sync, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
+ALL = [comms_tick, teams_sync, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
        verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report]

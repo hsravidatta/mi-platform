@@ -2,12 +2,15 @@
 
 - Connect: a person connects their M365 account (OAuth code + PKCE, same Entra app as sign-in; or the emulator).
   Their refresh token is stored encrypted; the platform acts on their behalf (delegated permissions only).
-- Per-MI channels: war room + exec channel (and the bridge meeting) come from ServiceNow fields (ServiceNow creates
-  the Teams channel for the MI) or are set in the MI workspace (paste a link or pick from the person's teams).
-- Out: agent updates → war-room channel, summaries / RCA → exec channel (ChannelMessage.Send), via an outbox so a
+- Per-MI channels: ServiceNow creates the MI's war-room channel with a scheduled meeting in it (the one place where
+  SMEs and the MIM manager talk and meet) and writes both links onto the MI; the meeting is also found from its invite
+  in the channel. The exec channel is the MIM manager's: pasted on the MI, or the default. Both can be set in the MI
+  workspace (paste a link or pick from the person's teams).
+- Out: agent updates → war-room channel, approved exec updates / RCA → exec channel (ChannelMessage.Send), via an outbox so a
   Graph outage never blocks the MI. Fallback: Workflows webhook, then Cockpit only.
 - In: new channel messages → war room (ChannelMessage.Read.All, admin consent), meeting transcripts →
-  war room (OnlineMeetingTranscript.Read.All, admin consent). Uploaded transcript files work without any consent.
+  war room after the meeting ends (OnlineMeetingTranscript.Read.All, admin consent; standard/shared channels only, not
+  private channels). Uploaded transcript files work without any consent.
 """
 from __future__ import annotations
 
@@ -331,7 +334,7 @@ def bind_meeting(incident: str, join_url: str, source: str, by: str) -> None:
     db.q("INSERT INTO mi_teams_meeting (incident, join_url, source) VALUES (%s,%s,%s) ON CONFLICT (incident) DO UPDATE "
          "SET join_url=EXCLUDED.join_url, source=EXCLUDED.source, meeting_id=NULL, updated_at=now()",
          (incident, join_url.strip(), source))
-    events.emit(incident, by, "teams_bound", f"Bridge meeting set ({source})", actor_type="system")
+    events.emit(incident, by, "teams_bound", f"War-room meeting set ({source})", actor_type="system")
 
 
 def unbind(incident: str, purpose: str) -> None:
@@ -342,9 +345,10 @@ def unbind(incident: str, purpose: str) -> None:
 
 
 def bind_from_servicenow(incident: str, record: dict) -> list[str]:
-    """ServiceNow (MIM + Teams integration) writes the channel / meeting links onto the MI record."""
+    """ServiceNow (MIM + Teams integration) creates each MI's war-room channel with its scheduled meeting and writes
+    both links onto the MI record. The exec channel is not created by ServiceNow: the MIM manager pastes it."""
     done = []
-    for purpose, field in (("warroom", settings.m365_sn_field_warroom), ("exec", settings.m365_sn_field_exec)):
+    for purpose, field in (("warroom", settings.m365_sn_field_warroom),):
         link = (record.get(field) or "").strip() if field else ""
         if link and not db.q1("SELECT 1 AS x FROM mi_teams_binding WHERE incident=%s AND purpose=%s AND source='manual'",
                               (incident, purpose)):
@@ -364,8 +368,26 @@ def bind_from_servicenow(incident: str, record: dict) -> list[str]:
     return done
 
 
+_EMU_EXEC: dict = {}
+
+
+def default_link(purpose: str) -> str:
+    """Admin default; in emulator mode the emulator's standing "MI Exec Updates" channel stands in for the exec
+    channel a MIM team keeps (so the demo shows exec posting without anyone pasting a link)."""
+    v = {"warroom": settings.m365_default_warroom, "exec": settings.m365_default_exec}.get(purpose, "") or ""
+    if v or purpose != "exec" or mode() != "emulator":
+        return v
+    if not _EMU_EXEC.get("link"):
+        try:
+            _EMU_EXEC["link"] = httpx.get(settings.graph_url.rstrip("/").removesuffix("/v1.0") + "/lab/exec-channel",
+                                          timeout=3).json()["link"]
+        except Exception:
+            return ""
+    return _EMU_EXEC["link"]
+
+
 def bind_defaults(incident: str) -> None:
-    for purpose, link in (("warroom", settings.m365_default_warroom), ("exec", settings.m365_default_exec)):
+    for purpose, link in (("warroom", default_link("warroom")), ("exec", default_link("exec"))):
         if link and not db.q1("SELECT 1 AS x FROM mi_teams_binding WHERE incident=%s AND purpose=%s", (incident, purpose)):
             try:
                 bind(incident, purpose, link, "default", "Admin default")
@@ -507,9 +529,13 @@ def pull_messages(incident: str) -> int:
         newest = since
         for m in sorted(msgs, key=lambda x: x.get("createdDateTime", "")):
             ts = dt.datetime.fromisoformat(m["createdDateTime"].replace("Z", "+00:00"))
+            raw = (m.get("body") or {}).get("content", "")
+            join = re.search(r"https://teams\.microsoft\.com/l/meetup-join/[^\s\"'<>]+", raw)
+            if join and purpose == "warroom" and not db.q1("SELECT 1 AS x FROM mi_teams_meeting WHERE incident=%s", (incident,)):
+                bind_meeting(incident, html.unescape(join.group(0)), "channel", "war-room channel")   # the scheduled meeting's invite
             if (since and ts <= since) or m.get("id") in posted:
                 continue
-            text = _strip_html((m.get("body") or {}).get("content", ""))
+            text = _strip_html(raw)
             if not text or text.startswith("[MI Agent]"):
                 continue
             who = ((m.get("from") or {}).get("user") or {}).get("displayName") or "Teams user"
@@ -561,7 +587,7 @@ def ingest_transcript(incident: str, content: str, source: str, name: str, by: s
         tags = scribe.classify(text)
         if not any(t in tags for t in ("decision", "action", "customer_impact", "hypothesis", "observation")):
             continue
-        warroom.post(incident, who, "transcript", f"(bridge call {ts}) {text}"[:2000], team="Bridge call")
+        warroom.post(incident, who, "transcript", f"(war-room meeting {ts}) {text}"[:2000], team="War-room meeting")
         captured += 1
     events.emit(incident, "agent-scribe", "transcript_ingested",
                 f"Transcript '{name}' ({source}): {len(lines)} lines, {len(turns)} speaker turns, {captured} captured "
@@ -614,7 +640,7 @@ def sync() -> dict:
     out = {"bound": 0, "pulled": 0, "transcripts": 0}
     active = db.q("SELECT number, sys_id FROM mi_incident WHERE mode='mi' AND NOT historical AND declared_at IS NOT NULL "
                   "AND (stage NOT IN ('RESOLVED','REJECTED') OR resolved_at > now() - interval '30 minutes')")
-    fields = [f for f in (settings.m365_sn_field_warroom, settings.m365_sn_field_exec, settings.m365_sn_field_meeting) if f]
+    fields = [f for f in (settings.m365_sn_field_warroom, settings.m365_sn_field_meeting) if f]
     for inc in active:
         if fields:
             try:
@@ -639,5 +665,5 @@ def overview(incident: str) -> dict:
     return {"mode": mode(), "bindings": b, "outbox": ob, "transcripts": tr, "poster": poster,
             "read_messages": getattr(settings, "m365_read_messages", False),
             "read_transcripts": getattr(settings, "m365_read_transcripts", False),
-            "sn_fields": {"warroom": settings.m365_sn_field_warroom, "exec": settings.m365_sn_field_exec,
-                          "meeting": settings.m365_sn_field_meeting}}
+            "sn_fields": {"warroom": settings.m365_sn_field_warroom, "meeting": settings.m365_sn_field_meeting},
+            "default_exec": bool(settings.m365_default_exec)}

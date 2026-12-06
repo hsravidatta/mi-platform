@@ -155,6 +155,7 @@ CREATE INDEX IF NOT EXISTS mi_approval_status ON mi_approval (status, incident);
 
 _pool = None
 _pool_lock = threading.Lock()
+_db_seen = {"ok": False}
 
 
 def _get_pool():
@@ -165,7 +166,7 @@ def _get_pool():
             if _pool is None:
                 try:
                     from psycopg_pool import ConnectionPool
-                    _pool = ConnectionPool(settings.pg_dsn, min_size=1, max_size=int(os.environ.get("PG_POOL_MAX", "16")),
+                    _pool = ConnectionPool(settings.pg_dsn, min_size=0, max_size=int(os.environ.get("PG_POOL_MAX", "16")),
                                            kwargs={"autocommit": True, "row_factory": dict_row}, open=True,
                                            check=ConnectionPool.check_connection)
                     import atexit
@@ -178,11 +179,12 @@ def _get_pool():
 @contextmanager
 def conn() -> Iterator[psycopg.Connection]:
     pool = _get_pool()
-    if pool:
-        with pool.connection() as c:
+    if pool and _db_seen["ok"]:          # until the database has answered once, connect directly so a DB that is down
+        with pool.connection(timeout=15) as c:   # fails at once instead of waiting for the pool
             yield c
         return
-    with psycopg.connect(settings.pg_dsn, autocommit=True, row_factory=dict_row) as c:
+    with psycopg.connect(settings.pg_dsn, autocommit=True, row_factory=dict_row, connect_timeout=5) as c:
+        _db_seen["ok"] = True
         yield c
 
 

@@ -20,7 +20,7 @@ This set of documents is a **blueprint for generating the code and the applicati
 | `11_Resilience_Patterns.md` | Netflix/Uber-inspired stability: prioritised load shedding, adaptive concurrency, breakers, retry budgets, degradation ladder, automated chaos, canary/shadow, SLOs, dead man's switch | Engineers, SRE |
 | `12_Configuration_Guide.md` | **What to configure** for real systems: ServiceNow PDI, Teams channels + war room, agents, on-call roster, landscape, LiteLLM, sign-in (local + Entra ID) | Whoever deploys it |
 | `13_Technology_Stack.md` | **Every tool and technology** (front end, back end, data, agents, integrations, delivery, security), with purpose and as-built vs target | Everyone |
-| `14_Teams_Agents_and_Workflow.md` | **Teams per MI** with the MIM manager's Microsoft 365 token (channels from ServiceNow, posting, reading replies and transcripts, permissions), **SolarWinds**, the **agent registry** (what each agent does, registering external agents) and the **workflow editor** | Whoever deploys it, agent owners |
+| `14_Teams_Integrations_Agents_Workflow.md` | **Teams per MI** (war-room channel + meeting from ServiceNow, exec channel from the MIM manager, permissions), the **integrations** (ServiceNow modules, OpsRamp, Dynatrace, Splunk, AppDynamics), the **Context** and **Comms** agents, the **agent registry**, the **workflow** and its update cadence, and **white-labelling** | Whoever deploys it, agent owners, MIM leads |
 | `07_Multi_Incident_and_A2A.md` | Managing **multiple concurrent P1/P2** incidents (sync, watch mode, Incident Coordinator, fairness) and **A2A without admin or client ID/secret** (API key, tunnels, Copilot Studio steps, admin-free showcase) | Architects, engineers |
 
 ## Key decisions
@@ -35,7 +35,7 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D7 | Integrations that need corporate admin get **manual triggers** that feed the same intake path as the future integration | 01 §7 |
 | D9 | **Multiple P1/P2** handled concurrently: workflow per incident, P2 watch mode, Incident Coordinator for child/merge/major-event | 07 Part A |
 | D10 | **No flat files.** Every event source is ingested by API pull (watermark) or push; emulators implement the vendor's real endpoints, so go-live is a base-URL and credential change | 06 |
-| D11 | ERP = **SAP S/4HANA** (+ SAP Integration Suite) and **Salesforce**. The hero scenario spans both, with a real Salesforce Trust API call | 03 §4, 06 §3.3–3.5 |
+| D11 | ERP = **SAP S/4HANA** (+ SAP Integration Suite) and **Salesforce**. The hero scenario spans both (demo lab) | 03 §4, 06 §3.3–3.5 |
 | D12 | A2A uses **API-key auth** (Copilot Studio supports None / API key / OAuth). No client ID/secret; approvals over A2A need a one-time code | 07 Part B |
 | D13 | Dedicated **Summary agent** (single source of facts for all comms) and **RCA agent** (evidence-based, human-approved, written to ServiceNow Problem) | 08 |
 | D14 | **Model tiers by alias**: Laya (local, Apache 2.0) for typed decisions D1–D9 with escalation; Claude Haiku 5.5 / Sonnet 5.5 / Opus 5.5 via your LiteLLM for language and reasoning; local Qwen3 embeddings/reranker | 10 |
@@ -50,11 +50,16 @@ This set of documents is a **blueprint for generating the code and the applicati
 | D23 | **Settings, users, roles and SSO are managed in the MI Cockpit (Admin)**, stored in Postgres (secrets encrypted), applied live; `.env` and `access.yaml` are only the initial values | 12 §9 |
 | D24 | **Automatic integration health checks** in a durable Temporal workflow, with step-by-step diagnostics, alerts and a banner for everyone | 12 §9–10 |
 | D25 | **Teams per MI through Microsoft Graph with the MIM manager's delegated token** (ServiceNow supplies the channel links; outbox + Temporal sync; posting needs only user consent, reading messages/transcripts needs admin consent; transcript upload as the no-consent path). Workflows webhooks become the fallback. Supersedes D4 for posting | 14 §1 |
-| D26 | **SolarWinds Orion** via SWIS REST (read-only account) for network device health | 14 §2 |
+| D26 | ~~SolarWinds Orion via SWIS REST~~ superseded by D31 | 14 §2 |
 | D27 | **Agent registry**: investigating agents are data, not code: registered at runtime from their A2A card, hosted anywhere, each with triggers, a tool allow-list and its own keys | 14 §3 |
 | D28 | **Versioned MI workflow definition**, editable by admin / `workflow_admin`; a running MI keeps its version; human approvals cannot be removed | 14 §4 |
 | D29 | **MI intake agent** pulls ServiceNow (changes every 5 s + a sweep of open major incidents every minute and at start-up); MIM Workbench *accepted* starts an already-declared MI; pollers survive ServiceNow outages | 12 §1.1 |
 | D30 | **Aliases** for integrations (e.g. ServiceNow = IRIS / DSNow) shown everywhere people read text | 12 §1.2 |
+| D31 | **Integrations limited to ServiceNow (MIM, Change, Problem, ITOM), OpsRamp, Dynatrace, Splunk, AppDynamics and Teams**; SolarWinds, CloudWatch and Azure Monitor reach the platform through OpsRamp; SAP/Salesforce become a demo lab | 14 §2 |
+| D32 | **Context agent** owns the CMDB/change/problem/alert lookups (one pack per MI, refreshed); intake only detects, the Commander only decides | 14 §3 |
+| D33 | **Comms agent**: initial update ≤ 15 min, then every 30 min or milestone; the MI owner approves and may edit; manual push for MIM managers; no auto-posting by default | 14 §4.2 |
+| D34 | **One war-room channel per MI with its scheduled meeting** (from ServiceNow); the exec channel is the MIM team's own | 14 §1 |
+| D35 | **White-labelling**: product name and dark/light logos | 14 §5 |
 | D8 | Separation of duties: no LLM agent executes changes; a deterministic **executor** runs approved runbooks after an OPA check and re-validation | 01 §9, 03 §7.7 |
 
 ## As built (v0.7) vs blueprint
@@ -79,7 +84,7 @@ This set of documents is a **blueprint for generating the code and the applicati
 ## What's real vs synthetic in the demo
 | Real | Synthetic / simulated |
 |---|---|
-| Salesforce Trust API (public status) | SAP S/4HANA, SAP Basis, SAP Integration Suite, Salesforce org (emulators with real API paths) |
+| — | SAP S/4HANA, SAP Basis, SAP Integration Suite, Salesforce org (emulators with real API paths) |
 | ServiceNow PDI (records, MIM Workbench, KB) | Company, people, history, documents (fictional) |
 | Teams channel posts and @mention commands | OpsRamp source (alerts are OpsRamp-format, generated by real lab monitoring) |
 | Lab services, their faults, metrics, logs and runbook fixes | Outlook mailbox (mock; optional real send via your Power Automate) |

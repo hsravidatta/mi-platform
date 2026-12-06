@@ -303,10 +303,30 @@ class TeamsSyncWorkflow:
     @workflow.run
     async def run(self) -> None:
         for _ in range(500):
-            await workflow.execute_activity("teams_sync", start_to_close_timeout=timedelta(minutes=2),
-                                            retry_policy=RetryPolicy(maximum_attempts=1))
+            try:
+                await workflow.execute_activity("teams_sync", start_to_close_timeout=timedelta(minutes=2),
+                                                retry_policy=RetryPolicy(maximum_attempts=1))
+            except ActivityError:
+                pass                                   # a Graph/Teams error never ends the poller
             await workflow.sleep(timedelta(seconds=10))
         workflow.continue_as_new()
 
 
-ALL = [TeamsSyncWorkflow, HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]
+@workflow.defn
+class CommsWorkflow:
+    """Comms agent cadence for every open MI (every 20 s): drafts initial / scheduled / milestone / final updates,
+    reminds the owner when one is due, refreshes each MI's context pack every 10 minutes."""
+
+    @workflow.run
+    async def run(self) -> None:
+        for _ in range(400):
+            try:
+                await workflow.execute_activity("comms_tick", start_to_close_timeout=timedelta(minutes=3),
+                                                retry_policy=RetryPolicy(maximum_attempts=1))
+            except ActivityError:
+                pass
+            await workflow.sleep(timedelta(seconds=20))
+        workflow.continue_as_new()
+
+
+ALL = [CommsWorkflow, TeamsSyncWorkflow, HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]

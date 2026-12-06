@@ -25,6 +25,8 @@ class Triage(TypedDict, total=False):
     alerts: list[dict]
     similar: dict
     kb: list[dict]
+    changes: list[dict]
+    problems: list[dict]
     lobs: list[str]
     agent_reasons: dict
     allowed: dict | None
@@ -42,33 +44,13 @@ def load(s: Triage) -> Triage:
     return {"incident": inc, "ci": inc.get("cmdb_ci", ""), "service": inc.get("business_service", "")}
 
 
-def impact(s: Triage) -> Triage:
-    rels = _t("sn.cmdb.relationships", {"ci": s["ci"]}, s["number"])["relationships"] if s["ci"] else []
-    cis = {s["ci"]} if s["ci"] else set()
-    services = {s["service"]} if s["service"] else set()
-    for r in rels:
-        for name in (r["parent"], r["child"]):
-            (services if name and name[0].isupper() else cis).add(name)
-    # second hop for services that depend on the impacted CIs (e.g. Salesforce → SAP order integration)
-    for ci in list(cis):
-        if ci == s["ci"]:
-            continue
-        for r in _t("sn.cmdb.relationships", {"ci": ci}, s["number"])["relationships"]:
-            if r["parent"] and r["parent"][0].isupper():
-                services.add(r["parent"])
-    return {"impacted_cis": sorted(c for c in cis if c), "impacted_services": sorted(x for x in services if x)}
-
-
-def alerts(s: Triage) -> Triage:
-    res = _t("opsramp.alerts", {"minutes": 60}, s["number"])["alerts"]
-    related = [a for a in res if a["resource"] in s["impacted_cis"] or a["app"] in s["impacted_services"]]
-    return {"alerts": related or res[:10]}
-
-
-def history(s: Triage) -> Triage:
-    symptoms = " ".join([s["incident"].get("short_description", "")] + [a["subject"] for a in s["alerts"][:5]])
-    return {"similar": _t("sn.history.similar", {"ci": s["ci"]}, s["number"]),
-            "kb": _t("kb.search", {"q": symptoms}, s["number"])["results"]}
+def context(s: Triage) -> Triage:
+    """CMDB impact, changes, problems, alerts and history come from the Context agent's pack (built here, at triage)."""
+    from mi.agents import context as ctx
+    c = ctx.build(s["number"])
+    return {"impacted_cis": c["impacted_cis"], "impacted_services": c["impacted_services"],
+            "alerts": c["alerts"]["opsramp"], "similar": c["similar"], "kb": c["kb"],
+            "changes": c["changes"], "problems": c["problems"]}
 
 
 def decide(s: Triage) -> Triage:
@@ -89,7 +71,8 @@ def decide(s: Triage) -> Triage:
     crit = [a for a in s["alerts"] if a["state"] == "CRITICAL"]
     return {"lobs": [a["id"] for a in picked], "agent_reasons": {a["id"]: a["why"] for a in picked},
             "recommend_mi": p1 or len(crit) >= 2,
-            "evidence": [f"alert:{a['id']}" for a in crit[:5]] + [f"inc:{i['number']}" for i in s["similar"]["incidents"][:2]]}
+            "evidence": [f"alert:{a['id']}" for a in crit[:5]] + [f"inc:{i['number']}" for i in s["similar"]["incidents"][:2]]
+            + [f"chg:{c['number']}" for c in s.get("changes", []) if c.get("suspicious")][:2]}
 
 
 def narrate(s: Triage) -> Triage:
@@ -98,6 +81,9 @@ def narrate(s: Triage) -> Triage:
     template = (f"{s['incident'].get('short_description', 'Incident')} affects {', '.join(s['impacted_services']) or s['service']}. "
                 f"{len(crit)} critical alerts correlate ({', '.join(sorted({a['subject'].split(' on ')[0] for a in crit})[:4])}). "
                 + (f"Similar past major incident: {sim[0]['number']} ({sim[0]['short_description']}). " if sim else "")
+                + "".join(f"Change {c['number']} ({c['short_description']}) {c['suspicious']}. "
+                          for c in s.get("changes", []) if c.get("suspicious"))[:300]
+                + "".join(f"Open problem {p['number']}: {p['short_description']}. " for p in s.get("problems", [])[:1])
                 + ("Recommend declaring a Major Incident." if s["recommend_mi"] else "Monitoring; MI criteria not met."))
     text = llm.complete("reasoning", "You are the IT Major Incident Commander. Write 3 factual sentences. "
                         "Only use the facts given. No speculation.", template) or template
@@ -105,12 +91,10 @@ def narrate(s: Triage) -> Triage:
 
 
 _g = StateGraph(Triage)
-for name, fn in (("load", load), ("impact", impact), ("alerts", alerts), ("history", history),
-                 ("decide", decide), ("narrate", narrate)):
+for name, fn in (("load", load), ("context", context), ("decide", decide), ("narrate", narrate)):
     _g.add_node(name, fn)
 _g.add_edge(START, "load")
-for a, b in (("load", "impact"), ("impact", "alerts"), ("alerts", "history"), ("history", "decide"),
-             ("decide", "narrate"), ("narrate", END)):
+for a, b in (("load", "context"), ("context", "decide"), ("decide", "narrate"), ("narrate", END)):
     _g.add_edge(a, b)
 TRIAGE = _g.compile()
 

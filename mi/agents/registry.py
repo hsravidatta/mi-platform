@@ -42,39 +42,45 @@ CREATE TABLE IF NOT EXISTS mi_agent (
 );
 """
 
+SEED_VERSION = "0.10"   # bump when the built-in agents' tools or descriptions change: existing rows are updated once
 SEED = {
     "erp": dict(name="ERP agent (SAP + Salesforce)", owner="ERP-SAP-Basis", repo="mi-agent-erp",
                 description="Investigates SAP S/4HANA, SAP Integration Suite (CPI) and Salesforce order-flow problems.",
-                functions=["SAP work processes (SM50): exhausted / stuck dialog WPs",
-                           "SAP enqueue locks (SM12) on order tables", "SAP background jobs (SM37) and short dumps (ST22)",
-                           "CPI failed messages for the Salesforce → S/4HANA iFlow",
-                           "Salesforce order backlog and Trust status", "Recent ServiceNow changes on SAP CIs",
+                functions=["Dynatrace problems and AppDynamics health-rule violations on SAP and Salesforce services",
+                           "Splunk errors from the SAP application servers and the CPI iFlow",
+                           "SAP work processes (SM50), enqueue locks (SM12), jobs (SM37), dumps (ST22) when SAP is reachable",
+                           "CPI failed messages and the Salesforce order backlog",
+                           "Recent ServiceNow changes on SAP CIs",
                            "Returns root cause / ruled out with evidence; proposes (never runs) remediation"],
                 triggers={"keywords": ["sap", "s4", "erp", "sfdc", "salesforce", "cpi", "order"], "on_every_p1": False},
-                tools=["sap.wp.status", "sap.enqueue.locks", "sap.job.status", "sap.dumps.recent", "sap.db.blocking",
-                       "cpi.failed.messages", "sfdc.order.backlog", "sfdc.trust.status", "sn.change.recent"]),
+                tools=["dynatrace.problems", "appd.violations", "splunk.search", "sap.wp.status", "sap.enqueue.locks",
+                       "sap.job.status", "sap.dumps.recent", "sap.db.blocking", "cpi.failed.messages", "sfdc.order.backlog",
+                       "sn.change.recent"]),
     "network": dict(name="Network agent", owner="Network-Ops", repo="mi-agent-network",
                     description="Rules network causes in or out: WAN, DNS, proxy, firewall, switches and routers.",
-                    functions=["OpsRamp network alerts in the last hour", "SolarWinds node and interface health "
-                               "(down devices, packet loss, saturated links, active alerts)",
-                               "Recent network changes and CMDB relationships", "Says why a network signal is or "
-                               "isn't enough to explain the outage"],
+                    functions=["Network device alerts in OpsRamp (where SolarWinds and cloud network data arrive)",
+                               "ServiceNow ITOM Health alerts on network CIs",
+                               "Dynatrace problems with a network root cause",
+                               "Recent network changes and CMDB relationships",
+                               "Says why a network signal is or isn't enough to explain the outage"],
                     triggers={"keywords": ["dns", "proxy", "wan", "firewall", "switch", "router", "vpn", "network",
                                            "internet"], "on_every_p1": True},
-                    tools=["opsramp.alerts", "solarwinds.nodes", "solarwinds.interfaces", "solarwinds.alerts",
-                           "sn.change.recent", "sn.cmdb.relationships"]),
+                    tools=["opsramp.alerts", "sn.itom.alerts", "dynatrace.problems", "sn.change.window",
+                           "sn.cmdb.relationships"]),
     "security": dict(name="Security agent", owner="SecOps", repo="mi-agent-security",
                      description="Looks for security signals (EDR, proxy denials, IAM, phishing) and rules security in or out.",
-                     functions=["Security alerts from OpsRamp (EDR, IAM, proxy denials)", "Flags a possible security "
-                                "cause for the SecOps lead; otherwise rules security out"],
+                     functions=["Security alerts in OpsRamp and ServiceNow ITOM Health (EDR, IAM, proxy denials)",
+                                "Splunk security-relevant errors (auth failures, denials) on the impacted hosts",
+                                "Flags a possible security cause for the SecOps lead; otherwise rules security out"],
                      triggers={"keywords": ["security", "edr", "phish", "ransom", "iam", "login"], "on_every_p1": True},
-                     tools=["opsramp.alerts", "sn.incident.get"]),
+                     tools=["opsramp.alerts", "sn.itom.alerts", "splunk.search", "sn.incident.get"]),
     "cloud": dict(name="Cloud agent", owner="Cloud-Platform", repo="mi-agent-cloud",
                   description="Checks hosts, VMs and platform capacity, and separates symptoms from causes.",
-                  functions=["Host / VM CPU and memory alerts on the impacted CIs", "Platform saturation as a "
-                             "symptom vs cause (e.g. SAP DB host CPU)", "Recent hosting changes"],
+                  functions=["Host / VM CPU and memory: OpsRamp alerts (CloudWatch, Azure Monitor) and Dynatrace problems",
+                             "AppDynamics node health on the impacted applications",
+                             "Platform saturation as a symptom vs cause (e.g. SAP DB host CPU)", "Recent hosting changes"],
                   triggers={"keywords": ["vm-", "host", "aws", "azure", "k8s", "linux", "windows"], "on_every_p1": True},
-                  tools=["opsramp.alerts", "sap.wp.status", "sn.change.recent"]),
+                  tools=["opsramp.alerts", "dynatrace.problems", "appd.violations", "sap.wp.status", "sn.change.recent"]),
 }
 
 
@@ -91,6 +97,28 @@ def init() -> None:
              (aid, d["name"], d["description"], db.j(d["functions"]), d["owner"], url, d["repo"], db.j(d["triggers"]),
               db.j(d["tools"]), runtime.encrypt(settings.a2a_api_key) if settings.a2a_api_key else None,
               runtime.encrypt(key) if key else None))
+    _upgrade_seeded()
+
+
+def _upgrade_seeded() -> None:
+    """Once per SEED_VERSION: built-in agents get the new descriptions and default tools (tools an admin added are
+    kept), and tools that no longer exist are dropped from every agent."""
+    from mi.tools.registry import TOOLS
+    for r in db.q("SELECT id, tools FROM mi_agent"):
+        keep = [t for t in (r["tools"] or []) if t in TOOLS]
+        if keep != (r["tools"] or []):
+            db.q("UPDATE mi_agent SET tools=%s, updated_at=now() WHERE id=%s", (db.j(keep), r["id"]))
+    done = db.q1("SELECT value FROM mi_setting WHERE key='agents.seed_version'")
+    if done and str(done["value"]).strip('"') == SEED_VERSION:
+        return
+    for aid, d in SEED.items():
+        row = db.q1("SELECT tools FROM mi_agent WHERE id=%s AND hosting='platform-repo'", (aid,))
+        if row:
+            tools = list(dict.fromkeys(d["tools"] + [t for t in (row["tools"] or []) if t in TOOLS]))
+            db.q("UPDATE mi_agent SET description=%s, functions=%s, tools=%s, updated_at=now() WHERE id=%s",
+                 (d["description"], db.j(d["functions"]), db.j(tools), aid))
+    db.q("INSERT INTO mi_setting (key, value, updated_by) VALUES ('agents.seed_version', %s, 'upgrade') "
+         "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", (db.j(SEED_VERSION),))
 
 
 _cache: dict = {"t": 0, "v": []}

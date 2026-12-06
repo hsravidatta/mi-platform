@@ -25,18 +25,27 @@ DEFAULT: dict[str, Any] = {
     "name": "Major Incident lifecycle",
     "steps": [
         {"id": "intake", "stage": "DETECTED", "title": "Intake", "kind": "system", "locked": True,
-         "desc": "A P1 in ServiceNow, or correlated OpsRamp / SolarWinds alerts, starts one durable workflow per MI."},
+         "desc": "MI intake agent: a P1 or MIM Workbench proposed/accepted incident in ServiceNow, or correlated "
+                 "OpsRamp alerts, starts one durable workflow per MI."},
+        {"id": "context", "stage": "QUALIFYING", "title": "Context agent", "kind": "agent", "agent": "agent-context",
+         "locked": True, "desc": "CMDB impact, changes in the 72 h before, open problems, ITOM / OpsRamp / Dynatrace / "
+                                 "AppDynamics alerts and Splunk errors: one context pack, refreshed every 10 minutes."},
         {"id": "triage", "stage": "QUALIFYING", "title": "Triage", "kind": "agent", "agent": "mi-commander", "locked": True,
-         "desc": "MI Commander: impact from the CMDB, correlated alerts, similar past MIs; picks investigating agents by "
-                 "their triggers."},
+         "desc": "MI Commander: reads the Context agent's pack, recommends declaring or not, and picks the "
+                 "investigating agents by their triggers."},
         {"id": "declare", "stage": "QUALIFYING", "title": "Declaration approval", "kind": "approval",
          "desc": "A human declares or rejects (Cockpit, Teams or ServiceNow). Never automatic; escalates if unanswered.",
          "config": {"tier": 2, "escalation_minutes": [15, 30, 60]}},
         {"id": "warroom", "stage": "DECLARED", "title": "War room + Teams channels", "kind": "system", "enabled": True,
          "desc": "Opens the war room, invites on-call SMEs, binds the MI's Teams war-room and exec channels."},
         {"id": "summary", "stage": "DECLARED", "title": "Summary agent", "kind": "agent", "agent": "agent-summary",
-         "enabled": True, "desc": "Summary v1 at declaration and a new version at every stage change (Teams exec + "
-                                  "ServiceNow work note)."},
+         "enabled": True, "desc": "Versioned Major Incident Summary at declaration and every stage change "
+                                  "(ServiceNow work note); the Comms agent writes from it."},
+        {"id": "comms", "stage": "DECLARED", "title": "Comms agent", "kind": "agent", "agent": "agent-comms",
+         "enabled": True, "desc": "Drafts the war-room and executive updates: the initial notification, then every "
+                                  "N minutes or at each milestone, whichever comes first. The MI owner approves "
+                                  "(and may edit) each one; MIM managers can push an update at any time.",
+         "config": {"initial_minutes": 15, "every_minutes": 30, "auto_post_minutes": 0}},
         {"id": "investigate", "stage": "INVESTIGATING", "title": "Parallel investigation (A2A)", "kind": "parallel",
          "desc": "Registered agents whose triggers match the incident, plus the Runbook agent, all at the same time.",
          "config": {"agents": {}, "runbook": True, "default_new_agents": True}},
@@ -58,14 +67,35 @@ def init() -> None:
     if not db.q1("SELECT 1 AS x FROM mi_workflow_def LIMIT 1"):
         db.q("INSERT INTO mi_workflow_def (body, note, created_by) VALUES (%s, 'initial version', 'seed')",
              (db.j(DEFAULT),))
+        return
+    # platform upgrade: steps added in a new release are inserted at their default position, as a new version
+    cur = active()
+    have = {x["id"] for x in cur["steps"]}
+    missing = [x for x in DEFAULT["steps"] if x["id"] not in have]
+    if missing:
+        body = {k: v for k, v in cur.items() if k not in ("version", "note", "created_by", "created_at")}
+        steps = []
+        for d in DEFAULT["steps"]:
+            mine = next((x for x in body["steps"] if x["id"] == d["id"]), None)
+            if mine and d["id"] in ("intake", "summary"):
+                mine = {**mine, "desc": d["desc"]}
+            steps.append(mine or copy.deepcopy(d))
+        steps += [x for x in body["steps"] if x["id"] not in {d["id"] for d in DEFAULT["steps"]}]
+        body["steps"] = steps
+        db.q("INSERT INTO mi_workflow_def (body, note, created_by) VALUES (%s,%s,'upgrade')",
+             (db.j(body), "platform upgrade: added " + ", ".join(x["title"] for x in missing)))
 
 
 def active() -> dict:
     row = db.q1("SELECT version, body, note, created_by, created_at FROM mi_workflow_def ORDER BY version DESC LIMIT 1")
     if not row:
         return {"version": 0, **copy.deepcopy(DEFAULT)}
+    body = copy.deepcopy(row["body"])
+    texts = {d["id"]: d["desc"] for d in DEFAULT["steps"]}
+    for st in body.get("steps", []):          # descriptions are platform text, not settings: always the current ones
+        st["desc"] = texts.get(st["id"], st.get("desc", ""))
     return {"version": row["version"], "note": row["note"], "created_by": row["created_by"],
-            "created_at": row["created_at"], **row["body"]}
+            "created_at": row["created_at"], **body}
 
 
 def history() -> list[dict]:
@@ -117,6 +147,10 @@ def save(changes: dict, actor: str, note: str = "") -> dict:
                     c[k] = bool(cc[k])
         if s["id"] == "remediate" and "tier3_emergency_change" in cc:
             c["tier3_emergency_change"] = bool(cc["tier3_emergency_change"])
+        if s["id"] == "comms":
+            for k, lo, hi in (("initial_minutes", 1, 120), ("every_minutes", 5, 240), ("auto_post_minutes", 0, 120)):
+                if isinstance(cc.get(k), (int, float)) and lo <= cc[k] <= hi:
+                    c[k] = int(cc[k])
         if s["id"] == "monitor" and isinstance(cc.get("monitor_minutes"), (int, float)) and 0 <= cc["monitor_minutes"] <= 240:
             c["monitor_minutes"] = int(cc["monitor_minutes"])
     if new == body:

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from mi import m365, workflowdef
 from mi.agents import registry
-from mi.mocks import solarwinds_app
+from mi.mocks import observability_app
 
 
 def test_parse_channel_link():
@@ -44,13 +44,23 @@ def test_workflow_helpers_on_default():
     assert workflowdef.agent_enabled(d, "brand-new-agent")              # default_new_agents
 
 
-def test_solarwinds_emulator_requires_auth_and_answers_swql():
-    c = TestClient(solarwinds_app.app)
-    url = "/SolarWinds/InformationService/v3/Json/Query"
-    assert c.get(url, params={"query": "SELECT Caption FROM Orion.Nodes"}).status_code == 401
-    r = c.get(url, params={"query": "SELECT Caption, Status FROM Orion.Nodes"}, auth=("mi-readonly", "x"))
-    assert r.status_code == 200 and len(r.json()["results"]) >= 10
-
+def test_observability_emulator_auth(monkeypatch):
+    alerts = [{"id": "A1", "subject": "HostCpuHigh on vm-sap-db-01", "currentState": "CRITICAL", "app": "SAP S/4HANA Order-to-Cash",
+               "resource": {"name": "vm-sap-db-01"}, "tags": {"rule": "HostCpuHigh", "lob": "Cloud"}, "description": "CPU 92%",
+               "createdDate": "2026-12-06T10:00:00+00:00", "_updated": "2026-12-06T10:00:00+00:00"}]
+    monkeypatch.setattr(observability_app, "_alerts", lambda *a, **k: alerts)
+    c = TestClient(observability_app.app)
+    assert c.get("/dynatrace/api/v2/problems").status_code == 401
+    p = c.get("/dynatrace/api/v2/problems", headers={"Authorization": "Api-Token dt0c01.abcdef"}).json()["problems"]
+    assert p and p[0]["rootCauseEntity"]["name"] == "vm-sap-db-01"
+    tok = c.post("/appd/controller/api/oauth/access_token", data={"grant_type": "client_credentials",
+                 "client_id": "mi@customer1", "client_secret": "x"}).json()["access_token"]
+    v = c.get("/appd/controller/rest/applications/SAP%20S%2F4HANA%20Order-to-Cash/problems/healthrule-violations",
+              headers={"Authorization": f"Bearer {tok}"})
+    assert v.status_code == 200 and v.json()[0]["severity"] == "CRITICAL"
+    r = c.post("/splunk/services/search/jobs", headers={"Authorization": "Bearer t"},
+               data={"search": 'search index=main host="vm-sap-db-01" error', "exec_mode": "oneshot", "output_mode": "json"})
+    assert r.json()["results"] and r.json()["results"][0]["host"] == "vm-sap-db-01"
 
 def test_avatar_png_and_photo_sniffing():
     import pytest

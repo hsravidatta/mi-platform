@@ -10,7 +10,9 @@ import time
 from typing import Any, Callable
 
 from mi import db, knowledge
-from mi.clients.lab import SapLab, SfdcLab, trust_status
+from mi.clients.lab import SapLab, SfdcLab
+from mi.clients.observability import AppDynamics, Dynatrace, Splunk
+from mi.config import settings
 from mi.clients.opsramp import OpsRamp
 from mi.clients.servicenow import ServiceNow
 
@@ -63,24 +65,70 @@ def _similar(args: dict) -> dict:
                           "state": p.get("state"), "open_actions": p.get("u_open_actions")} for p in probs]}
 
 
-def _sw():
-    from mi.clients.solarwinds import SolarWinds
-    return SolarWinds()
+def _changes_window(args: dict) -> dict:
+    """Changes on any of the given CIs that were open, implemented or closed in the window before the incident."""
+    cis = [c for c in args.get("cis", []) if c][:25]
+    hours = int(args.get("hours", 72))
+    if not cis:
+        return {"changes": []}
+    q = (f"cmdb_ciIN{','.join(cis)}^sys_updated_on>=javascript:gs.hoursAgoStart({hours})"
+         if settings.itsm_adapter == "pdi" else f"cmdb_ciIN{','.join(cis)}")
+    rows = _sn().query("change_request", q + "^ORDERBYDESCsys_updated_on", limit=50)
+    if settings.itsm_adapter != "pdi":         # the emulator has no gs.hoursAgoStart: apply the window here
+        import datetime as dt
+        lim = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+        rows = [r for r in rows if max(str(r.get(k) or "") for k in ("end_date", "start_date", "sys_updated_on")) >= lim]
+    return {"changes": [{"number": r.get("number"), "short_description": r.get("short_description"), "ci": r.get("cmdb_ci"),
+                         "type": r.get("type"), "state": r.get("state"), "start": r.get("start_date"), "end": r.get("end_date"),
+                         "created": r.get("sys_created_on"), "assignment_group": r.get("assignment_group")} for r in rows[:30]]}
+
+
+def _problems_open(args: dict) -> dict:
+    cis = [c for c in args.get("cis", []) if c][:25]
+    svcs = [c for c in args.get("services", []) if c][:10]
+    scope = "^OR".join([f"cmdb_ciIN{','.join(cis)}"] * bool(cis) + [f"business_serviceIN{','.join(svcs)}"] * bool(svcs))
+    rows = _sn().query("problem", "stateNOT IN106,107" + (f"^{scope}" if scope else ""), limit=20)
+    return {"problems": [{"number": r.get("number"), "short_description": r.get("short_description"), "ci": r.get("cmdb_ci"),
+                          "state": r.get("state"), "known_error": str(r.get("known_error", "")).lower() == "true",
+                          "workaround": r.get("workaround")} for r in rows]}
+
+
+def _itom_alerts(args: dict) -> dict:
+    cis = [c for c in args.get("cis", []) if c][:25]
+    q = "state!=Closed" + (f"^cmdb_ciIN{','.join(cis)}^ORnodeIN{','.join(cis)}" if cis else "")
+    rows = _sn().query("em_alert", q + "^ORDERBYDESCsys_updated_on", limit=50)
+    return {"alerts": [{"number": r.get("number"), "source": r.get("source"), "node": r.get("node"), "ci": r.get("cmdb_ci"),
+                        "type": r.get("type"), "severity": r.get("severity"), "state": r.get("state"),
+                        "description": r.get("description")} for r in rows]}
+
+
+def _splunk(args: dict) -> dict:
+    parts = [f"index={settings.splunk_index}"]
+    if args.get("host"):
+        parts.append(f'host="{args["host"]}"')
+    if args.get("app"):
+        parts.append(f'app="{args["app"]}"')
+    parts.append(args.get("terms", "error OR fail* OR timeout"))
+    return {"query": " ".join(parts), "events": Splunk().search(" ".join(parts), f"-{int(args.get('minutes', 60))}m",
+                                                                int(args.get("limit", 20)))}
 
 
 SAP, SF = SapLab, SfdcLab
 TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
-    "solarwinds.nodes": (0, lambda a: {"nodes": _sw().nodes(bool(a.get("only_problems", True)), a.get("name"))},
-                         "SolarWinds: network devices and their status (down, warning, loss, response)"),
-    "solarwinds.interfaces": (0, lambda a: {"interfaces": _sw().interfaces(a.get("node"), a.get("busy_pct"))},
-                              "SolarWinds: interface status and utilisation"),
-    "solarwinds.alerts": (0, lambda a: {"alerts": _sw().alerts()}, "SolarWinds: active alerts"),
     # name: (tier, fn, description)   tier 0 = read-only
     "sn.incident.get": (0, lambda a: _sn().find_one("incident", f"number={a['number']}"), "Read an incident"),
     "sn.change.recent": (0, _recent_changes, "Recent changes on a CI"),
     "sn.cmdb.relationships": (0, _relationships, "CMDB relationships of a CI"),
     "sn.history.similar": (0, _similar, "Similar past major incidents and problems"),
     "opsramp.alerts": (0, _alerts, "OpsRamp alerts (alerts/search)"),
+    "sn.change.window": (0, _changes_window, "Changes on given CIs in the hours before the incident"),
+    "sn.problem.open": (0, _problems_open, "Open problems / known errors on CIs or services"),
+    "sn.itom.alerts": (0, _itom_alerts, "ServiceNow ITOM Health (Event Management) alerts"),
+    "dynatrace.problems": (0, lambda a: {"problems": Dynatrace().problems(int(a.get("minutes", 120)))},
+                           "Dynatrace open problems with root-cause entity"),
+    "appd.violations": (0, lambda a: {"violations": AppDynamics().violations(a.get("app"), int(a.get("minutes", 60)))},
+                        "AppDynamics health-rule violations"),
+    "splunk.search": (0, _splunk, "Splunk log search (errors on a host or app)"),
     "kb.search": (0, lambda a: {"results": knowledge.search(a["q"], a.get("type"))}, "Search the knowledge repo"),
     "kb.get": (0, lambda a: {k: v for k, v in (knowledge.get(a["id"]) or {}).items()}, "Get a knowledge doc"),
     "sap.wp.status": (0, lambda a: SAP().get("/basis/sm50/workprocesses"), "SM50 work processes"),
@@ -92,7 +140,6 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
     "sfdc.order.backlog": (0, lambda a: SF().get("/services/data/v64.0/query",
                                                 q="SELECT COUNT() FROM Order WHERE Status='Activated' AND SAP_Order_Number__c=null"),
                            "Salesforce orders not yet in SAP"),
-    "sfdc.trust.status": (0, lambda a: trust_status(), "Salesforce Trust status (real public API when configured)"),
     "sfdc.lab.status": (0, lambda a: SF().get("/lab/status"), "Salesforce/CPI health"),
     "cpi.failed.messages": (0, lambda a: SF().get("/api/v1/MessageProcessingLogs", **{"$filter": "Status eq 'FAILED'",
                                                                                      "$top": str(a.get("top", 5))}),
@@ -110,18 +157,19 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
 }
 
 READ = [n for n, (tier, _, _) in TOOLS.items() if tier == 0]
+OBS = ["opsramp.alerts", "dynatrace.problems", "appd.violations", "splunk.search", "sn.itom.alerts"]
 POLICY: dict[str, list[str]] = {
     "agent-commander": READ,
+    "agent-context": READ,
     "agent-runbook": READ,
     "agent-summary": READ,
+    "agent-comms": READ,
     "agent-rca": READ,
     "agent-scribe": READ,
-    "agent-network": ["opsramp.alerts", "solarwinds.nodes", "solarwinds.interfaces", "solarwinds.alerts",
-                      "sn.change.recent", "sn.cmdb.relationships"],
-    "agent-erp": [t for t in READ if t.split(".")[0] in ("sap", "sfdc", "cpi", "sn", "opsramp", "kb")],
-    "agent-network": ["opsramp.alerts", "sn.incident.get", "sn.change.recent", "sn.cmdb.relationships", "kb.search"],
-    "agent-security": ["opsramp.alerts", "sn.incident.get", "kb.search"],
-    "agent-cloud": ["opsramp.alerts", "sn.incident.get", "sn.change.recent", "sap.wp.status", "sap.lab.status", "kb.search"],
+    "agent-erp": [t for t in READ if t.split(".")[0] in ("sap", "sfdc", "cpi", "sn", "kb")] + OBS,
+    "agent-network": OBS + ["sn.incident.get", "sn.change.recent", "sn.change.window", "sn.cmdb.relationships", "kb.search"],
+    "agent-security": OBS + ["sn.incident.get", "kb.search"],
+    "agent-cloud": OBS + ["sn.incident.get", "sn.change.recent", "sap.wp.status", "sap.lab.status", "kb.search"],
     "svc-executor": list(TOOLS),
 }
 

@@ -221,12 +221,20 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .mitable td{vertical-align:middle}.mitable .t{font-weight:600}.mitable .nowtxt{font-size:12.5px;color:var(--muted);max-width:360px}
 .mitable .nowtxt.h{color:var(--warn)}
 .pager{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:10px}
+
+/* white-label logo */
+.brand{color:var(--text);text-decoration:none}.brand:hover{text-decoration:none}
+.brand img.bl{max-height:30px;max-width:180px;display:block}
+@media(max-width:1600px){.brand.has-logo #brand-name{display:none}}.brand img.bl.l{display:none}
+[data-theme=light] .brand img.bl.d{display:none}[data-theme=light] .brand img.bl.l{display:block}
+.logoprev{display:flex;gap:12px;flex-wrap:wrap}.logoprev .lp{flex:1;min-width:240px;border:1px solid var(--line2);border-radius:10px;padding:14px}
+.logoprev .lp .box{height:64px;border-radius:8px;display:grid;place-items:center;margin:8px 0}.logoprev .lp img{max-height:44px;max-width:220px}
 </style>
 </head>
 <body>
 <header>
   <div class="top">
-    <div class="brand"><div class="logo">MI</div>MI Cockpit</div>
+    <a class="brand" href="#/" id="brand" title="Dashboard"><div class="logo" id="brand-mark">MI</div><span id="brand-name">MI Cockpit</span></a>
     <nav id="nav">
       <a href="#/" data-r="dash">Dashboard</a>
       <a href="#/mis" data-r="mis">Incidents<span class="badge zero" id="b-mis">0</span></a>
@@ -502,6 +510,118 @@ document.addEventListener("click", async ev => {
 }, true);
 
 
+
+/* ---------------------------------------------------------------- MI: updates (Comms agent) */
+async function commsPane(i) {
+  const el = $("#commspane"); if (!el) return;
+  let d;
+  try { d = await api(`/api/mi/${encodeURIComponent(i.number)}/comms`); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const p = d.pending, cad = d.cadence;
+  const kindL = {initial: "Initial notification", scheduled: "Scheduled update", milestone: "Milestone update", manual: "Update (requested)", final: "Final update"};
+  const hist = d.items.filter(x => x.status !== "pending");
+  el.innerHTML = `
+    <div class="card"><div class="row"><h3 style="margin:0">Updates to the war room and executive leadership</h3><span class="spacer"></span>
+      ${d.can_push && !p && i.stage !== "REJECTED" ? `<button id="cm-new">Post update now</button>` : ""}</div>
+      <div class="small muted" style="margin-top:4px">Comms agent cadence: initial notification within ${cad.initial} min of declaration, then every ${cad.every} min or at each milestone, whichever comes first.
+        ${d.next_scheduled ? `Next scheduled: ${tm(d.next_scheduled)}.` : ""} Times in updates: ${esc(d.timezone)}. ${cad.auto ? `Auto-posts if not approved within ${cad.auto} min.` : "Nothing is posted without approval."}</div>
+      ${d.exec_channel ? "" : `<div class="small" style="color:var(--warn);margin-top:6px">⚠ No exec channel for this MI: paste the executive channel's link on the <a href="#/mi/${esc(i.number)}/teams">Teams channels</a> tab, or set a default in Admin.</div>`}
+    </div>
+    ${p ? `<div class="card" style="margin-top:12px;border-color:var(--warn-line)">
+      <div class="row"><h3 style="margin:0">${esc(kindL[p.kind] || "Update")} · draft</h3>${p.stale ? `<span class="pill" style="color:var(--warn)">newer information available</span>` : ""}<span class="spacer"></span>
+        <span class="small muted">${p.reason ? esc(p.reason) + " · " : ""}drafted ${tm(p.created_at)}${p.due_at ? ` · due ${new Date(p.due_at) < new Date() ? "now" : tm(p.due_at)}` : ""}${p.edited ? " · edited" : ""}</span></div>
+      <div class="cm-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px">
+        <div><label class="small"><input type="checkbox" id="cm-ch-wr" checked ${d.can_approve ? "" : "disabled"}> <b>War-room channel</b> · technical</label>
+          <textarea id="cm-wr" style="width:100%;min-height:260px;font-size:13px;margin-top:6px" ${d.can_approve ? "" : "readonly"}>${esc(p.warroom_text)}</textarea></div>
+        <div><label class="small"><input type="checkbox" id="cm-ch-ex" ${d.exec_channel ? "checked" : "disabled"} ${d.can_approve ? "" : "disabled"}> <b>Exec channel</b> · business (also the ServiceNow work note)</label>
+          <textarea id="cm-ex" style="width:100%;min-height:260px;font-size:13px;margin-top:6px" ${d.can_approve ? "" : "readonly"}>${esc(p.exec_text)}</textarea></div></div>
+      ${d.can_approve ? `<div class="row" style="margin-top:10px"><button class="ok" id="cm-post">Approve &amp; post</button><button class="ghost" id="cm-save">Save draft</button>
+        <button class="ghost" id="cm-regen" title="Write it again from the latest facts (discards your edits)">Regenerate</button><span class="spacer"></span><button class="bad" id="cm-discard">Discard</button></div>`
+        : `<div class="small muted" style="margin-top:8px">${i.owner ? `${esc(i.owner_name || i.owner)} (MI owner) approves this update.` : "A MIM manager approves this update (and becomes the MI owner)."}</div>`}
+    </div>` : ""}
+    <div class="card" style="margin-top:12px"><h3>Posted</h3>
+      ${hist.length ? hist.map(x => `<details style="border-top:1px solid var(--line);padding:8px 0"><summary class="row" style="cursor:pointer">
+          <b>${esc(kindL[x.kind] || "Update")}</b>${x.status === "posted" ? `<span class="small muted">posted ${tm(x.posted_at)} by ${esc(x.decided_by || "")}${x.edited ? " · edited" : ""} → ${esc((x.channels || []).join(", ") || "—")}</span>`
+          : `<span class="small dim">${esc(x.status)}${x.decided_by ? " by " + esc(x.decided_by) : ""}</span>`}${x.post_note ? `<span class="small" style="color:var(--warn)">${esc(x.post_note)}</span>` : ""}</summary>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px"><pre class="small" style="white-space:pre-wrap;margin:0">${esc(x.warroom_text)}</pre><pre class="small" style="white-space:pre-wrap;margin:0">${esc(x.exec_text)}</pre></div></details>`).join("")
+        : `<div class="dim small">Nothing posted yet.</div>`}</div>`;
+  const texts = () => ({warroom_text: $("#cm-wr").value, exec_text: $("#cm-ex").value});
+  const act = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg, "ok"); render(true); } catch (e) { toast(esc(e.message), "err", 8000); } };
+  $("#cm-new")?.addEventListener("click", () => act(() => post(`/api/mi/${i.number}/comms/new`)));
+  $("#cm-save")?.addEventListener("click", () => act(() => post(`/api/comms/${p.id}/save`, texts()), "Draft saved."));
+  $("#cm-regen")?.addEventListener("click", async () => { if (p.edited && !await confirmDlg("Regenerate the update?", "Your edits are replaced by a fresh draft from the latest facts.", "Regenerate")) return; act(() => post(`/api/comms/${p.id}/regenerate`)); });
+  $("#cm-discard")?.addEventListener("click", async () => { if (await confirmDlg("Discard this draft?", "Nothing is posted. The next update is drafted at the next milestone or on schedule.", "Discard", true)) act(() => post(`/api/comms/${p.id}/discard`)); });
+  $("#cm-post")?.addEventListener("click", async () => {
+    const ch = [$("#cm-ch-wr").checked && "warroom", $("#cm-ch-ex").checked && "exec"].filter(Boolean);
+    if (!ch.length) return toast("Choose at least one channel.", "err");
+    try { const r = await post(`/api/comms/${p.id}/post`, {...texts(), channels: ch});
+      toast(`Posted to ${esc(r.channels.join(", "))}.${r.notes.length ? "<br>" + esc(r.notes.join("; ")) : ""}`, r.notes.length ? "" : "ok", 7000); render(true); }
+    catch (e) { toast(esc(e.message), "err", 8000); }
+  });
+}
+
+/* ---------------------------------------------------------------- MI: context (Context agent) */
+async function ctxPane(i) {
+  const el = $("#ctxpane"); if (!el) return;
+  const c = await api(`/api/mi/${encodeURIComponent(i.number)}/context`).catch(() => ({}));
+  const a = c.alerts || {};
+  const sec = (title, rows, empty) => `<div class="card" style="margin-top:12px"><h3>${title}</h3>${rows || `<div class="dim small">${empty}</div>`}</div>`;
+  const tbl = (head, rows) => rows.length ? `<table><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>${rows.join("")}</table>` : "";
+  el.innerHTML = !c.built_at ? `<div class="card"><div class="empty">No context pack yet (it is built at triage).</div>${canDo("warroom_post") ? `<button id="ctx-refresh">Build it now</button>` : ""}</div>` : `
+    <div class="card"><div class="row"><h3 style="margin:0">Context pack v${c.version}</h3><span class="small muted">built ${tm(c.built_at)} by the Context agent · refreshed every 10 min</span><span class="spacer"></span>
+      ${canDo("warroom_post") ? `<button class="ghost" id="ctx-refresh">Refresh now</button>` : ""}</div>
+      <div class="small muted" style="margin-top:6px">${esc(c.headline || "")}</div>
+      ${Object.keys(c.errors || {}).length ? `<div class="small" style="color:var(--warn);margin-top:6px">⚠ Not available: ${Object.entries(c.errors).map(([k, v]) => `${esc(k)} (${esc(v)})`).join("; ")}</div>` : ""}
+      <div class="row" style="margin-top:10px;flex-wrap:wrap">${(c.impacted_services || []).map(x => `<span class="pill">${esc(x)}</span>`).join("")}${(c.impacted_cis || []).map(x => `<span class="pill dim mono">${esc(x)}</span>`).join("")}</div></div>
+    ${sec("Changes in the 72 hours before", tbl(["Change", "Description", "CI", "Type", "State", "Why look"], (c.changes || []).map(x => `<tr${x.suspicious ? ' style="background:var(--warn-bg)"' : ""}><td class="mono">${esc(x.number)}</td><td>${esc(x.short_description || "")}</td><td class="mono small">${esc(x.ci || "")}</td><td>${esc(x.type || "")}</td><td>${esc(x.state || "")}</td><td class="small">${esc(x.suspicious || "")}</td></tr>`)), "No changes on the impacted CIs.")}
+    ${sec("Open problems and known errors", tbl(["Problem", "Description", "CI", "Known error"], (c.problems || []).map(x => `<tr><td class="mono">${esc(x.number)}</td><td>${esc(x.short_description || "")}</td><td class="mono small">${esc(x.ci || "")}</td><td>${x.known_error ? "yes" : ""}</td></tr>`)), "None open.")}
+    ${sec(`Alerts · OpsRamp ${(a.opsramp || []).length} · ServiceNow ITOM ${(a.itom || []).length} · Dynatrace ${(a.dynatrace || []).length} · AppDynamics ${(a.appdynamics || []).length}`,
+      tbl(["Source", "What", "Where", "State"], [
+        ...(a.dynatrace || []).map(x => `<tr><td>Dynatrace</td><td>${esc(x.id)} ${esc(x.title)}</td><td class="mono small">${esc(x.root_cause || "")}</td><td>${esc(x.severity || "")}</td></tr>`),
+        ...(a.appdynamics || []).map(x => `<tr><td>AppDynamics</td><td>${esc(x.rule)}</td><td class="small">${esc(x.entity || "")} · ${esc(x.app || "")}</td><td>${esc(x.severity || "")}</td></tr>`),
+        ...(a.itom || []).map(x => `<tr><td>ServiceNow ITOM</td><td>${esc(x.number)} ${esc(x.description || x.type || "")}</td><td class="mono small">${esc(x.node || "")}</td><td>sev ${esc(x.severity || "")}</td></tr>`),
+        ...(a.opsramp || []).map(x => `<tr><td>OpsRamp</td><td>${esc(x.subject)}</td><td class="mono small">${esc(x.resource || "")}</td><td>${esc(x.state || "")}</td></tr>`)]), "No alerts on the impacted scope.")}
+    ${sec("Splunk errors on the impacted hosts", (c.logs || []).length ? `<pre class="small" style="white-space:pre-wrap;margin:0">${(c.logs || []).map(l => esc(l.raw || "")).join("\n")}</pre>` : "", "No error lines in the last hour.")}
+    ${sec("Similar past major incidents and knowledge", [...((c.similar || {}).incidents || []).map(x => `<div class="small"><b class="mono">${esc(x.number)}</b> ${esc(x.short_description || "")}${x.close_notes ? ` · <span class="muted">${esc(x.close_notes)}</span>` : ""}</div>`),
+      ...(c.kb || []).map(k => `<div class="small">📘 ${esc(k.title || k.id || "")}</div>`)].join(""), "Nothing similar found.")}`;
+  $("#ctx-refresh")?.addEventListener("click", async e => { e.target.disabled = true; e.target.textContent = "Refreshing…"; try { await post(`/api/mi/${i.number}/context/refresh`); ctxPane(i); } catch (x) { toast(esc(x.message), "err"); } });
+}
+
+
+/* ---------------------------------------------------------------- white-labelling */
+async function loadBrand() {
+  try { CACHE.brand = await api("/api/brand"); } catch { return; }
+  const b = CACHE.brand, d = b.dark || b.light, l = b.light || b.dark;
+  const mark = $("#brand-mark");
+  if (d) $("#brand").classList.add("has-logo");
+  if (d) mark.outerHTML = `<span id="brand-mark"><img class="bl d" src="${esc(d)}" alt="${esc(b.name)}"><img class="bl l" src="${esc(l)}" alt="${esc(b.name)}"></span>`;
+  $("#brand-name").textContent = b.show_name || !d ? b.name : "";
+  document.title = b.name;
+}
+function brandingCard() {
+  const b = CACHE.brand || {};
+  const box = (mode, bg) => `<div class="lp"><div class="row"><b>${mode === "dark" ? "Dark theme logo" : "Light theme logo"}</b><span class="spacer"></span>
+      ${b[mode] ? `<button class="bad" data-logodel="${mode}" style="padding:3px 9px;font-size:12.5px">Remove</button>` : ""}</div>
+    <div class="box" style="background:${bg}">${b[mode] ? `<img src="${esc(b[mode])}" alt="">` : `<span class="small" style="color:${mode === "dark" ? "#94a3b8" : "#475569"}">No logo: ${mode === "dark" ? (b.light ? "the light one is used" : "the MI mark is shown") : (b.dark ? "the dark one is used" : "the MI mark is shown")}</span>`}</div>
+    <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-logoup="${mode}"></div>`;
+  return `<div class="card" style="margin-top:12px"><div class="row"><h2>Branding</h2></div>
+    <p class="small muted">White-label the Cockpit: upload your logo for the dark and the light theme (PNG, JPEG, WebP or SVG, up to 1 MB; about 30 px high in the header, so a wide logo works best).
+    It replaces the MI mark at the top left and on the sign-in page. Set the product name above; turn off <b>Show the name next to the logo</b> when the logo already contains it.</p>
+    <div class="logoprev">${box("dark", "#0a1020")}${box("light", "#ffffff")}</div></div>`;
+}
+document.addEventListener("change", async e => {
+  const inp = e.target.closest("[data-logoup]"); if (!inp || !inp.files[0]) return;
+  if (inp.files[0].size > 1024 * 1024) return toast("The logo is larger than 1 MB.", "err");
+  const fd = new FormData(); fd.append("file", inp.files[0]);
+  const r = await fetch(`/api/admin/brand/logo/${inp.dataset.logoup}`, {method: "POST", body: fd}); const j = await r.json().catch(() => ({}));
+  if (!r.ok) return toast(esc(j.detail || "Upload failed"), "err");
+  toast("Logo updated.", "ok"); location.reload();
+});
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-logodel]"); if (!b) return;
+  if (!await confirmDlg(`Remove the ${b.dataset.logodel} theme logo?`, "", "Remove", true)) return;
+  await api(`/api/admin/brand/logo/${b.dataset.logodel}`, {method: "DELETE"}); location.reload();
+});
+
 /* ---------------------------------------------------------------- themed dialogs */
 function dlg({title, text = "", input = null, value = "", placeholder = "", ok = "OK", cancel = "Cancel", danger = false, required = false, options = null}) {
   return new Promise(resolve => {
@@ -712,13 +832,15 @@ VIEWS.mi = async () => {
   const w = await api(`/api/mi/${encodeURIComponent(ROUTE.id)}`); CACHE.ws = w;
   const i = w.incident, tab = ROUTE.tab;
   const pending = w.approvals.filter(a => a.status === "pending");
-  const tabs = [["Incident", [["overview", "Overview"], ["warroom", "War room", i.war_room.invited ? `${i.war_room.joined}/${i.war_room.invited}` : ""], ["teams", "Teams channels"],
+  const tabs = [["Incident", [["overview", "Overview"], ["context", "Context"], ["warroom", "War room", i.war_room.invited ? `${i.war_room.joined}/${i.war_room.invited}` : ""], ["teams", "Teams channels"],
       ["timeline", "Timeline", w.events.length]]],
     ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""]]],
-    ["Communications", [["summary", "Summary", w.summary ? "v" + w.summary.version : ""], ["report", "RCA report", w.report ? "✓" : ""]]]];
+    ["Communications", [["updates", "Updates", i.comms_pending ? "1 to approve" : ""], ["summary", "Summary", w.summary ? "v" + w.summary.version : ""], ["report", "RCA report", w.report ? "✓" : ""]]]];
+  const loading = (id, t) => () => `<div id="${id}"><div class="muted small"><span class="spin"></span> Loading ${t}…</div></div>`;
   const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions,
-    summary: wsSummary, report: wsReport, teams: () => `<div id="teamspane"><div class="muted small"><span class="spin"></span> Loading Teams…</div></div>`,
-    run: () => `<div id="runpane"><div class="muted small"><span class="spin"></span> Loading workflow run…</div></div>`}[tab] || wsOverview;
+    summary: wsSummary, report: wsReport, teams: loading("teamspane", "Teams"), run: loading("runpane", "workflow run"),
+    updates: loading("commspane", "updates"), context: loading("ctxpane", "context")}[tab] || wsOverview;
+  const commsDue = i.comms_pending && !i.historical;
   return `
   <div class="wshead"><a href="#/mis" class="small">← Incidents</a></div>
   <div class="mihead" id="mihead"><div class="wshead"><div style="flex:1;min-width:300px">
@@ -731,11 +853,16 @@ VIEWS.mi = async () => {
     <div class="row">${!i.historical && i.stage !== "RESOLVED" ? `
       ${(i.awaiting_manual || i.workflow_stopped) && canDo("resolve") ? `<button class="primary" id="btn-resolve">Mark resolved</button>` : ""}
       ${i.resolve_error && canDo("resolve") ? `<button class="primary" id="btn-retry">Retry resolve</button>` : ""}
+      ${i.mode === "mi" && i.declared_at && (i.owner === ME.name || canDo("declare") || ME.admin) ? `<button id="btn-update">Post update now</button>` : ""}
       ${canDo("pause") && !i.workflow_stopped ? `<button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}` : ""}
       ${ME.itsm?.url && i.sys_id ? `<a href="${esc(ME.itsm.url)}/nav_to.do?uri=${encodeURIComponent(`incident.do?sys_id=${i.sys_id}`)}" target="_blank" rel="noopener"><button class="ghost" title="Open ${esc(i.number)} in ServiceNow">Open in ServiceNow ↗</button></a>` : ""}
       ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div></div>
   ${i.workflow_stopped ? `<div class="now human" style="margin-top:10px"><div class="ic">⚠</div><div><div class="h">The MI workflow stopped (${esc((i.workflow_status || "").toLowerCase())}) before resolving</div>
     <div class="d">Agents are no longer driving this MI. ${canDo("resolve") ? "Use <b>Mark resolved</b> to resolve it in ServiceNow and draft the RCA." : "A MIM manager can resolve it."} Details are in the Temporal UI (workflow mi-${esc(i.number)}).</div></div></div>` : ""}
+  ${commsDue && tab !== "updates" ? `<div class="now ${i.owner === ME.name || (!i.owner && (canDo("declare") || ME.admin)) ? "human" : ""}" style="margin-top:10px"><div class="ic">✉</div><div style="flex:1">
+    <div class="h">${i.comms_pending.kind === "initial" ? "Initial notification" : i.comms_pending.kind === "final" ? "Final update" : "Update"} ready for approval${i.comms_pending.due_at ? ` · due ${new Date(i.comms_pending.due_at) < new Date() ? "now" : tm(i.comms_pending.due_at)}` : ""}</div>
+    <div class="d">${i.owner === ME.name ? "Review it, edit if needed, and post it to the war-room and exec channels." : i.owner ? `Waiting for ${esc(i.owner_name || i.owner)} (MI owner) to approve.` : "No owner yet: a MIM manager who approves it becomes the owner."}</div></div>
+    <a href="#/mi/${esc(i.number)}/updates"><button class="primary">Review update</button></a></div>` : ""}
   ${i.mode === "mi" ? `<div class="card" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
   <div style="margin-top:12px">${nowBox(i.now, false, pending)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
   <div class="two"><nav class="side" aria-label="MI sections">${tabs.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) =>
@@ -774,6 +901,12 @@ function stickyHead() {
 AFTER.mi = () => {
   const i = CACHE.ws?.incident; if (!i) return;
   stickyHead();
+  $("#btn-update")?.addEventListener("click", async () => {
+    try { await post(`/api/mi/${i.number}/comms/new`); location.hash = `#/mi/${i.number}/updates`; render(true); }
+    catch (e) { toast(esc(e.message), "err"); }
+  });
+  if (ROUTE.tab === "updates") commsPane(i);
+  if (ROUTE.tab === "context") ctxPane(i);
   $("#btn-retry")?.addEventListener("click", async () => {
     try { const r = await post(`/api/mi/${i.number}/retry-resolve`); toast(r.via === "direct" ? "Resolved." : "Retrying the resolve now…", "ok"); setTimeout(() => render(true), 2500); }
     catch (e) { toast(esc(e.message), "err", 9000); }
@@ -1002,7 +1135,7 @@ document.addEventListener("click", async e => {
   b.disabled = true; b.textContent = "Starting…";
   try {
     const r = await post("/api/admin/pollers/start");
-    const NAMES = {"itsm-sync": "ServiceNow intake", "opsramp-poll": "OpsRamp", "health-check": "Health checks", "teams-sync": "Teams sync"};
+    const NAMES = {"itsm-sync": "ServiceNow intake", "opsramp-poll": "OpsRamp", "health-check": "Health checks", "teams-sync": "Teams sync", "comms-cadence": "Comms cadence"};
     toast(Object.entries(r).map(([k, v]) => `${NAMES[k] || k}: <b>${esc(v)}</b>`).join("<br>"), Object.values(r).some(v => v.startsWith("error")) ? "err" : "ok", 9000);
     setTimeout(() => render(true), 8000);
   } catch (x) { toast(esc(x.message), "err"); }
@@ -1199,6 +1332,8 @@ function wfDiagram(wf, agents, opts = {}) {
       ${edit ? `<label class="small" style="display:block;margin-top:4px"><input type="checkbox" data-wf="investigate.default_new_agents" ${s.config.default_new_agents ? "checked" : ""}> newly registered agents join automatically</label>` : `<div class="small dim" style="margin-top:4px">Called when their triggers match the incident</div>`}`;
     }
     if (s.id === "remediate") extra = edit ? `<label class="small" style="display:block;margin-top:6px"><input type="checkbox" data-wf="remediate.tier3_emergency_change" ${s.config.tier3_emergency_change ? "checked" : ""}> Tier 3 raises an emergency change</label>` : `<div class="small muted">${s.config.tier3_emergency_change ? "Tier 3 → emergency change" : "no automatic change record"}</div>`;
+    if (s.id === "comms") extra = edit ? `<div style="margin-top:6px">Initial within <input data-wf="comms.initial_minutes" value="${s.config.initial_minutes}" style="width:46px"> min · every <input data-wf="comms.every_minutes" value="${s.config.every_minutes}" style="width:46px"> min or milestone<br>Auto-post if not approved after <input data-wf="comms.auto_post_minutes" value="${s.config.auto_post_minutes}" style="width:46px"> min (0 = never)</div>`
+      : `<div class="small muted">Initial ≤ ${s.config.initial_minutes} min · every ${s.config.every_minutes} min or milestone · ${s.config.auto_post_minutes ? `auto-post after ${s.config.auto_post_minutes} min` : "owner approves"}</div>`;
     if (s.id === "monitor") extra = edit ? `<div style="margin-top:6px">Quiet period <input data-wf="monitor.monitor_minutes" value="${s.config.monitor_minutes}" style="width:50px"> min</div>` : `<div class="small muted">${s.config.monitor_minutes} min quiet period</div>`;
     const toggle = edit && "enabled" in s && !s.locked ? `<label class="small" style="float:right"><input type="checkbox" data-wfon="${s.id}" ${off ? "" : "checked"}> on</label>` : "";
     return `<div class="stp ${off ? "off" : ""} ${isDone ? "done" : ""}">${toggle}<div class="kind">${esc(s.kind)}${s.locked ? " · fixed" : ""}</div><b>${esc(s.title)}</b>
@@ -1228,7 +1363,7 @@ AFTER.workflow = () => {
     document.querySelectorAll("[data-wf]").forEach(el => {
       const [sid, k] = el.dataset.wf.split(".");
       let v = el.type === "checkbox" ? el.checked : el.value;
-      if (k === "tier" || k === "monitor_minutes") v = +v;
+      if (["tier", "monitor_minutes", "initial_minutes", "every_minutes", "auto_post_minutes"].includes(k)) v = +v;
       if (k === "escalation_minutes") v = String(v).split(",").map(x => +x.trim()).filter(Boolean);
       set(sid, k, v);
     });
@@ -1260,7 +1395,7 @@ async function teamsPane(n) {
     const x = b[purpose];
     return `<div class="card" style="margin-bottom:12px" data-purpose="${purpose}"><div class="row"><h3 style="margin:0">${label}</h3>${x ? `<span class="pill">${esc(x.source)}</span>` : '<span class="pill">not set</span>'}<span class="spacer"></span>
       ${x && x.web_url ? `<a href="${esc(x.web_url)}" target="_blank" class="small">Open in Teams ↗</a>` : ""}${x && purpose === "meeting" ? `<a href="${esc(x.join_url)}" target="_blank" class="small">Join ↗</a>` : ""}</div>
-      ${x ? `<div class="small" style="margin-top:6px">${purpose === "meeting" ? `Bridge meeting ${x.meeting_id ? "found" : "not looked up yet"}${x.last_error ? ` · <span style="color:var(--warn)">${esc(x.last_error)}</span>` : ""}` : `${x.team_name ? `<b>${esc(x.team_name)}</b> / ` : ""}<b>${esc(x.channel_name || x.channel_id)}</b> · set by ${esc(x.bound_by || "")} ${tm(x.bound_at)}${x.read_error ? ` · <span style="color:var(--warn)">read: ${esc(x.read_error)}</span>` : ""}`}</div>` : `<div class="small muted" style="margin-top:6px">${help}</div>`}
+      ${x ? `<div class="small" style="margin-top:6px">${purpose === "meeting" ? `Meeting ${x.meeting_id ? "found" : "not looked up yet"}${x.source === "channel" ? " · from its invite in the war-room channel" : ""}${x.last_error ? ` · <span style="color:var(--warn)">${esc(x.last_error)}</span>` : ""}` : `${x.team_name ? `<b>${esc(x.team_name)}</b> / ` : ""}<b>${esc(x.channel_name || x.channel_id)}</b> · set by ${esc(x.bound_by || "")} ${tm(x.bound_at)}${x.read_error ? ` · <span style="color:var(--warn)">read: ${esc(x.read_error)}</span>` : ""}`}</div>` : `<div class="small muted" style="margin-top:6px">${help}</div>`}
       ${d.can_edit ? `<div class="row" style="margin-top:8px"><input type="text" data-link placeholder="${purpose === "meeting" ? "Paste the meeting join link" : "Paste the channel link (… → Get link to channel)"}" style="flex:1;min-width:260px">
         ${purpose !== "meeting" && me.connected ? `<button class="ghost" data-pick>Pick from my teams</button>` : ""}<button data-setlink>Set</button>${x ? `<button class="bad" data-unbind>Remove</button>` : ""}</div><div data-picker></div>` : ""}</div>`;
   };
@@ -1270,10 +1405,10 @@ async function teamsPane(n) {
       <div class="small" style="margin-top:8px">${me.connected ? `You're connected as <b>${esc(me.display)}</b> (${esc(me.upn)}) · can post: ${me.can_send ? "yes" : "no"} · read channel: ${me.can_read ? "yes" : "no (admin consent)"} · transcripts: ${me.can_transcripts ? "yes" : "no (admin consent)"} · <a id="t-disc">disconnect</a>`
         : `You're not connected. <a href="/auth/m365/connect?next=${back}"><button class="primary" style="margin-left:6px">Connect Microsoft 365</button></a> <span class="dim">or enter a work email:</span> <input id="t-hint" placeholder="name@company.com" style="width:200px"> <button class="ghost" id="t-hintgo">Connect as</button>`}</div>
       <div class="small muted" style="margin-top:6px">Posting for this MI as: <b>${esc(d.poster || "nobody connected (falls back to the Workflows webhook, then Cockpit only)")}</b>.
-        ServiceNow fields read: <span class="mono">${esc(d.sn_fields.warroom)}</span>, <span class="mono">${esc(d.sn_fields.exec)}</span>, <span class="mono">${esc(d.sn_fields.meeting)}</span>.</div></div>
-    ${row("warroom", "War-room channel", "Agent updates are posted here; SMEs' messages here come back into the war room (with read permission).")}
-    ${row("exec", "Exec channel", "Summary versions, resolution and the RCA link are posted here.")}
-    ${row("meeting", "Bridge meeting", "Transcripts of this meeting are read into the war room for the RCA and comms (with transcript permission).")}
+        ServiceNow creates the war-room channel and its meeting (fields <span class="mono">${esc(d.sn_fields.warroom)}</span>, <span class="mono">${esc(d.sn_fields.meeting)}</span>); the exec channel is yours to paste.</div></div>
+    ${row("warroom", "War-room channel", "Created by ServiceNow for this MI: SMEs and the MIM manager talk and meet here. Approved war-room updates are posted here; messages come back into the Cockpit war room (with read permission).")}
+    ${row("meeting", "War-room meeting (in the channel)", "The meeting ServiceNow scheduled in the war-room channel; found from its invite in the channel if ServiceNow didn't write the link. Its transcript is read after the meeting ends (with transcript permission), or upload it below.")}
+    ${row("exec", "Exec channel (executive leadership)", d.default_exec ? "Not set for this MI: the default exec channel is used. Paste a link to use another." : "Paste the link of the executive-leadership channel the MIM team keeps. Approved exec updates, the resolution and the RCA link go here.")}
     <div class="cols"><div class="card"><h3>Transcripts</h3>${d.transcripts.map(t => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">${esc(t.name)} · ${t.lines} lines · ${esc(t.source)} · ${esc(t.added_by || "")} ${tm(t.created_at)}</div>`).join("") || '<div class="dim small">None yet</div>'}
       ${canDo("warroom_post") ? `<div style="margin-top:10px"><input type="file" id="t-file" accept=".vtt,.txt,.docx"> <button id="t-up">Upload transcript</button>
       <div class="small dim" style="margin-top:4px">Teams .vtt or .docx download, or a text file with "Name: text" lines. Works without any Microsoft permission.</div></div>` : ""}</div>
@@ -1351,15 +1486,17 @@ const ADM_NAV = [
   ["Monitoring", [["health", "Integration health"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Platform", [["general", "General"], ["network", "Network"], ["audit", "Audit log"]]]];
-const INTEGRATIONS = ["servicenow", "teams", "opsramp", "solarwinds", "litellm", "salesforce"];
+  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
+const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics"];
 const GROUPS = {
-  servicenow: ["ServiceNow", ["servicenow"], `Mode <b>pdi</b> uses your instance with Basic auth (no OAuth app). Test checks network, TLS, proxy, credentials, the integration user's roles and time zone, the MIM plugin, custom fields and the Change API.`],
-  opsramp: ["OpsRamp", ["opsramp"], "Alerts are pulled every 5 seconds (alerts/search). Real OpsRamp needs an API integration (client ID/secret)."],
-  solarwinds: ["SolarWinds Orion", ["solarwinds"], "Network device health through the SWIS REST API (SWQL over Basic auth, port 17774). Used by the network agent, the Landscape page and health checks. Read-only Orion account is enough."],
-  teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `Each MI gets its own war-room and exec channel (from ServiceNow fields, or set in the MI workspace). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b> (Connect Microsoft 365), with the same Entra app as sign-in. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
-  litellm: ["LiteLLM (models)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
-  salesforce: ["Salesforce", ["lab"], "Salesforce Trust status (real public API) and the Salesforce/CPI lab used by the demo."],
+  servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (change records for context; emergency changes for Tier 3 steps), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
+  teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `ServiceNow creates each MI's <b>war-room channel</b> with its scheduled meeting; the MIM manager pastes the <b>exec channel</b> link on the MI (or set a default below). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b>. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
+  opsramp: ["OpsRamp", ["opsramp"], "Event and alert hub: SolarWinds, AWS CloudWatch and Azure Monitor data arrive here. Alerts are pulled every 5 seconds (alerts/search). Real OpsRamp needs an API integration (client ID/secret)."],
+  dynatrace: ["Dynatrace", ["dynatrace"], "Problems with their root-cause entity, and host entities (Environment API v2, API token with <span class=mono>problems.read</span> and <span class=mono>entities.read</span>). Used by the Context, ERP, network and cloud agents and the Landscape page."],
+  splunk: ["Splunk", ["splunk"], "Log searches on the impacted hosts and applications (REST API on port 8089, authentication token with search rights). Used by the Context, ERP and security agents."],
+  appdynamics: ["AppDynamics", ["appdynamics"], "Health-rule violations on applications, tiers and business transactions (Controller REST, OAuth API client with a read-only role). Used by the Context, ERP and cloud agents."],
+  litellm: ["AI models (LiteLLM)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
+  demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
   general: ["General", [], ""],
 };
 const SRC = s => s.source === "cockpit" ? `saved in Cockpit${s.updated_by ? " by " + esc(s.updated_by) : ""} · <a data-reset="${esc(s.key)}">reset to .env</a>` : s.source === "env" ? "from .env" : "default";
@@ -1412,6 +1549,7 @@ VIEWS.admin = async () => {
   const tab = ROUTE.tab || "integrations", sub = INTEGRATIONS.includes(ROUTE.sub) ? ROUTE.sub : "servicenow", pane = ROUTE.pane === "test" ? "test" : "config";
   const [cfg, hs] = await Promise.all([api("/api/admin/settings"), api("/api/admin/health")]);
   CACHE.adm = cfg; CACHE.admHealth = hs.connectors;
+  if (tab === "general") CACHE.brand = await api("/api/brand").catch(() => CACHE.brand);
   const hmap = Object.fromEntries(hs.connectors.map(c => [c.connector, c]));
   const by = g => cfg.settings.filter(s => s.group === g);
   const RANK = {fail: 3, warn: 2, ok: 1};
@@ -1446,10 +1584,14 @@ VIEWS.admin = async () => {
         <h3 style="margin-top:18px">Automatic health checks</h3>
         <table><tr><th>Check</th><th>Status</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th></tr>${cids.map(healthRow).join("") || '<tr><td colspan="6" class="dim">No automatic check for this integration.</td></tr>'}</table></div>
     </div>`;
-  } else if (tab === "general") {
-    body = `<div class="card" data-group="general"><div class="row"><h2>General</h2><span class="spacer"></span><button class="primary" data-save="general">Save</button></div>
-      <p class="small muted">Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings.</p>
-      <div class="form" style="margin-top:10px">${by("general").map(field).join("")}</div><div class="out"></div></div>`;
+  } else if (["general", "models", "demo"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo"}[tab], [title, cids, intro] = GROUPS[g];
+    body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
+        ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
+      <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
+      <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
+      ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}`;
   } else if (tab === "network") {
     body = `<div class="card" data-group="network"><div class="row"><h2>Outbound network</h2><span class="spacer"></span><button data-test="servicenow">Test ServiceNow through it</button><button data-test="entra">Test Entra ID</button><button class="primary" data-save="network">Save</button></div>
       <p class="small muted">Use these when this host reaches the internet through a corporate proxy or TLS inspection. Postman on a laptop uses the laptop's proxy and certificate store; containers don't, so set them here. Internal service names are never proxied.</p>
@@ -1642,7 +1784,7 @@ AFTER.admin = () => {
 
 /* ---------------------------------------------------------------- boot */
 (async () => {
-  ME = await api("/api/me"); ALIAS = ME.aliases || {}; brandNode(document.body);
+  ME = await api("/api/me"); ALIAS = ME.aliases || {}; brandNode(document.body); loadBrand();
   initMenu(); await loadProfile();
   CACHE.myName = ME.display || ME.name;
   if (canDo("presenter")) {

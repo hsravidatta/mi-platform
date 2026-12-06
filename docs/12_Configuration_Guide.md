@@ -18,9 +18,11 @@ the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it ne
 | 2 | Fields `u_external_id`, `u_open_actions` on the PDI | ServiceNow Studio / Dictionary | No (PDI admin is you) | Idempotent seeding, problem actions |
 | 3 | Teams team + 2 channels: *MI War Room*, *MI Exec Updates* | Teams | No (you can create teams/channels) | Cards, war-room capture |
 | 3a | **Teams via Microsoft 365 (recommended):** redirect URI `/auth/m365/callback`, delegated Graph permissions, `M365_MODE=live` | Entra app registration + Admin ▸ Teams | Posting: no. Reading channel messages / transcripts: **admin consent** | Per-MI war-room and exec channels, reading replies and transcripts (docs/14 §1) |
-| 3b | ServiceNow fields `u_teams_warroom_url`, `u_teams_exec_url`, `u_teams_meeting_url` | ServiceNow Dictionary | No (PDI) | Auto-binding each MI to its channels |
+| 3b | ServiceNow fields `u_teams_warroom_url`, `u_teams_meeting_url` (your Teams flow fills them when it creates the war-room channel and schedules its meeting) | ServiceNow Dictionary | No (PDI) | Auto-binding each MI to its war-room channel and meeting |
+| 3c | The executive-leadership channel's link | Admin ▸ Integrations ▸ Microsoft Teams (default), or per MI on its Teams channels tab | No | Approved exec updates |
 | 4 | *Fallback:* 2 Workflows webhook URLs, trigger *Who can trigger* = **Anyone** | Admin ▸ Teams or `.env`: `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | No | Cards when no M365 token is connected |
-| 4a | SolarWinds Orion URL + read-only account | Admin ▸ SolarWinds or `.env`: `SOLARWINDS_URL`, `SOLARWINDS_USER`, `SOLARWINDS_PASSWORD` | No (Orion read-only account) | Network device health (docs/14 §2) |
+| 4a | ServiceNow modules: roles for Change (`change_request`), Problem (`problem`), ITOM (`cmdb_read`, `evt_mgmt_user` for `em_alert`) on the integration user | ServiceNow | PDI admin is you | Context agent, emergency changes, problem records (docs/14 §2) |
+| 4b | Dynatrace API token · Splunk token · AppDynamics API client | Admin ▸ Integrations or `.env` (`DYNATRACE_*`, `SPLUNK_*`, `APPD_*`) | Read-only accounts in each tool | Context and investigating agents, Landscape |
 | 5 | Outgoing webhook "MI" + its security token | `.env`: `TEAMS_OUTGOING_HMAC`, `TEAMS_APPROVERS`, `PUBLIC_BASE_URL` | No (team owner), if your tenant allows outgoing webhooks | `@MI` commands and war-room capture from Teams |
 | 6 | Public HTTPS URL for the outgoing webhook | tunnel or reverse proxy with a trusted certificate | Depends on your network | Teams → MI platform calls |
 | 7 | On-call roster | `knowledge/oncall/roster.yaml` | No | Who is invited to each war room |
@@ -239,7 +241,7 @@ Production option: replace the file with ServiceNow On-Call Scheduling (`GET /ap
 |---|---|---|
 | `lab:sap`, `lab:sapdb` | the local SAP lab (S4P and its HANA DB) | SAP Cloud ALM health monitoring API, Focused Run, or Solution Manager |
 | `lab:cpi`, `lab:iflow` | the local Salesforce/CPI lab | Integration Suite message processing logs (`/api/v1/MessageProcessingLogs`) |
-| `lab:sfdc` | the local Salesforce lab | Salesforce Trust API + org limits (`/services/data/vXX.X/limits`) |
+| `lab:sfdc` | the local Salesforce lab (demo) | your monitoring of the org (Dynatrace / AppDynamics / Splunk) |
 | `synthetic` | generated, slowly moving values | any of the above |
 
 Replace the file with your real 40+ SIDs; the page groups and filters by family, environment, status and search.
@@ -313,7 +315,7 @@ UPN, groups and app roles and see the person and role the mapping produces. Keep
 ## 9. Admin pages: what is where
 
 Admin has a **left-hand menu**. All external products sit under one entry, **Integrations**: the right side shows
-one tab per product (ServiceNow · Microsoft Teams · OpsRamp · SolarWinds Orion · LiteLLM · Salesforce), each with a
+one tab per product (ServiceNow · Microsoft Teams · OpsRamp · Dynatrace · Splunk · AppDynamics), each with a
 coloured health dot, and inside each product two tabs:
 
 - **Configuration**: the settings form and **Save**.
@@ -324,18 +326,20 @@ coloured health dot, and inside each product two tabs:
 
 | Menu | Page | What you do there | Applies |
 |---|---|---|---|
-| Connections | **Integrations** ▸ ServiceNow | mode mock/pdi, URL, user, password, timeout | within ~10 s |
+| Connections | **Integrations** ▸ ServiceNow | mode mock/pdi, URL, user, password, timeout, resolution code, major-incident query, **modules** (Change, Problem, ITOM) | within ~10 s |
 | | Integrations ▸ Microsoft Teams | integration `live`/`emulator`/`off`, read messages/transcripts, ask at sign-in, ServiceNow field names, default channels, fallback Workflows URLs, outgoing token, name → login map | within ~10 s |
 | | Integrations ▸ OpsRamp | URL, client, secret | within ~10 s |
-| | Integrations ▸ SolarWinds Orion | Orion URL, read-only user, password (docs/14 §2) | within ~10 s |
-| | Integrations ▸ LiteLLM | mode, URL, key, model aliases | within ~10 s |
-| | Integrations ▸ Salesforce | Trust key, lab URLs | within ~10 s |
+| | Integrations ▸ Dynatrace | environment URL, API token | within ~10 s |
+| | Integrations ▸ Splunk | management URL (8089), token, index | within ~10 s |
+| | Integrations ▸ AppDynamics | controller URL, account, API client, secret | within ~10 s |
 | Monitoring | Integration health | every integration on one page, *Diagnose*, interval, alerts | next check |
 | Access | Sign-in (SSO) | Entra ID on/off, tenant/client/secret, simulator, default role, mappings | immediately |
 | | Users | add, edit, admin flag, enable/disable, local password, delete | next click |
 | | Roles | tier, domains, capabilities (declare, pause, resolve, war room, demo, **workflow_admin**) | next click |
 | Agents | Agent registry | register (from the agent card), edit triggers/tools, test, rotate keys, enable/disable, delete (docs/14 §3) | next MI |
-| Platform | General | public base URL, demo speed | within ~10 s |
+| Platform | General & branding | public base URL, product name, logos (dark/light), time zone for update times, demo speed | within ~10 s |
+| | AI models | LiteLLM mode, URL, key, model aliases | within ~10 s |
+| | Demo lab | the simulated SAP and Salesforce/CPI systems behind the scenarios (test only) | — |
 | | Network | proxy, no-proxy, TLS verification, extra CAs | within ~10 s |
 | | Audit log | settings, users, roles, agents, workflow versions, connection tests | — |
 | Elsewhere | Workflow editor | top nav ▸ **Workflow** (docs/14 §4) | next MI |

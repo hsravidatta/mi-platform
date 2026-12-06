@@ -24,6 +24,19 @@ NAMES = {"mi-commander": "MI Commander", "svc-executor": "Executor", "agent-scri
          "agent-summary": "Summary agent", "agent-runbook": "Runbook agent"}
 
 
+def _ctx(c: dict) -> str:
+    if not c:
+        return ""
+    ch = "".join(f"<tr><td>{_e(x.get('number'))}</td><td>{_e(x.get('short_description'))}</td><td>{_e(x.get('ci'))}</td>"
+                 f"<td>{_e(x.get('suspicious') or '')}</td></tr>" for x in c.get("changes", []))
+    pr = "".join(f"<li>{_e(x.get('number'))}: {_e(x.get('short_description'))}{' (known error)' if x.get('known_error') else ''}</li>"
+                 for x in c.get("problems", []))
+    sig = " · ".join(f"{_e(k)} {v}" for k, v in (c.get("signals") or {}).items())
+    return (f"<h2>Evidence from the Context agent</h2><p class='muted'>Signals at the time: {sig}</p>"
+            + (f"<table><tr><th>Change</th><th>Description</th><th>CI</th><th>Why it was flagged</th></tr>{ch}</table>" if ch else "<p class='muted'>No changes on the impacted CIs in the 72 h before.</p>")
+            + (f"<p><b>Open problems</b></p><ul>{pr}</ul>" if pr else ""))
+
+
 def render(b: dict) -> str:
     m = b.get("metrics", {})
     rc = b.get("root_cause", {})
@@ -71,6 +84,7 @@ th{{color:#475569;font-weight:600}}.nw{{white-space:nowrap}}.kpi{{display:grid;g
 <h2>Five whys</h2><ol>{li(b.get('five_whys', []))}</ol>
 {f"<h2>Contributing factors</h2><ul>{li(b.get('contributing_factors', []))}</ul>" if not hist else ''}
 {f"<h2>Ruled out</h2><ul>{li(b.get('ruled_out', []))}</ul>" if b.get('ruled_out') else ''}
+{_ctx(b.get('context') or {})}
 {f"<h2>What went well</h2><ul>{li(b.get('went_well', []))}</ul><h2>What to improve</h2><ul>{li(b.get('to_improve', []))}</ul>" if not hist else ''}
 {f"<h2>War room: SME contributions captured by the Scribe agent</h2><p class='muted'>Joined: {members or '—'}</p><table><tr><th>Time</th><th>Who</th><th>Said</th><th>Tagged</th></tr>{caps}</table>" if caps else ''}
 {f"<h2>Approvals and actions</h2><table><tr><th>Approval</th><th>Tier</th><th>Action</th><th>Status</th><th>By</th><th>Change</th><th>Wait (min)</th></tr>{ap}</table>" if ap else ''}

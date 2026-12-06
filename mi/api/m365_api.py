@@ -47,7 +47,7 @@ input[type=text]{width:100%;box-sizing:border-box;border:0;border-bottom:1px sol
 <div class="logo">Microsoft (emulator)</div><h1>Connect Microsoft 365</h1>
 <label class="p">Work email</label><input type="text" name="upn" value="%UPN%"><input type="hidden" name="next" value="%NEXT%">
 <p class="p">MI Cockpit will act on your behalf in Microsoft Teams: read your teams and channels, post messages to the
-MI's channels, and find bridge meetings.</p>
+MI's channels, and find the war-room meetings.</p>
 <div class="perm"><b>Needs admin consent in a real tenant</b> (tick = your admin has granted it):</div>
 <div class="perm"><label><input type="checkbox" name="consent" value="ChannelMessage.Read.All" %READ%> Read channel messages (ChannelMessage.Read.All)</label></div>
 <div class="perm"><label><input type="checkbox" name="consent" value="OnlineMeetingTranscript.Read.All" %TR%> Read meeting transcripts (OnlineMeetingTranscript.Read.All)</label></div>

@@ -66,13 +66,13 @@ def _proxy_for(url: str) -> str | None:
     return os.environ.get("HTTPS_PROXY" if scheme == "https" else "HTTP_PROXY") or None
 
 
-def network_steps(st: Steps, url: str, label: str = "") -> bool:
+def network_steps(st: Steps, url: str, label: str = "", allow_path: bool = False) -> bool:
     """URL → DNS → TCP/TLS (direct, unless a proxy is used). Returns False if the host is unreachable."""
     u = urllib.parse.urlsplit(url or "")
     if u.scheme not in ("http", "https") or not u.hostname:
         st.add(f"{label}URL", FAIL, f"'{url}' is not a valid http(s) URL")
         return False
-    if u.path not in ("", "/"):
+    if u.path not in ("", "/") and not allow_path:
         st.add(f"{label}URL", WARN, f"has a path '{u.path}': use the base URL only")
     proxy = _proxy_for(url)
     if proxy:
@@ -195,6 +195,19 @@ def diag_servicenow(deep: bool = True) -> dict:
             st.add("Major incidents query", OK, f"{len(rows)} open: " + (", ".join(
                 f"{x.get('number')} ({x.get('major_incident_state') or 'P' + str(x.get('priority', '?'))[:1]})" for x in rows[:6])
                 or "none right now"), _ms(t))
+        for on, label, table, why in (
+                (settings.snow_mod_change, "Module · Change Management", "change_request", "read change_request (itil or change_manager)"),
+                (settings.snow_mod_problem, "Module · Problem Management", "problem", "read/create problem (problem_manager)"),
+                (settings.snow_mod_itom, "Module · ITOM: CMDB", "cmdb_rel_ci", "read cmdb_ci and cmdb_rel_ci (cmdb_read)"),
+                (settings.snow_mod_itom, "Module · ITOM: Event Management alerts", "em_alert", "read em_alert (evt_mgmt_user)")):
+            if not on:
+                st.add(label, OK, "off")
+                continue
+            t = time.time()
+            r = c.get(f"/api/now/table/{table}", params={"sysparm_limit": 1, "sysparm_fields": "sys_id"})
+            st.add(label, OK if r.status_code < 400 else FAIL,
+                   f"{table} readable ({r.headers.get('x-total-count', '?')} records)" if r.status_code < 400 else explain(r),
+                   _ms(t), hint="" if r.status_code < 400 else f"the integration user needs to {why}")
         st.items.append(check_numbers(c))
         from mi.api.cockpit import intake_status
         i = intake_status()
@@ -312,35 +325,88 @@ def diag_opsramp(deep: bool = True) -> dict:
     return st.result()
 
 
-# ------------------------------------------------------------------ SolarWinds
-def diag_solarwinds(deep: bool = True) -> dict:
+# ------------------------------------------------------------------ Dynatrace / AppDynamics / Splunk
+def _obs_mode(st: "Steps", url: str, product: str, hint: str = "") -> bool:
+    emulated = any(h in url for h in ("localhost", "127.0.0.1", "mock-observability"))
+    st.add("Mode", OK, f"{'emulator' if emulated else product} → {url}")
+    return network_steps(st, url, allow_path=True)       # e.g. Dynatrace Managed: https://<host>/e/<environment-id>
+
+
+def diag_dynatrace(deep: bool = True) -> dict:
     st = Steps()
-    url = settings.solarwinds_url.rstrip("/")
-    emulated = any(h in url for h in ("localhost", "mock-solarwinds", "127.0.0.1"))
-    st.add("Mode", OK, f"{'emulator' if emulated else 'Orion'} → {url}")
-    if not emulated and ":17774" not in url:
-        st.add("Port", WARN, "SWIS REST normally listens on 17774", hint="use https://<orion-server>:17774")
-    if not network_steps(st, url):
+    url = settings.dynatrace_url.rstrip("/")
+    if not _obs_mode(st, url, "Dynatrace"):
         return st.result()
-    from mi.clients.solarwinds import SolarWinds
+    from mi.clients.observability import Dynatrace
     t = time.time()
     try:
-        nodes = SolarWinds().nodes()
+        p = Dynatrace().problems(120)
+        st.add("Problems API (problems.read)", OK, f"{len(p)} open problem(s) in 2 h", _ms(t))
     except Exception as exc:
-        st.add("SWQL query (Orion.Nodes)", FAIL, f"{type(exc).__name__}: {exc}", _ms(t), net_hint(exc) or
-               "401 = wrong Orion user/password; the account needs read access to SWIS")
+        st.add("Problems API (problems.read)", FAIL, str(exc)[:220], _ms(t), net_hint(exc) or
+               "create an API token with problems.read and entities.read")
         return st.result()
-    bad = [n for n in nodes if n.get("Status") != 1]
-    st.add("SWQL query (Orion.Nodes)", OK, f"{len(nodes)} nodes, {len(bad)} not up", _ms(t))
     if deep:
         t = time.time()
         try:
-            from mi.clients.solarwinds import SolarWinds as SW
-            al = SW().alerts()
-            st.add("Active alerts (Orion.AlertActive)", OK, f"{len(al)} active", _ms(t))
+            e = Dynatrace().entities()
+            st.add("Entities API (entities.read)", OK, f"{len(e)} host entities", _ms(t))
         except Exception as exc:
-            st.add("Active alerts (Orion.AlertActive)", WARN, str(exc)[:200], _ms(t),
-                   "the user may lack alert read rights; node health still works")
+            st.add("Entities API (entities.read)", WARN, str(exc)[:200], _ms(t), "add the entities.read scope to the token")
+    return st.result()
+
+
+def diag_appdynamics(deep: bool = True) -> dict:
+    st = Steps()
+    url = settings.appd_url.rstrip("/")
+    if not _obs_mode(st, url, "AppDynamics"):
+        return st.result()
+    from mi.clients.observability import AppDynamics
+    AppDynamics._tok.clear()
+    t = time.time()
+    try:
+        AppDynamics()._token()
+        st.add("OAuth token (API client)", OK, f"{settings.appd_client_id}@{settings.appd_account}", _ms(t))
+    except Exception as exc:
+        st.add("OAuth token (API client)", FAIL, str(exc)[:220], _ms(t), net_hint(exc) or
+               "Administration → API Clients: create a client, generate a secret, give it a read-only role")
+        return st.result()
+    t = time.time()
+    try:
+        apps = AppDynamics().applications()
+        st.add("Applications", OK, f"{len(apps)} application(s)", _ms(t))
+        if deep and apps:
+            t = time.time()
+            v = AppDynamics().violations(apps[0]["name"], 60)
+            st.add("Health-rule violations", OK, f"{len(v)} in 60 min on {apps[0]['name']}", _ms(t))
+    except Exception as exc:
+        st.add("Applications", FAIL, str(exc)[:220], _ms(t), "the API client's role needs read access to applications")
+    return st.result()
+
+
+def diag_splunk(deep: bool = True) -> dict:
+    st = Steps()
+    url = settings.splunk_url.rstrip("/")
+    if not _obs_mode(st, url, "Splunk"):
+        return st.result()
+    if ":8089" not in url and "localhost" not in url and "mock-observability" not in url:
+        st.add("Port", WARN, "the Splunk REST API normally listens on 8089", hint="use https://<splunk>:8089")
+    from mi.clients.observability import Splunk
+    t = time.time()
+    try:
+        info = Splunk().info()
+        st.add("Authenticate (token)", OK, f"Splunk {info.get('version', '?')} · {info.get('serverName', '')}", _ms(t))
+    except Exception as exc:
+        st.add("Authenticate (token)", FAIL, str(exc)[:220], _ms(t), net_hint(exc) or "Settings → Tokens: create a token")
+        return st.result()
+    if deep:
+        t = time.time()
+        try:
+            r = Splunk().search(f"index={settings.splunk_index} error", "-15m", 5)
+            st.add(f"Search index={settings.splunk_index}", OK, f"{len(r)} matching event(s) in 15 min", _ms(t))
+        except Exception as exc:
+            st.add(f"Search index={settings.splunk_index}", FAIL, str(exc)[:220], _ms(t),
+                   "the token's user needs the search capability and access to the index")
     return st.result()
 
 
@@ -566,6 +632,7 @@ def diag_platform(deep: bool = True) -> dict:
 
 
 def diag_lab(deep: bool = True) -> dict:
+    """Demo lab only (simulated SAP and Salesforce/CPI behind the scenarios); not an integration."""
     st = Steps()
     for name, url in (("SAP lab", settings.lab_sap_url), ("Salesforce + CPI lab", settings.lab_sfdc_url)):
         t = time.time()
@@ -574,16 +641,6 @@ def diag_lab(deep: bool = True) -> dict:
             st.add(name, OK if r.status_code == 200 else FAIL, f"HTTP {r.status_code}", _ms(t))
         except Exception as exc:
             st.add(name, FAIL, f"{url}: {type(exc).__name__}", _ms(t))
-    if settings.sfdc_instance_key:
-        t = time.time()
-        try:
-            with _client() as c:
-                r = c.get(f"{settings.sfdc_trust_url}/v1/instances/{settings.sfdc_instance_key}/status")
-            st.add("Salesforce Trust API", OK if r.status_code == 200 else WARN,
-                   f"{settings.sfdc_instance_key}: {r.json().get('status', r.status_code)}" if r.status_code == 200
-                   else f"HTTP {r.status_code}", _ms(t))
-        except Exception as exc:
-            st.add("Salesforce Trust API", WARN, str(exc)[:160], _ms(t))
     return st.result()
 
 
@@ -593,8 +650,11 @@ CONNECTORS: dict[str, dict] = {
                    "critical": True},
     "opsramp": {"name": "OpsRamp", "group": "opsramp", "diag": diag_opsramp, "quick": lambda: diag_opsramp(False),
                 "critical": True},
-    "solarwinds": {"name": "SolarWinds Orion", "group": "solarwinds", "diag": diag_solarwinds,
-                   "quick": lambda: diag_solarwinds(False), "critical": True},
+    "dynatrace": {"name": "Dynatrace", "group": "dynatrace", "diag": diag_dynatrace, "quick": lambda: diag_dynatrace(False),
+                  "critical": False},
+    "appdynamics": {"name": "AppDynamics", "group": "appdynamics", "diag": diag_appdynamics,
+                    "quick": lambda: diag_appdynamics(False)},
+    "splunk": {"name": "Splunk", "group": "splunk", "diag": diag_splunk, "quick": lambda: diag_splunk(False)},
     "litellm": {"name": "LiteLLM", "group": "litellm", "diag": diag_litellm, "quick": lambda: diag_litellm(False)},
     "m365": {"name": "Microsoft Teams (per-MI channels)", "group": "teams", "diag": diag_m365,
              "quick": lambda: diag_m365(False), "critical": False},
@@ -608,7 +668,7 @@ CONNECTORS: dict[str, dict] = {
     "agents": {"name": "LOB agents (A2A)", "group": "agents", "diag": diag_agents, "quick": diag_agents, "critical": True},
     "platform": {"name": "Platform (Postgres, Redis, NATS, Temporal)", "group": "platform", "diag": diag_platform,
                  "quick": diag_platform, "critical": True},
-    "lab": {"name": "SAP / Salesforce lab + Trust API", "group": "salesforce", "diag": diag_lab, "quick": diag_lab},
+    "lab": {"name": "Demo lab (SAP, Salesforce/CPI)", "group": "demo", "diag": diag_lab, "quick": diag_lab},
 }
 
 

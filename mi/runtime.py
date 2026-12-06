@@ -119,9 +119,29 @@ DEFS: list[Def] = [
     Def("opsramp_client_id", "opsramp", "Client ID (key)", "str", "opsramp_client_id", "OPSRAMP_CLIENT_ID"),
     Def("opsramp_client_secret", "opsramp", "Client secret", "secret", "opsramp_client_secret", "OPSRAMP_CLIENT_SECRET"),
     # SolarWinds
-    Def("solarwinds_url", "solarwinds", "Orion server URL", "url", "solarwinds_url", "SOLARWINDS_URL", "https://<orion-server>:17774 (SWIS REST)"),
-    Def("solarwinds_user", "solarwinds", "Orion user (read-only)", "str", "solarwinds_user", "SOLARWINDS_USER"),
-    Def("solarwinds_password", "solarwinds", "Password", "secret", "solarwinds_password", "SOLARWINDS_PASSWORD"),
+    # ServiceNow modules
+    Def("snow_mod_change", "servicenow", "Module · Change Management", "bool", "snow_mod_change", "SNOW_MOD_CHANGE",
+        "read change_request for the Context agent; raise emergency changes for Tier 3 steps"),
+    Def("snow_mod_problem", "servicenow", "Module · Problem Management", "bool", "snow_mod_problem", "SNOW_MOD_PROBLEM",
+        "read open problems / known errors; create the problem record with the RCA"),
+    Def("snow_mod_itom", "servicenow", "Module · ITOM (CMDB + Event Management alerts)", "bool", "snow_mod_itom", "SNOW_MOD_ITOM",
+        "read cmdb_ci / cmdb_rel_ci and em_alert (ITOM Health)"),
+    # Dynatrace
+    Def("dynatrace_url", "dynatrace", "Environment URL", "url", "dynatrace_url", "DYNATRACE_URL",
+        "https://<environment-id>.live.dynatrace.com (or your Managed /e/<id>)"),
+    Def("dynatrace_token", "dynatrace", "API token", "secret", "dynatrace_token", "DYNATRACE_API_TOKEN",
+        "scopes: problems.read, entities.read"),
+    # AppDynamics
+    Def("appd_url", "appdynamics", "Controller URL", "url", "appd_url", "APPD_URL", "https://<account>.saas.appdynamics.com"),
+    Def("appd_account", "appdynamics", "Account name", "str", "appd_account", "APPD_ACCOUNT"),
+    Def("appd_client_id", "appdynamics", "API client name", "str", "appd_client_id", "APPD_CLIENT_ID",
+        "Administration → API Clients; role with read access"),
+    Def("appd_client_secret", "appdynamics", "API client secret", "secret", "appd_client_secret", "APPD_CLIENT_SECRET"),
+    # Splunk
+    Def("splunk_url", "splunk", "Management URL", "url", "splunk_url", "SPLUNK_URL", "https://<splunk>:8089 (REST API port)"),
+    Def("splunk_token", "splunk", "Authentication token", "secret", "splunk_token", "SPLUNK_TOKEN",
+        "Settings → Tokens; the user needs search rights on the index"),
+    Def("splunk_index", "splunk", "Index to search", "str", "splunk_index", "SPLUNK_INDEX", "e.g. main or app_logs"),
     # LiteLLM
     Def("llm_mode", "litellm", "LLM mode", "select", "llm_mode", "LLM_MODE", "rules = no model calls", ["rules", "live", "record", "replay"]),
     Def("litellm_url", "litellm", "LiteLLM base URL", "url", "litellm_url", "LITELLM_BASE_URL", "without /v1"),
@@ -134,18 +154,19 @@ DEFS: list[Def] = [
         ["live", "emulator", "off"]),
     Def("m365_read_messages", "teams", "Read channel messages into the war room", "bool", "m365_read_messages",
         "M365_READ_MESSAGES", "needs ChannelMessage.Read.All (admin consent once). Turn off if not granted, or Connect fails"),
-    Def("m365_read_transcripts", "teams", "Read bridge-meeting transcripts", "bool", "m365_read_transcripts",
+    Def("m365_read_transcripts", "teams", "Read war-room meeting transcripts", "bool", "m365_read_transcripts",
         "M365_READ_TRANSCRIPTS", "needs OnlineMeetingTranscript.Read.All (admin consent once). Uploading a transcript always works"),
     Def("m365_scopes_at_signin", "teams", "Ask for Teams permissions at Cockpit sign-in", "bool", "m365_scopes_at_signin",
         "M365_SCOPES_AT_SIGNIN", "one sign-in for both; if your tenant blocks user consent, sign-in itself would fail"),
     Def("m365_sn_field_warroom", "teams", "ServiceNow field: war-room channel link", "str", "m365_sn_field_warroom",
         "M365_SN_FIELD_WARROOM", "on the MI incident; filled by ServiceNow when it creates the Teams channel"),
-    Def("m365_sn_field_exec", "teams", "ServiceNow field: exec channel link", "str", "m365_sn_field_exec", "M365_SN_FIELD_EXEC"),
-    Def("m365_sn_field_meeting", "teams", "ServiceNow field: bridge meeting join link", "str", "m365_sn_field_meeting",
-        "M365_SN_FIELD_MEETING"),
+    Def("m365_sn_field_meeting", "teams", "ServiceNow field: war-room meeting join link", "str", "m365_sn_field_meeting",
+        "M365_SN_FIELD_MEETING", "the meeting ServiceNow schedules in the war-room channel (blank: found from its invite "
+        "posted in the channel); transcripts are read after the meeting ends"),
     Def("m365_default_warroom", "teams", "Default war-room channel link", "str", "m365_default_warroom",
         "M365_DEFAULT_WARROOM_LINK", "used when ServiceNow gives none and nobody sets one for the MI"),
-    Def("m365_default_exec", "teams", "Default exec channel link", "str", "m365_default_exec", "M365_DEFAULT_EXEC_LINK"),
+    Def("m365_default_exec", "teams", "Default exec channel link", "str", "m365_default_exec", "M365_DEFAULT_EXEC_LINK",
+        "the standing executive-leadership channel; the MIM manager can paste a different one on each MI"),
     Def("graph_url", "teams", "Emulator Graph URL", "url", "graph_url", "GRAPH_URL", "only used in emulator mode"),
     # Teams fallbacks
     Def("teams_url_warroom", "teams", "Fallback Workflows URL: war room", "secret", "teams_url_warroom", "TEAMS_WORKFLOW_URL_WARROOM", "the URL contains a signature: treated as a secret"),
@@ -153,7 +174,6 @@ DEFS: list[Def] = [
     Def("teams_hmac", "teams", "Outgoing webhook security token", "secret", "teams_hmac", "TEAMS_OUTGOING_HMAC"),
     Def("teams_approvers", "teams", "Teams name → Cockpit login", "text", "teams_approvers", "TEAMS_APPROVERS", "Priya Nair:priya.nair, Ryan Mitchell:ryan.mitchell"),
     # Salesforce
-    Def("sfdc_instance_key", "salesforce", "Trust API instance key", "str", "sfdc_instance_key", "SFDC_INSTANCE_KEY", "e.g. NA224; empty = emulated"),
     # Sign-in
     Def("auth_entra_enabled", "signin", "Microsoft Entra ID sign-in", "bool", "auth_entra_enabled", "AUTH_ENTRA_ENABLED"),
     Def("entra_tenant_id", "signin", "Directory (tenant) ID", "str", "entra_tenant_id", "ENTRA_TENANT_ID"),
@@ -172,6 +192,12 @@ DEFS: list[Def] = [
     Def("ca_bundle_pem", "network", "Extra CA certificates (PEM)", "text", None, "CA_BUNDLE_PEM", "paste your corporate root/intercepting CA if TLS inspection is used"),
     # General / health
     Def("public_base_url", "general", "Public base URL", "url", "public_base_url", "PUBLIC_BASE_URL", "used in Teams links and the Entra redirect URI"),
+    Def("brand_name", "general", "Product name", "str", "brand_name", "BRAND_NAME",
+        "shown in the header, the browser tab and the login page (white-labelling)"),
+    Def("brand_show_name", "general", "Show the name next to the logo", "bool", "brand_show_name", "BRAND_SHOW_NAME",
+        "turn off when the logo already contains the name"),
+    Def("comms_timezone", "general", "Time zone for update times", "str", "comms_timezone", "COMMS_TIMEZONE",
+        "IANA name used in war-room and exec updates, e.g. Asia/Kolkata, Europe/Berlin, UTC"),
     Def("demo_speed", "general", "Demo speed (business time ÷ wall time)", "float", "demo_speed", "DEMO_SPEED"),
     Def("health_interval_s", "health", "Health check interval (s)", "int", "health_interval_s", "HEALTH_INTERVAL_S", "", default=60),
     Def("health_fail_threshold", "health", "Failures before alerting", "int", "health_fail_threshold", "HEALTH_FAIL_THRESHOLD", "consecutive failed checks", default=2),
@@ -179,8 +205,8 @@ DEFS: list[Def] = [
 ]
 # What people call each integration in this company (e.g. ServiceNow = "DSNow" or "IRIS"). Shown everywhere instead
 # of the product name: Cockpit, timeline, Teams posts, work notes. Blank = the product name.
-PRODUCTS = {"servicenow": "ServiceNow", "teams": "Microsoft Teams", "opsramp": "OpsRamp", "solarwinds": "SolarWinds",
-            "litellm": "LiteLLM", "salesforce": "Salesforce"}
+PRODUCTS = {"servicenow": "ServiceNow", "teams": "Microsoft Teams", "opsramp": "OpsRamp", "dynatrace": "Dynatrace",
+            "splunk": "Splunk", "appdynamics": "AppDynamics"}
 DEFS += [Def(f"alias_{g}", g, "Display name (alias)", "str", None, f"ALIAS_{g.upper()}",
              f"what people here call {name}, e.g. {'DSNow or IRIS' if g == 'servicenow' else 'a short internal name'}; "
              f"shown everywhere instead of '{name}'. Blank = {name}") for g, name in PRODUCTS.items()]
@@ -227,7 +253,7 @@ def brand(text: str, al: dict[str, str] | None = None) -> str:
         if name == "Microsoft Teams":
             text = re.sub(r"\bTeams\b", a, text)
     return text
-INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-solarwinds,mock-graph," \
+INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-observability,mock-graph," \
                     "lab-sap,lab-sfdc,lab-monitor,agent-erp,agent-network,agent-security,agent-cloud,nginx"
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
 
@@ -279,6 +305,12 @@ def init() -> None:
     workflowdef.init()
     m365.init()
     profile.init()
+    from mi.agents import context as _ctx
+    _ctx.init()
+    from mi.agents import comms as _comms
+    _comms.init()
+    from mi import brand as _brand
+    _brand.init()
 
 
 def _raw() -> dict[str, dict]:

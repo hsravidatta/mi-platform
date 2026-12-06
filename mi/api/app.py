@@ -17,8 +17,8 @@ import re
 from pathlib import Path
 
 import redis.asyncio as aioredis
-from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi import File, UploadFile, Body, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.middleware.sessions import SessionMiddleware
 from temporalio.client import Client
 from temporalio.service import RPCError
@@ -96,14 +96,20 @@ def _startup() -> None:
 
 # ------------------------------------------------------------------ sign-in (local; Entra via Keycloak in M3)
 LOGIN = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MI Cockpit sign-in</title><style>
+<title>%BRAND% sign-in</title>
+<script>(function(){try{var t=localStorage.getItem("mi.theme")||"dark";if(t==="system")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";document.documentElement.dataset.theme=t;}catch(e){}})();</script><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1222;color:#e2e8f0;font:15px/1.5 system-ui,sans-serif}
 form{background:#111a2e;border:1px solid #1e293b;border-radius:12px;padding:28px;width:min(360px,92vw)}
 h1{font-size:20px;margin:0 0 4px}p{color:#94a3b8;margin:0 0 18px;font-size:13px}
 label{display:block;font-size:13px;margin:10px 0 4px}input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #334155;background:#0b1222;color:#e2e8f0;font-size:16px}
 button{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;background:#22d3ee;color:#04202a;font-weight:600;font-size:15px;cursor:pointer}
 .ms{background:#1e293b;color:#e2e8f0;margin-top:10px}.ms[disabled]{opacity:.45;cursor:not-allowed}.err{color:#fb7185;font-size:13px}
-</style></head><body><form method="post" action="/login"><h1>MI Cockpit</h1><p>Northwind Global · AI-led Major Incident Management</p>
+.logo{max-height:44px;max-width:240px;margin-bottom:10px;display:block}.logo.l{display:none}
+[data-theme=light] body{background:#f4f6fb;color:#0f172a}[data-theme=light] form{background:#fff;border-color:#e2e8f0}
+[data-theme=light] input{background:#fff;color:#0f172a;border-color:#cbd5e1}[data-theme=light] .ms{background:#eef2f7;color:#0f172a}
+[data-theme=light] p{color:#475569}[data-theme=light] button:not(.ms){background:#0891b2;color:#fff}
+[data-theme=light] .logo.d{display:none}[data-theme=light] .logo.l{display:block}
+</style></head><body><form method="post" action="/login">%LOGO%%H1%<p>AI-led Major Incident Management</p>
 %ERR%<label for="u">Username</label><input id="u" name="username" autocomplete="username" required>
 <label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
 <input type="hidden" name="next" value="%NEXT%"><button type="submit">Sign in with a local account</button>
@@ -121,7 +127,14 @@ def login_page(next: str = "/", err: str = "") -> str:
           "Sign in with Microsoft (Entra ID): not configured</button>")
     sim = ("<a href='/auth/entra/simulate'><button class='ms' type='button'>Simulate an Entra ID sign-in (demo)</button></a>"
            if settings.auth_entra_simulate else "")
-    return (LOGIN.replace("%ERR%", f"<div class='err'>{html.escape(err)}</div>" if err else "")
+    from mi import brand
+    b = brand.info()
+    d, li = b["dark"] or b["light"], b["light"] or b["dark"]
+    logo = (f"<img class='logo d' src='{html.escape(d)}' alt='{html.escape(b['name'])}'>"
+            f"<img class='logo l' src='{html.escape(li)}' alt='{html.escape(b['name'])}'>") if d else ""
+    h1 = f"<h1>{html.escape(b['name'])}</h1>" if (b["show_name"] or not d) else ""
+    return (LOGIN.replace("%BRAND%", html.escape(b["name"])).replace("%LOGO%", logo).replace("%H1%", h1)
+            .replace("%ERR%", f"<div class='err'>{html.escape(err)}</div>" if err else "")
             .replace("%NEXT%", html.escape(next)).replace("%MS%", ms).replace("%SIM%", sim))
 
 
@@ -196,6 +209,50 @@ async def command(number: str, request: Request, body: dict = Body(...)) -> dict
 
 
 # ------------------------------------------------------------------ Cockpit read models
+# ------------------------------------------------------------------ white-labelling
+@app.get("/api/brand")
+def api_brand() -> dict:
+    from mi import brand
+    return brand.info()
+
+
+@app.get("/brand/logo/{mode}")
+def brand_logo(mode: str) -> Response:
+    from mi import brand
+    r = brand.get(mode) if mode in brand.MODES else None
+    if not r:
+        raise HTTPException(404, "no logo")
+    return Response(r[0], media_type=r[1], headers={"Cache-Control": "public, max-age=3600",
+                                                    "X-Content-Type-Options": "nosniff",
+                                                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+
+@app.post("/api/admin/brand/logo/{mode}")
+async def brand_upload(mode: str, request: Request, file: UploadFile = File(...)) -> dict:
+    u = need_user(request)
+    if not access.is_admin(u):
+        raise HTTPException(403, "admins only")
+    from mi import brand, runtime
+    data = await file.read(brand.MAX + 1)
+    try:
+        await asyncio.to_thread(brand.save, mode, data, u["name"])
+    except brand.BrandError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    runtime.audit(u["name"], "brand", f"logo_{mode}", f"uploaded {file.filename}")
+    return brand.info()
+
+
+@app.delete("/api/admin/brand/logo/{mode}")
+def brand_delete(mode: str, request: Request) -> dict:
+    u = need_user(request)
+    if not access.is_admin(u):
+        raise HTTPException(403, "admins only")
+    from mi import brand, runtime
+    brand.remove(mode)
+    runtime.audit(u["name"], "brand", f"logo_{mode}", "removed")
+    return brand.info()
+
+
 @app.get("/api/badges")
 async def api_badges(request: Request) -> dict:
     """Header badges: three counts, cheap enough for every live event."""
@@ -343,6 +400,111 @@ async def retry_resolve(number: str, request: Request) -> dict:
         return {"ok": True, "via": "workflow"}
     await _resolve_directly(number, "", u["name"])
     return {"ok": True, "via": "direct"}
+
+
+# ------------------------------------------------------------------ comms (war-room + exec updates) and context
+def _comms_rights(u: dict, number: str) -> tuple[bool, bool]:
+    """(may approve/edit a draft, may push a new update). The MI owner approves; with no owner, a MIM manager may
+    (and becomes the owner). Admins always may."""
+    row = db.q1("SELECT owner FROM mi_incident WHERE number=%s", (number,)) or {}
+    lead = access.can(u["role"], "declare") or access.is_admin(u)
+    owner = row.get("owner")
+    approve = access.is_admin(u) or owner == u["name"] or (not owner and lead)
+    return approve, approve or lead
+
+
+@app.get("/api/mi/{number}/comms")
+def comms_list(number: str, request: Request) -> dict:
+    u = need_user(request)
+    from mi.agents import comms
+    d = comms.listing(number)
+    d["can_approve"], d["can_push"] = _comms_rights(u, number)
+    return d
+
+
+@app.post("/api/mi/{number}/comms/new")
+async def comms_new(number: str, request: Request) -> dict:
+    u = need_user(request)
+    if not _comms_rights(u, number)[1]:
+        raise HTTPException(403, "only the MI owner or a MIM manager can push an update")
+    from mi.agents import comms
+    row = await asyncio.to_thread(comms.draft, number, "manual", f"requested by {u.get('display', u['name'])}", None,
+                                  u["name"])
+    return row
+
+
+def _comm_row(cid: int) -> dict:
+    row = db.q1("SELECT * FROM mi_comms WHERE id=%s", (cid,))
+    if not row:
+        raise HTTPException(404, "no such update")
+    return row
+
+
+@app.post("/api/comms/{cid}/post")
+async def comms_post(cid: int, request: Request, body: dict = Body(default={})) -> dict:
+    u = need_user(request)
+    row = _comm_row(cid)
+    if not _comms_rights(u, row["incident"])[0]:
+        raise HTTPException(403, "the MI owner approves updates (take ownership first)")
+    from mi.agents import comms
+    await asyncio.to_thread(auto_own, row["incident"], u, "approved an update")
+    ch = tuple(c for c in (body.get("channels") or ["warroom", "exec"]) if c in ("warroom", "exec"))
+    try:
+        return await asyncio.to_thread(comms.post, cid, u.get("display", u["name"]), body.get("warroom_text"),
+                                       body.get("exec_text"), ch or ("warroom", "exec"))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/comms/{cid}/save")
+def comms_save(cid: int, request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    row = _comm_row(cid)
+    if not _comms_rights(u, row["incident"])[0]:
+        raise HTTPException(403, "the MI owner edits updates")
+    r = db.q1("UPDATE mi_comms SET warroom_text=%s, exec_text=%s, edited=true WHERE id=%s AND status='pending' RETURNING *",
+              (str(body.get("warroom_text", row["warroom_text"]))[:6000], str(body.get("exec_text", row["exec_text"]))[:4000], cid))
+    if not r:
+        raise HTTPException(409, "this update is no longer pending")
+    return r
+
+
+@app.post("/api/comms/{cid}/regenerate")
+async def comms_regen(cid: int, request: Request) -> dict:
+    u = need_user(request)
+    row = _comm_row(cid)
+    if not _comms_rights(u, row["incident"])[1]:
+        raise HTTPException(403, "only the MI owner or a MIM manager")
+    from mi.agents import comms
+    r = await asyncio.to_thread(comms.regenerate, cid)
+    if not r:
+        raise HTTPException(409, "this update is no longer pending")
+    return r
+
+
+@app.post("/api/comms/{cid}/discard")
+def comms_discard(cid: int, request: Request) -> dict:
+    u = need_user(request)
+    row = _comm_row(cid)
+    if not _comms_rights(u, row["incident"])[0]:
+        raise HTTPException(403, "the MI owner decides on updates")
+    from mi.agents import comms
+    comms.discard(cid, u.get("display", u["name"]))
+    return {"ok": True}
+
+
+@app.get("/api/mi/{number}/context")
+def context_get(number: str, request: Request) -> dict:
+    need_user(request)
+    from mi.agents import context as ctx
+    return ctx.get(number) or {}
+
+
+@app.post("/api/mi/{number}/context/refresh")
+async def context_refresh(number: str, request: Request) -> dict:
+    need(request, "warroom_post")
+    from mi.agents import context as ctx
+    return await asyncio.to_thread(ctx.build, number)
 
 
 # ------------------------------------------------------------------ ownership + incident views

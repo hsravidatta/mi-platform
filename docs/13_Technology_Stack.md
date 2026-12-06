@@ -69,7 +69,10 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 | SAP Integration Suite (CPI) | `MessageProcessingLogs`, iFlow restart | Lab emulator |
 | Salesforce | REST (orders), Trust API (real, public) | Lab emulator + real Trust API |
 | Microsoft Teams | **Microsoft Graph, delegated** (MIM manager's token, OAuth code + PKCE, refresh token encrypted): channel messages out (`ChannelMessage.Send`), channel messages in (`ChannelMessage.Read.All`), meeting transcripts (`OnlineMeetingTranscript.Read.All`); outbox + `TeamsSyncWorkflow` (Temporal). Profile photo: `GET /me/photo/$value` (User.Read). Fallback: Workflows webhook (cards out), outgoing webhook with HMAC (`@MI` in) | As built; Graph emulator on :8600. Posting needs no admin; reading needs admin consent (docs/14 §1.2) |
-| SolarWinds Orion | SWIS REST `/SolarWinds/InformationService/v3/Json/Query` (SWQL, Basic auth, port 17774): `Orion.Nodes`, `Orion.NPM.Interfaces`, `Orion.AlertActive` | As built; emulator on :8700 |
+| Dynatrace | Environment API v2: `GET /api/v2/problems`, `/api/v2/entities` with `Authorization: Api-Token` | As built; emulator on :8700/dynatrace |
+| AppDynamics | Controller REST: OAuth `POST /controller/api/oauth/access_token` (client credentials), `GET /controller/rest/applications/{app}/problems/healthrule-violations` | As built; emulator on :8700/appd |
+| Splunk | REST API (8089): `POST /services/search/jobs` with `exec_mode=oneshot&output_mode=json`, Bearer token | As built; emulator on :8700/splunk |
+| ServiceNow ITOM / Change / Problem | Table API on `em_alert`, `cmdb_rel_ci`, `change_request`, `problem` (same integration user) | As built; emulated tables |
 | Microsoft Entra ID | OpenID Connect authorization code + PKCE (`login.microsoftonline.com/{tenant}/v2.0`) | As built (needs an app registration) |
 | A2A | Agent card `/.well-known/agent-card.json`, JSON-RPC `message/send`, `X-API-Key` | As built between Commander and LOB agents; agents registered at runtime in the **agent registry** (`mi_agent`), each with its own tool key and allow-list |
 | Workflow definition | Versioned JSON (`mi_workflow_def`), loaded by `MajorIncidentWorkflow` at start (`load_workflow_def` activity) | As built; editable by admin / `workflow_admin` |

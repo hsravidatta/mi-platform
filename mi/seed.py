@@ -71,7 +71,12 @@ def scenario_pre_state() -> None:
     """S3 pre-state: the change that raised ZBILL_MONTHEND parallelism yesterday."""
     sn = ServiceNow()
     yesterday = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=20)).strftime("%Y-%m-%d %H:%M:%S")
-    _ensure(sn, "change_request", "scn-s3-chg-0031902", {
+    chg = _ensure(sn, "change_request", "scn-s3-chg-0031902", {
         "number": "CHG0031902", "short_description": "Increase ZBILL_MONTHEND parallel tasks 4 -> 32",
         "cmdb_ci": "sap-job-zbill-monthend", "type": "normal", "state": "3", "end_date": yesterday,
         "assignment_group": "ERP-SAP-Basis"})
+    if chg.get("end_date") != yesterday and chg.get("sys_id"):       # every run: "yesterday" relative to now
+        try:
+            sn.update("change_request", chg["sys_id"], {"end_date": yesterday})
+        except Exception:
+            pass

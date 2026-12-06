@@ -27,6 +27,22 @@ def _mins(a: dt.datetime | None, b: dt.datetime | None) -> float | None:
     return round((b - a).total_seconds() / 60, 1) if a and b else None
 
 
+def _context_evidence(number: str) -> dict:
+    """What the Context agent knew: changes, open problems and signals per source (evidence section of the report)."""
+    try:
+        from mi.agents import context as ctx
+        c = ctx.get(number) or {}
+    except Exception:
+        return {}
+    a = c.get("alerts", {})
+    return {"changes": [{k: x.get(k) for k in ("number", "short_description", "ci", "type", "suspicious")} for x in c.get("changes", [])][:8],
+            "problems": [{k: x.get(k) for k in ("number", "short_description", "known_error")} for x in c.get("problems", [])][:5],
+            "signals": {"OpsRamp": len(a.get("opsramp", [])), "ServiceNow ITOM": len(a.get("itom", [])),
+                        "Dynatrace": len(a.get("dynatrace", [])), "AppDynamics": len(a.get("appdynamics", [])),
+                        "Splunk error lines": len(c.get("logs", []))},
+            "version": c.get("version")}
+
+
 def build(number: str) -> dict:
     inc = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,)) or {}
     ev = db.q("SELECT id, ts, actor, actor_type, kind, summary, payload FROM mi_event WHERE incident=%s ORDER BY id", (number,))
@@ -106,6 +122,7 @@ def build(number: str) -> dict:
                        "known_error_title": (ke or {}).get("title")},
         "five_whys": five, "contributing_factors": contributing, "ruled_out": ruled_out,
         "recent_changes": recent_changes[:5],
+        "context": _context_evidence(number),
         "actions_taken": [{"ts": e["ts"], "text": e["summary"]} for e in ev if e["kind"] == "action_executed"],
         "approvals": [{"id": a["id"], "tier": a["tier"], "title": a["title"], "status": a["status"],
                        "by": a["decided_by"], "change": a["change_number"],

@@ -61,6 +61,12 @@ def put_settings(request: Request, body: dict = Body(...)) -> dict:
                     raise ValueError(f"unknown role(s): {', '.join(bad)}")
             if key.startswith("alias_") and v and not re.match(runtime.ALIAS_RE, v):
                 raise ValueError("up to 30 letters, digits, spaces and . & ( ) / + -")
+            if key == "comms_timezone" and v:
+                from zoneinfo import ZoneInfo
+                try:
+                    ZoneInfo(v)
+                except Exception:
+                    raise ValueError("an IANA time zone, e.g. Asia/Kolkata or UTC") from None
             if key == "snow_mi_query" and v and ("javascript:" in v.lower() or len(v) > 500):
                 raise ValueError("a plain encoded query (no javascript:), up to 500 characters")
             if d.kind == "int" and v < 0:

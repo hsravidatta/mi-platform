@@ -91,7 +91,8 @@ S1_CHATTER = [
 
 async def _chatter(service: str, lines: list[tuple], bridge: list[tuple] | None = None) -> None:
     """SMEs talk. If the MI has a Teams war-room channel (emulator), they type there and the agent reads it in;
-    otherwise they post in the Cockpit war room. A bridge-call transcript is added to the MI's meeting."""
+    otherwise they post in the Cockpit war room. A transcript is added to the war-room meeting (as Teams does when the
+    meeting ends)."""
     import httpx
 
     from mi import db, m365, warroom

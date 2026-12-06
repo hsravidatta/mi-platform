@@ -30,7 +30,32 @@ def _next_number(table: str) -> str:
 
 
 def _rows(table: str) -> list[dict]:
+    if table == "em_alert":
+        return _em_alerts()
     return [r["data"] for r in db.q("SELECT data FROM snow_record WHERE tbl=%s", (table,))]
+
+
+SEV = {"CRITICAL": "1", "WARNING": "4", "OK": "5"}
+
+
+def _em_alerts() -> list[dict]:
+    """ITOM Health / Event Management alerts (em_alert) as Event Management would hold them after receiving the
+    events OpsRamp forwards: derived from the OpsRamp emulator's alerts, so both sources agree."""
+    rows = db.q("SELECT id, data, updated_at FROM opsramp_alert WHERE updated_at > now() - interval '12 hours' "
+                "ORDER BY updated_at DESC")
+    out = []
+    for i, r in enumerate(rows):
+        d = r["data"]
+        node = (d.get("resource") or {}).get("name", "")
+        closed = d.get("currentState") == "OK"
+        out.append({"sys_id": f"em{r['id']}", "number": f"Alert{1000000 + abs(hash(r['id'])) % 8999999:07d}",
+                    "source": "OpsRamp", "node": node, "cmdb_ci": node, "type": (d.get("tags") or {}).get("rule", ""),
+                    "resource": d.get("component", ""), "severity": SEV.get(d.get("currentState"), "3"),
+                    "state": "Closed" if closed else "Open", "description": f"{d.get('subject')}: {d.get('description', '')}",
+                    "message_key": d.get("_key", r["id"]), "initial_remote_time": d.get("createdDate", ""),
+                    "sys_updated_on": r["updated_at"].strftime("%Y-%m-%d %H:%M:%S"),
+                    "group_source": "", "incident": ""})
+    return out
 
 
 def _save(table: str, rec: dict) -> None:
@@ -130,8 +155,8 @@ async def update_record(table: str, sys_id: str, request: Request) -> dict:
 
 
 def _teams_autocreate(rec: dict) -> None:
-    """Like ServiceNow MIM's Microsoft Teams integration: create the MI's Teams channels and bridge meeting and write
-    the links onto the incident (fields u_teams_warroom_url / u_teams_exec_url / u_teams_meeting_url)."""
+    """Like ServiceNow MIM's Microsoft Teams integration: create the MI's war-room channel with a scheduled meeting in
+    it and write both links onto the incident (u_teams_warroom_url, u_teams_meeting_url)."""
     import os
 
     import httpx
@@ -141,10 +166,9 @@ def _teams_autocreate(rec: dict) -> None:
         r = httpx.post(os.environ.get("GRAPH_LAB_URL", "http://localhost:8600") + "/lab/provision",
                        json={"incident": rec.get("number"), "title": rec.get("short_description")}, timeout=5)
         links = r.json()
-        rec["u_teams_warroom_url"], rec["u_teams_exec_url"] = links["warroom"], links["exec"]
-        rec["u_teams_meeting_url"] = links["meeting"]
-        _journal("incident", rec["sys_id"], "work_notes", "Microsoft Teams channels and bridge meeting created for this "
-                 "major incident.", "teams.integration")
+        rec["u_teams_warroom_url"], rec["u_teams_meeting_url"] = links["warroom"], links["meeting"]
+        _journal("incident", rec["sys_id"], "work_notes", "Microsoft Teams war-room channel created for this major "
+                 "incident, with its meeting scheduled in the channel.", "teams.integration")
     except Exception:
         pass
 

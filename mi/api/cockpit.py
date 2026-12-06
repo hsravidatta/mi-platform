@@ -21,9 +21,11 @@ INTERNAL = [
     # id, display name, role, autonomy, runs in
     ("mi-intake", "MI intake agent (ServiceNow)", "Watches ServiceNow for major incidents and starts one durable MI workflow per incident",
      "read-only (raises P1s from correlated alerts)", "worker + intake (Temporal ITSMSync)"),
-    ("mi-commander", "MI Commander", "Single MI SPOC: triage, impact, proposes and runs the MI, merges findings", "orchestrates; no writes", "worker (Temporal)"),
+    ("agent-context", "Context agent", "One context pack per MI: CMDB impact, changes, problems, alerts from every source, Splunk errors", "read-only", "worker"),
+    ("mi-commander", "MI Commander", "Single MI SPOC: triage from the context pack, proposes and runs the MI, merges findings", "orchestrates; no writes", "worker (Temporal)"),
+    ("agent-comms", "Comms agent", "War-room and executive updates on a cadence and at milestones, approved by the MI owner", "drafts only; humans post", "worker (CommsWorkflow)"),
     ("agent-runbook", "Runbook agent", "Finds the matching runbook, runs read-only diagnostics, proposes remediation", "read-only", "worker"),
-    ("agent-summary", "Summary agent", "Versioned MI summary and exec updates (Teams, ServiceNow work notes)", "read-only", "worker"),
+    ("agent-summary", "Summary agent", "Versioned MI summary: the facts the Comms agent writes from", "read-only", "worker"),
     ("agent-scribe", "War-room Scribe", "Tags SME messages (decision, action, impact, hypothesis); answers @mi", "read-only", "api"),
     ("agent-rca", "RCA agent", "Drafts the RCA/PIR report and raises the ServiceNow problem at resolution", "read-only + problem record", "worker"),
     ("svc-executor", "Executor", "The only component that writes: runs approved remediation steps", "write, approval-gated", "worker"),
@@ -42,6 +44,20 @@ FUNCTIONS = {
                      "lifecycle in the editable workflow", "Merges findings into one hypothesis and remediation plan"],
     "agent-runbook": ["Finds the runbook that covers the incident's CIs", "Runs its read-only diagnostics",
                       "Proposes tiered remediation steps and verification checks"],
+    "agent-context": ["CMDB impact two hops out from the incident's CI (ServiceNow ITOM)",
+                      "Changes on the impacted CIs in the 72 h before; flags emergency changes and those within 24 h",
+                      "Open problems and known errors on the impacted CIs and services",
+                      "Alerts from OpsRamp, ServiceNow ITOM Health, Dynatrace and AppDynamics on the impacted scope",
+                      "Splunk errors on the impacted hosts; similar past MIs and knowledge articles",
+                      "Feeds triage, the investigating agents (in their A2A request), the Comms agent and the RCA",
+                      "Refreshed every 10 minutes while the MI is open, or on demand"],
+    "agent-comms": ["Initial notification within 15 minutes of declaration",
+                    "Then every 30 minutes or at each milestone (cause identified, fix approved, fix applied, "
+                    "recovering, resolved), whichever comes first; a final update after resolution",
+                    "Two texts from the same facts: technical for the war room, business for executives",
+                    "The MI owner approves and may edit; MIM managers can push an update at any time",
+                    "Posts to the war-room and exec Teams channels and as a ServiceNow work note",
+                    "Reminds the owner when an update is due; cadence is set on the Workflow page"],
     "agent-summary": ["Versioned MI summary at each stage", "Exec update to Teams and ServiceNow work note",
                       "Includes war-room decisions and customer-impact notes"],
     "agent-scribe": ["Reads war-room messages (Cockpit, Teams channel, meeting transcripts)",
@@ -131,6 +147,9 @@ def cards_for(rows: list[dict]) -> list[dict]:
         "WHERE incident = ANY(%s) GROUP BY incident", (nums,))}
     msgs = {r["incident"]: r["n"] for r in db.q(
         "SELECT incident, count(*) AS n FROM mi_warroom_msg WHERE incident = ANY(%s) AND source<>'agent' GROUP BY incident", (nums,))}
+    comms_p = {r["incident"]: r for r in db.q(
+        "SELECT DISTINCT ON (incident) incident, id, kind, due_at, stale FROM mi_comms WHERE status='pending' "
+        "AND incident = ANY(%s) ORDER BY incident, id DESC", (nums,))}
     kids = {r["parent"]: r["n"] for r in db.q(
         "SELECT parent, count(*) AS n FROM mi_incident WHERE parent = ANY(%s) GROUP BY parent", (nums,))}
     out = []
@@ -150,7 +169,7 @@ def cards_for(rows: list[dict]) -> list[dict]:
                                                "created_at", "declared_at", "resolved_at", "owner", "owner_name", "owned_at")},
                     "elapsed_min": _mins(inc["created_at"], inc.get("resolved_at") or _now()),
                     "pending": p, "last": lst, "now": now, "awaiting_manual": awaiting, "paused": is_paused,
-                    "resolve_error": resolve_error,
+                    "resolve_error": resolve_error, "comms_pending": comms_p.get(n),
                     "war_room": {"joined": (room.get(n) or {}).get("joined", 0), "invited": (room.get(n) or {}).get("invited", 0),
                                  "messages": msgs.get(n, 0)},
                     "children": kids.get(n, 0), "hypothesis": h["summary"] if h else None,

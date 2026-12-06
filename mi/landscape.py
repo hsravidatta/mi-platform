@@ -99,31 +99,25 @@ def _live(s: dict, lab: dict) -> dict:
     return _synthetic(s)
 
 
-SW_STATUS = {1: "ok", 3: "warning", 14: "critical", 2: "critical", 12: "critical", 9: "maintenance"}
+_DT: dict = {"t": 0.0, "v": {}}
 
 
-def _solarwinds_devices(active: list[dict]) -> list[dict]:
-    """Network devices straight from SolarWinds (live in the demo emulator and on a real Orion server)."""
+def _dynatrace_overlay() -> dict[str, dict]:
+    """Open Dynatrace problems by affected entity name (cached 30 s): a system whose host or CI has an open problem
+    shows it, whatever the lab or synthetic status says."""
+    import time
+    if time.time() - _DT["t"] < 30:
+        return _DT["v"]
+    out: dict[str, dict] = {}
     try:
-        from mi.clients.solarwinds import SolarWinds
-        nodes = SolarWinds().nodes()
+        from mi.clients.observability import Dynatrace
+        for p in Dynatrace().problems(120):
+            for name in [p.get("root_cause")] + (p.get("affected") or []):
+                if name and name not in out:
+                    out[name] = p
     except Exception:
-        return []
-    out = []
-    for n in nodes:
-        st = SW_STATUS.get(n.get("Status"), "unknown")
-        note = ""
-        if st != "ok":
-            note = f"{n.get('StatusDescription', '')} loss {n.get('PercentLoss')}%, response {n.get('ResponseTime')} ms".strip()
-        mis = [a["number"] for a in active if n["Caption"] in (a["impacted_cis"] or [])]
-        out.append({"id": n["Caption"], "name": n.get("MachineType") or "", "family": "Network devices (SolarWinds)",
-                    "product": n.get("MachineType") or "", "sid": str(n["NodeID"]), "env": "PRD",
-                    "region": n.get("Location") or "", "criticality": "1 - most critical", "owner": "Network-Ops",
-                    "ci": n["Caption"], "host": n.get("IPAddress"), "monitor": "solarwinds", "status": st, "note": note,
-                    "metrics": {"cpu_pct": n.get("CPULoad"), "mem_used_pct": n.get("PercentMemoryUsed"),
-                                "response_ms": n.get("ResponseTime"), "packet_loss_pct": n.get("PercentLoss"),
-                                "orion_status": n.get("StatusText")},
-                    "source": "live (SolarWinds)", "major_incidents": mis})
+        pass
+    _DT.update(t=time.time(), v=out)
     return out
 
 
@@ -140,7 +134,13 @@ def snapshot() -> dict:
         mis = [a["number"] for a in active if s["ci"] in (a["impacted_cis"] or [])]
         out.append({**s, **h, "source": "live (lab)" if s["monitor"].startswith("lab:") else "synthetic",
                     "major_incidents": mis})
-    out += _solarwinds_devices(active)
+    dtp = _dynatrace_overlay()
+    for x in out:
+        p = dtp.get(x.get("host") or "") or dtp.get(x.get("ci") or "")
+        if p and x["status"] in ("ok", "unknown"):
+            x["status"] = "critical" if p.get("severity") == "AVAILABILITY" else "warning"
+            x["note"] = f"Dynatrace {p.get('id')}: {p.get('title')}"
+            x["source"] = f"{x['source']} + Dynatrace"
     out.sort(key=lambda x: (ORDER[x["status"]], x["family"], x["id"]))
     counts = {k: sum(1 for x in out if x["status"] == k) for k in ORDER}
     fam: dict[str, dict] = {}
@@ -151,4 +151,4 @@ def snapshot() -> dict:
     return {"total": len(out), "counts": counts, "families": sorted(fam.values(), key=lambda f: f["family"]),
             "sap_total": sum(1 for x in out if x["family"].startswith("SAP")),
             "salesforce_total": sum(1 for x in out if x["family"] == "Salesforce"),
-            "network_total": sum(1 for x in out if x["family"].startswith("Network")), "systems": out}
+            "systems": out}

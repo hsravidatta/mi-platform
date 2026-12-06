@@ -58,24 +58,31 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
     agent events mirrored in, the Scribe agent tags decisions / actions / customer impact / hypotheses, `@mi` answers.
   - **Landscape:** 42 SAP systems, 7 Salesforce orgs and 6 integrations, by family, environment and status
     (the order-to-cash chain is live from the lab, the rest synthetic). Systems in a running MI are outlined.
-  - **Agents:** all 10 agents with live health (A2A card probe / Temporal pollers), busy/idle, owner, autonomy,
+  - **Agents:** all 12 agents with live health (A2A card probe / Temporal pollers), busy/idle, owner, autonomy,
     tool calls and last action.
   - **History & reports:** searchable MI history and printable RCA reports.
 - **RCA agent**: at resolution it drafts the post-incident report (five whys from the known error, contributing
   factors, SME notes from the war room, approvals, timeline, preventive actions) and raises a ServiceNow problem.
 - **Scenario S1 (Email)** runs alongside S3 to show two P1s at once. No runbook matches, so engineers fix it in
   the war room and the MIM manager clicks *Mark resolved*.
-- **Teams per MI with the MIM manager's Microsoft 365 token.** ServiceNow writes each MI's war-room, exec and
-  bridge-meeting links into the incident; the Cockpit binds them (or people paste them on the MI's *Teams channels*
-  tab). Agents post updates, summaries and the RCA link through Microsoft Graph as that manager, read channel replies
-  and meeting transcripts back into the war room (for the Summary and RCA), and accept uploaded transcripts when
-  reading is not consented. Posting needs no admin; reading needs admin consent. A Graph emulator runs the whole
+- **Teams per MI with the MIM manager's Microsoft 365 token.** ServiceNow creates each MI's war-room channel with a
+  scheduled meeting in it (one place for SMEs and the MIM manager) and writes both links into the incident; the MIM
+  manager pastes the executive channel (or Admin sets a default). Agents post through Microsoft Graph as that
+  manager, read channel replies and the meeting transcript (after it ends) back into the war room, and accept
+  uploaded transcripts when reading is not consented. Posting needs no admin; reading needs admin consent. A Graph emulator runs the whole
   flow in the lab. Fallback: *Workflows* webhook (trigger set to **Anyone**) and an *outgoing webhook* (HMAC) for
-  `status`, `summary <INC>`, `approve <ID>`, `reject <ID> <reason>`. See [`docs/14`](docs/14_Teams_Agents_and_Workflow.md).
-- **SolarWinds Orion** (SWIS REST): device, interface and alert health for the network agent, Landscape and health
-  checks; emulator in the lab.
-- **Admin ▸ Integrations** groups every product (ServiceNow, Teams, OpsRamp, SolarWinds, LiteLLM, Salesforce) with
-  a tab per product and *Configuration* / *Test & health* tabs inside. A **profile menu** (avatar, top right) gives
+  `status`, `summary <INC>`, `approve <ID>`, `reject <ID> <reason>`. See [`docs/14`](docs/14_Teams_Integrations_Agents_Workflow.md).
+- **Integrations**: ServiceNow (Major Incident, Change, Problem and ITOM modules on one connection), OpsRamp (where
+  SolarWinds, CloudWatch and Azure Monitor data arrive), **Dynatrace**, **Splunk**, **AppDynamics** and Microsoft
+  Teams, each with an emulator on its real API paths. **Admin ▸ Integrations** has a tab per product with
+  *Configuration* / *Test & health*; AI models and the demo lab are under Platform.
+- **Context agent**: one context pack per MI (CMDB impact, changes in the 72 h before with the suspicious ones
+  flagged, open problems, alerts from every source, Splunk errors, similar MIs), refreshed every 10 minutes; triage,
+  the investigating agents, the updates and the RCA all use it.
+- **Comms agent**: the war-room (technical) and executive (business) updates: initial notification within 15 minutes,
+  then every 30 minutes or at each milestone, and a final update. The MI owner approves and can edit each one; MIM
+  managers can post an update at any time.
+- **White-labelling**: product name and a logo for the dark and light theme (Admin ▸ General & branding). A **profile menu** (avatar, top right) gives
   everyone Profile & settings, Dark / Light / System theme, and a photo synced from Microsoft 365 or uploaded.
 - **Agent registry and workflow editor.** Register any A2A agent, hosted anywhere, with its triggers, tool
   allow-list and keys (Admin ▸ Agent registry). The **Workflow** page shows how agents are called; admins and
@@ -92,7 +99,7 @@ Internet, local models (Laya, Qwen3) and the resilience extras from `docs/11`.
 **What to configure for real systems** (ServiceNow PDI, Teams channels and war room, agents, roster, landscape,
 LiteLLM, Entra ID): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Guide.md).
 **Tools and technologies used, and why:** [`docs/13_Technology_Stack.md`](docs/13_Technology_Stack.md).
-**Teams per MI, SolarWinds, agent registry, workflow editor:** [`docs/14_Teams_Agents_and_Workflow.md`](docs/14_Teams_Agents_and_Workflow.md).
+**Teams per MI, integrations, Context and Comms agents, agent registry, workflow editor, white-labelling:** [`docs/14_Teams_Integrations_Agents_Workflow.md`](docs/14_Teams_Integrations_Agents_Workflow.md).
 
 ## Deploy, step by step
 
@@ -152,7 +159,7 @@ make status
 - Temporal UI: http://localhost:8233
 - ServiceNow emulator: http://localhost:8100/api/now/table/incident
 - SAP lab: http://localhost:8300/lab/status · Salesforce/CPI lab: http://localhost:8400/lab/status
-- Teams (Graph) emulator: http://localhost:8600/lab/state · SolarWinds emulator: http://localhost:8700/lab/reset (POST) and SWIS query path
+- Teams (Graph) emulator: http://localhost:8600/lab/state · Dynatrace / AppDynamics / Splunk emulator: http://localhost:8700/healthz
 
 ### 6. Run the demo
 Sign in to the Cockpit at https://<this-host> as `priya.nair`, pick **S1 + S3 together** in the top bar and press
@@ -209,7 +216,9 @@ pgvector, Redis, `nats-server` 2.10 and the `temporal` CLI 1.6 on the PATH, plus
 | **Teams cards** | `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | In your channel: *Workflows → "Post to a channel when a webhook request is received"*. Copy the URL. |
 | **Teams commands** | `TEAMS_OUTGOING_HMAC`, `TEAMS_APPROVERS="Display Name:cockpit.login"`, `PUBLIC_BASE_URL` (must be HTTPS and reachable from Teams) | Channel → *Manage team → Apps → Create an outgoing webhook*. Callback URL `<PUBLIC_BASE_URL>/teams/outgoing`. Paste the security token into `TEAMS_OUTGOING_HMAC`. |
 | **OpsRamp** | `OPSRAMP_BASE_URL`, `OPSRAMP_TENANT_ID`, `OPSRAMP_CLIENT_ID`, `OPSRAMP_CLIENT_SECRET` | Needs an OpsRamp API integration (client credentials), which is an admin step, so the emulator is the default. |
-| **Salesforce Trust** | `SFDC_INSTANCE_KEY` | Public status API, no auth. |
+| **Dynatrace** | `DYNATRACE_URL`, `DYNATRACE_API_TOKEN` | API token with `problems.read`, `entities.read`. |
+| **AppDynamics** | `APPD_URL`, `APPD_ACCOUNT`, `APPD_CLIENT_ID`, `APPD_CLIENT_SECRET` | OAuth API client with a read-only role. |
+| **Splunk** | `SPLUNK_URL` (port 8089), `SPLUNK_TOKEN`, `SPLUNK_INDEX` | Authentication token with search rights. |
 
 ## Layout
 

@@ -36,10 +36,6 @@ def break_area(area: str, mode: str) -> dict:
 def reset() -> dict:
     a = httpx.post(f"{settings.lab_sap_url}/lab/reset", headers=H, timeout=5).json()
     b = httpx.post(f"{settings.lab_sfdc_url}/lab/reset", headers=H, timeout=5).json()
-    try:
-        httpx.post(f"{settings.solarwinds_url}/lab/reset", timeout=5)
-    except Exception:
-        pass
     return {"sap": a, "salesforce+cpi": b}
 
 

@@ -14,7 +14,9 @@ x-core: &core
     TEMPORAL_HOST: temporal:7233
     OPSRAMP_BASE_URL: ${OPSRAMP_BASE_URL:-http://mock-opsramp:8200}
     SNOW_INSTANCE_URL: ${SNOW_INSTANCE_URL:-http://mock-servicenow:8100}
-    SOLARWINDS_URL: ${SOLARWINDS_URL:-http://mock-solarwinds:8700}
+    DYNATRACE_URL: ${DYNATRACE_URL:-http://mock-observability:8700/dynatrace}
+    APPD_URL: ${APPD_URL:-http://mock-observability:8700/appd}
+    SPLUNK_URL: ${SPLUNK_URL:-http://mock-observability:8700/splunk}
     GRAPH_URL: ${GRAPH_URL:-http://mock-graph:8600/v1.0}
     GRAPH_LAB_URL: http://mock-graph:8600
     ENTRA_AUTHORITY: ${ENTRA_AUTHORITY:-}
@@ -74,9 +76,9 @@ services:
     command: ["uvicorn", "mi.mocks.opsramp_app:app", "--host", "0.0.0.0", "--port", "8200"]
     ports: ["8200:8200"]
 
-  mock-solarwinds:
+  mock-observability:                                # Dynatrace + AppDynamics + Splunk emulator (/dynatrace /appd /splunk)
     <<: *core
-    command: ["uvicorn", "mi.mocks.solarwinds_app:app", "--host", "0.0.0.0", "--port", "8700"]
+    command: ["uvicorn", "mi.mocks.observability_app:app", "--host", "0.0.0.0", "--port", "8700"]
     ports: ["8700:8700"]
 
   mock-graph:                                        # Microsoft Graph + sign-in emulator (Teams channels, transcripts)

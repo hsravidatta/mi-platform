@@ -53,8 +53,8 @@ def _seed() -> dict:
     st = {"teams": {t1: {"name": "Major Incidents", "channels": {}}, t2: {"name": "IT Operations", "channels": {}}},
           "meetings": {}}
     for tid, names in ((t1, ["General"]), (t2, ["General", "MI Exec Updates"])):
-        for n in names:
-            cid = _cid()
+        for n in names:          # standing channels keep fixed ids, so links to them survive an emulator restart
+            cid = f"19:{tid[-4:]}-{n.lower().replace(' ', '-')}@thread.tacv2"
             st["teams"][tid]["channels"][cid] = {"name": n, "messages": []}
     return st
 
@@ -197,21 +197,30 @@ def transcript_content(mid: str, tid: str, authorization: str = Header("")) -> P
 # ------------------------------------------------------------------ lab (demo staging)
 @app.post("/lab/provision")
 def provision(body: dict = Body(...)) -> dict:
-    """What ServiceNow's Teams integration does when an MI is accepted: create channels + a bridge meeting."""
+    """What ServiceNow's Teams integration does when an MI is accepted: create the MI's war-room channel and schedule
+    a meeting in it (a proper invite, posted in the channel). The exec channel is not created here."""
     inc, title = body["incident"], body.get("title", "")
     tid = next(iter(STATE["teams"]))
     with LOCK:
-        out = {}
-        for purpose, name in (("warroom", f"{inc} War Room"), ("exec", f"{inc} Exec Updates")):
-            cid = _cid()
-            STATE["teams"][tid]["channels"][cid] = {"name": name, "messages": [
-                _msg("servicenow@northwind.example", f"Channel created by ServiceNow for {inc}: {title}")]}
-            out[purpose] = _link(tid, cid, name)
+        cid, name = _cid(), f"{inc} War Room"
         mid = uuid.uuid4().hex
         join = f"https://teams.microsoft.com/l/meetup-join/19%3ameeting_{mid}%40thread.v2/0?context=%7b%22Tid%22%3a%22{TENANT}%22%7d"
-        STATE["meetings"][mid] = {"join_url": join, "subject": f"{inc} bridge", "transcripts": []}
-        out["meeting"] = join
-    return out
+        STATE["meetings"][mid] = {"join_url": join, "subject": f"{inc} war room", "transcripts": [], "channel": cid}
+        STATE["teams"][tid]["channels"][cid] = {"name": name, "messages": [
+            _msg("servicenow@northwind.example", f"Channel created by ServiceNow for {inc}: {title}"),
+            _msg("servicenow@northwind.example", f'Meeting scheduled: {inc} war room. '
+                                                 f'<a href="{join}">Join the meeting</a>')]}
+    return {"warroom": _link(tid, cid, name), "meeting": join}
+
+
+@app.get("/lab/exec-channel")
+def exec_channel() -> dict:
+    """The standing executive-leadership channel (created by the MIM team, not by ServiceNow)."""
+    for tid, t in STATE["teams"].items():
+        for cid, c in t["channels"].items():
+            if c["name"] == "MI Exec Updates":
+                return {"link": _link(tid, cid, c["name"])}
+    raise HTTPException(404, "no exec channel")
 
 
 @app.post("/lab/message")
