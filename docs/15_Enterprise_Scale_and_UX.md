@@ -64,6 +64,7 @@ approvals, owner changes, failures, posted updates) plus everything on MIs you o
   shortcuts, and the user's role.
 * **Shortcuts**: <kbd>?</kbd> help · <kbd>/</kbd> search incidents · <kbd>F</kbd> focus mode on an MI · <kbd>Esc</kbd> close/leave.
 * **Every list says what it is** (one line under the title) and **every empty list says what to do next**.
+* **Full-screen war-room chat** (`#/chat/<INC>`): Teams-like layout with hideable People and Captured panels; open in the same window or **pop out** to a second monitor.
 * **Focus mode** on an MI (⛶ or <kbd>F</kbd>): hides the top bar and the activity ticker so only the incident remains;
   a small *Exit* control stays bottom-right; <kbd>Esc</kbd> leaves. It stays on while moving between MIs.
 

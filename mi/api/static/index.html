@@ -299,6 +299,24 @@ kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line2);borde
   .matrix{font-size:12px}
   #focusbar{right:8px;bottom:8px}
 }
+@media(max-width:640px){.chathead{padding:6px 8px;gap:5px}.chathead .tt,.chathead .ct .small.muted{display:none}.chathead .ct .pill{display:none}
+  .chathead button{padding:5px 8px}.cmain{padding:8px}.cmain .msg{max-width:94%}}
+/* full-screen chat */
+body.chatmode>header{display:none}body.chatmode main{max-width:none;padding:0;height:100vh;height:100dvh}body.chatmode #focusbar{display:none}
+.chatx{display:grid;grid-template-columns:0 minmax(0,1fr) 0;grid-template-rows:auto minmax(0,1fr);height:100%;transition:grid-template-columns .15s}
+.chatx.pl{grid-template-columns:280px minmax(0,1fr) 0}.chatx.pr{grid-template-columns:0 minmax(0,1fr) 320px}.chatx.pl.pr{grid-template-columns:280px minmax(0,1fr) 320px}
+.chathead{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+.chathead .ct{min-width:0}.chathead .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}
+.chathead button.ic{padding:5px 10px}.chathead button[aria-pressed="true"]{background:var(--sel);border-color:var(--accent)}
+.cp{overflow:auto;padding:14px;background:var(--panel);min-width:0;visibility:hidden}.chatx.pl .cpl,.chatx.pr .cpr{visibility:visible}
+.cpl{border-right:1px solid var(--line);grid-column:1;grid-row:2}.cpr{border-left:1px solid var(--line);grid-column:3;grid-row:2}.cmain{grid-column:2;grid-row:2}
+.chatx:not(.pl) .cpl,.chatx:not(.pr) .cpr{display:none}
+.cmain{display:flex;flex-direction:column;min-height:0;padding:12px clamp(12px,4vw,56px) 12px}
+.cmain .msgs{flex:1;gap:12px}.cmain .msg{max-width:min(760px,88%)}.cmain .msg .bub{font-size:14.5px;line-height:1.5}
+.cmain .composer textarea{height:64px;font-size:14.5px}
+@media(max-width:900px){.chatx.pl,.chatx.pr,.chatx.pl.pr{grid-template-columns:0 minmax(0,1fr) 0}
+  .chatx.pl .cpl,.chatx.pr .cpr{position:fixed;top:52px;bottom:0;z-index:30;width:min(320px,88vw);box-shadow:0 0 30px var(--shadow)}
+  .chatx.pl .cpl{left:0}.chatx.pr .cpr{right:0}.chathead .tt{max-width:40vw}}
 </style>
 </head>
 <body>
@@ -484,6 +502,7 @@ function busyUser() {
 function relevant(e) {
   if (!e) return true;
   if (ROUTE.r === "mi") return !e.incident || e.incident === ROUTE.id;
+  if (ROUTE.r === "chat") return e.incident === ROUTE.id && ["warroom_joined", "state_change", "owner_changed", "resolved"].includes(e.kind);
   return ["dash", "mis", "approvals", "agents"].includes(ROUTE.r);
 }
 function softRefresh(e) {
@@ -516,6 +535,7 @@ function parse() {
   const h = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
   if (!h[0]) return {r: "dash"};
   if (h[0] === "mi") return {r: "mi", id: h[1], tab: h[2] || "overview"};
+  if (h[0] === "chat") return {r: "chat", id: h[1]};
   if (h[0] === "admin") {
     let tab = h[1] || "integrations", sub = h[2] || "", pane = h[3] || "";
     if (tab === "connections") { tab = sub === "general" ? "general" : "integrations"; }      // old links
@@ -528,7 +548,7 @@ function parse() {
 }
 async function render(soft = false) {
   ROUTE = parse();
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === (ROUTE.r === "mi" ? "mis" : ROUTE.r)));
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === (["mi", "chat"].includes(ROUTE.r) ? "mis" : ROUTE.r)));
   const v = $("#view");
   const a0 = document.activeElement;
   const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: a0?.id,
@@ -545,6 +565,7 @@ async function render(soft = false) {
   if (keep) {
     scrollTo(0, keep.y);
     if (keep.draft && $("#wr-text")) $("#wr-text").value = keep.draft;
+    if (keep.msgs != null && $("#msgs")) $("#msgs").scrollTop = keep.msgs;
     for (const [id, val] of keep.boxes) { const x = document.getElementById(id); if (x && x.value !== val) { x.value = val; x.dispatchEvent(new Event("input")); } }
     const f = keep.focus && document.getElementById(keep.focus);
     if (f && document.activeElement !== f) { f.focus(); if (keep.caret) try { f.setSelectionRange(...keep.caret); } catch {} }
@@ -1152,6 +1173,7 @@ let FOCUS = (() => { try { return localStorage.getItem("mi.focus") === "1"; } ca
 function applyFocus() {
   const on = FOCUS && ROUTE.r === "mi";
   document.body.classList.toggle("focus", on);
+  document.body.classList.toggle("chatmode", ROUTE.r === "chat");
   const b = $("#btn-focus"); if (b) b.textContent = on ? "⤢ Exit focus" : "⛶ Focus mode";
   if ($("#mihead")) stickyHead();
 }
@@ -1337,19 +1359,81 @@ function wsWarroom(w) {
   if (!i.war_room.invited) return `<div class="empty">The war room opens automatically when the Major Incident is declared: the Commander invites the MIM manager, comms lead and the on-call SMEs of every engaged LOB.</div>`;
   const myName = CACHE.myName;
   const joined = w.war_room.members.some(m => m.name === myName && m.status === "joined");
-  const byTag = t => w.war_room.captured.filter(c => (c.tags || []).includes(t));
   return `<div class="wr">
     <div class="card" style="overflow:auto">${peoplePanel(w.war_room.members)}
       ${!joined && canDo("warroom_post") ? `<button class="primary" id="wr-join" style="margin-top:10px;width:100%">Join war room</button>` : ""}</div>
-    <div class="card chat"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">War room · ${esc(i.number)}</h3><span class="spacer"></span><span class="small dim">Mirrored to Teams when the outgoing webhook is set</span></div>
-      <div class="msgs" id="msgs">${(w.war_room.messages_total || 0) > w.war_room.messages.length ? `<div class="earlier"><button class="ghost" id="wr-earlier" data-before="${w.war_room.messages[0]?.id || 0}">Load earlier messages · ${w.war_room.messages_total - w.war_room.messages.length} more</button></div>` : ""}${w.war_room.messages.map(msgHtml).join("")}</div>
-      ${canDo("warroom_post") && i.stage !== "RESOLVED" ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
-      <div class="small dim" style="margin-top:4px">Enter to send · the Scribe tags decisions, actions, customer impact and hypotheses for the RCA and exec updates.</div>` : `<div class="small dim" style="margin-top:8px">${i.stage === "RESOLVED" ? "War room closed (read-only)." : "Read-only for your role."}</div>`}</div>
-    <div class="card" style="overflow:auto"><h3>Captured for RCA &amp; comms</h3>
-      ${[["decision", "Decisions"], ["action", "Actions"], ["customer_impact", "Customer impact"], ["hypothesis", "Hypotheses"]].map(([t, l]) => `<div style="margin-bottom:10px"><div class="small"><span class="tag ${t}">${l}</span> <span class="dim">${byTag(t).length}</span></div>
-        ${byTag(t).slice(-4).map(c => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)"><b>${esc(c.author)}:</b> ${esc(c.text)}</div>`).join("")}</div>`).join("")}</div>
+    <div class="card chat"><div class="row" style="margin-bottom:8px"><h3 style="margin:0">War room · ${esc(i.number)}</h3><span class="spacer"></span>
+        <a href="#/chat/${esc(i.number)}"><button class="ghost" style="padding:3px 10px;font-size:12.5px" title="Full-screen chat, like Teams">⤢ Full screen</button></a>
+        <button class="ghost" style="padding:3px 10px;font-size:12.5px" data-popchat="${esc(i.number)}" title="Open the chat in its own window (second monitor)">↗ Pop out</button></div>
+      <div class="msgs" id="msgs">${msgsHtml(w)}</div>
+      ${composerHtml(i)}</div>
+    <div class="card" style="overflow:auto">${capturedPanel(w)}</div>
   </div>`;
 }
+function capturedPanel(w, n = 4) {
+  const byTag = t => w.war_room.captured.filter(c => (c.tags || []).includes(t));
+  return `<h3>Captured for RCA &amp; comms</h3>
+    ${[["decision", "Decisions"], ["action", "Actions"], ["customer_impact", "Customer impact"], ["hypothesis", "Hypotheses"]].map(([t, l]) => `<div style="margin-bottom:10px"><div class="small"><span class="tag ${t}">${l}</span> <span class="dim">${byTag(t).length}</span></div>
+      ${byTag(t).slice(-n).map(c => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)"><b>${esc(c.author)}:</b> ${esc(c.text)}</div>`).join("")}</div>`).join("")}`;
+}
+function composerHtml(i) {
+  return canDo("warroom_post") && i.stage !== "RESOLVED" ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
+      <div class="small dim" style="margin-top:4px">Enter to send · Shift+Enter for a new line · the Scribe tags decisions, actions, customer impact and hypotheses for the RCA and exec updates.</div>` : `<div class="small dim" style="margin-top:8px">${i.stage === "RESOLVED" ? "War room closed (read-only)." : "Read-only for your role."}</div>`;
+}
+function msgsHtml(w) {
+  return `${(w.war_room.messages_total || 0) > w.war_room.messages.length ? `<div class="earlier"><button class="ghost" id="wr-earlier" data-before="${w.war_room.messages[0]?.id || 0}">Load earlier messages · ${w.war_room.messages_total - w.war_room.messages.length} more</button></div>` : ""}${w.war_room.messages.map(msgHtml).join("")}`;
+}
+/* ---------------------------------------------------------------- full-screen chat (#/chat/<INC>), Teams-like
+   One chat column in the middle; people on the left and "captured" on the right as panels you can hide; header and
+   ticker hidden. Works in the same window (Full screen) or in its own window (Pop out, e.g. on a second monitor). */
+let CHATP = (() => { try { return JSON.parse(localStorage.getItem("mi.chatpanels") || "null") || {people: innerWidth > 1100, captured: innerWidth > 1350}; } catch { return {people: true, captured: true}; } })();
+VIEWS.chat = async () => {
+  const w = await api(`/api/mi/${encodeURIComponent(ROUTE.id)}`); CACHE.ws = w;
+  const i = w.incident, popped = window.name.startsWith("mi-chat-");
+  if (innerWidth <= 900 && !VIEWS.chat._narrowInit) { CHATP = {people: false, captured: false}; VIEWS.chat._narrowInit = true; }
+  if (!i.war_room.invited) return `<div class="empty">The war room of ${esc(i.number)} opens when the MI is declared. <a href="#/mi/${esc(i.number)}">Back to the MI</a></div>`;
+  const joined = w.war_room.members.some(m => m.name === CACHE.myName && m.status === "joined");
+  return `<div class="chatx ${CHATP.people ? "pl" : ""} ${CHATP.captured ? "pr" : ""}">
+    <div class="chathead">
+      <button class="ghost ic" data-chatp="people" title="People (${i.war_room.joined}/${i.war_room.invited})" aria-pressed="${CHATP.people}">👥 <span class="small">${i.war_room.joined}/${i.war_room.invited}</span></button>
+      <div class="ct"><div class="row" style="gap:8px;flex-wrap:nowrap"><b class="mono">${esc(i.number)}</b>${prio(i.priority)}<span class="pill">${esc(STAGE_LABEL[i.stage] || i.stage)}</span>${i.owner_name ? `<span class="small muted">👤 ${esc(i.owner_name)}</span>` : ""}</div>
+        <div class="small muted tt" title="${esc(i.title)}">${esc(i.title)}</div></div>
+      <span class="spacer"></span>
+      ${!joined && canDo("warroom_post") ? `<button class="primary" id="wr-join">Join</button>` : ""}
+      <button class="ghost ic" data-chatp="captured" title="Captured decisions, actions, impact" aria-pressed="${CHATP.captured}">📌</button>
+      ${popped ? "" : `<button class="ghost ic" data-popchat="${esc(i.number)}" title="Open in its own window">↗</button>`}
+      <a href="#/mi/${esc(i.number)}" ${popped ? `target="mi-main"` : ""}><button class="ghost" title="Open the MI workspace">MI</button></a>
+      <button class="ghost ic" id="chat-close" title="${popped ? "Close this window" : "Leave full screen (Esc)"}">✕</button></div>
+    <aside class="cp cpl">${peoplePanel(w.war_room.members)}</aside>
+    <section class="cmain"><div class="msgs" id="msgs">${msgsHtml(w)}</div>${composerHtml(i)}</section>
+    <aside class="cp cpr">${capturedPanel(w, 10)}</aside></div>`;
+};
+AFTER.chat = () => {
+  wrInit();
+  const box = $("#msgs"), bottom = () => { if (box) box.scrollTop = box.scrollHeight; };
+  requestAnimationFrame(bottom); setTimeout(bottom, 250);
+  const t = $("#wr-text"); if (t && innerWidth > 900) t.focus();
+};
+function closeChat() {
+  if (window.name.startsWith("mi-chat-")) { window.close(); return; }
+  location.hash = `#/mi/${ROUTE.id}/warroom`;
+}
+document.addEventListener("click", e => {
+  const p = e.target.closest("[data-chatp]");
+  if (p) { const k = p.dataset.chatp; CHATP[k] = !CHATP[k];
+    if (innerWidth <= 900 && CHATP[k]) { const o = k === "people" ? "captured" : "people"; CHATP[o] = false; $(".chatx")?.classList.remove(o === "people" ? "pl" : "pr"); document.querySelector(`[data-chatp="${o}"]`)?.setAttribute("aria-pressed", "false"); } try { localStorage.setItem("mi.chatpanels", JSON.stringify(CHATP)); } catch {}
+    const x = $(".chatx"); x?.classList.toggle(k === "people" ? "pl" : "pr", CHATP[k]); p.setAttribute("aria-pressed", CHATP[k]); return; }
+  const pop = e.target.closest("[data-popchat]");
+  if (pop) { e.preventDefault(); const n = pop.dataset.popchat;
+    const wdw = window.open(`/#/chat/${encodeURIComponent(n)}`, `mi-chat-${n}`, "popup,width=1180,height=820");
+    if (!wdw) toast("Your browser blocked the pop-up: allow pop-ups for the MI Cockpit, or use Full screen.", "err", 8000);
+    else if (ROUTE.r === "chat") location.hash = `#/mi/${n}/warroom`;
+    return; }
+  if (e.target.closest("#chat-close")) { e.preventDefault(); closeChat(); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape" && ROUTE.r === "chat" && !document.querySelector(".dlg-back") && !$("#drawer").classList.contains("open")) closeChat(); });
+if (!window.name) window.name = "mi-main";
+
 /* People: grouped by team, joined first, searchable; large teams fold so a 60-person war room stays readable. */
 function peoplePanel(members) {
   const joinedN = members.filter(m => m.status === "joined").length, teams = {};
@@ -1401,15 +1485,20 @@ function wrInit() {
   $("#wr-join")?.addEventListener("click", async () => { try { const r = await post(`/api/mi/${ROUTE.id}/warroom/join`); toast(`You joined as ${esc(r.name)}.`, "ok"); render(true); } catch (e) { toast(esc(e.message), "err"); } });
 }
 function onWarroom(e) {
-  if (e.event === "message" && e.message.tags?.some(t => ["decision", "customer_impact"].includes(t)) && !(ROUTE.r === "mi" && ROUTE.tab === "warroom" && ROUTE.id === e.incident))
+  if (e.event === "message" && e.message.tags?.some(t => ["decision", "customer_impact"].includes(t)) && !(((ROUTE.r === "mi" && ROUTE.tab === "warroom") || ROUTE.r === "chat") && ROUTE.id === e.incident))
     toast(`📌 <b>${esc(e.incident)}</b> · ${esc(e.message.author)}: ${esc(e.message.text.slice(0, 120))}`, "", 6000);
-  if (ROUTE.r === "mi" && ROUTE.id === e.incident && ROUTE.tab === "warroom" && e.event === "message") {
+  if (((ROUTE.r === "mi" && ROUTE.tab === "warroom") || ROUTE.r === "chat") && ROUTE.id === e.incident && e.event === "message") {
     const box = $("#msgs"); if (!box || box.querySelector(`[data-id="${e.message.id}"]`)) return;
     const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     box.insertAdjacentHTML("beforeend", msgHtml(e.message)); if (near || e.message.author === CACHE.myName) box.scrollTop = box.scrollHeight;
+    if (CACHE.ws?.war_room && (e.message.tags || []).some(t => ["decision", "action", "customer_impact", "hypothesis"].includes(t)) && e.message.source !== "agent") {
+      CACHE.ws.war_room.captured.push(e.message);
+      const cp = ROUTE.r === "chat" ? $(".cpr") : $(".wr>.card:last-child"); if (cp) cp.innerHTML = capturedPanel(CACHE.ws, ROUTE.r === "chat" ? 10 : 4);
+    }
     return;
   }
   if (ROUTE.r === "dash" || (ROUTE.r === "mi" && ROUTE.id === e.incident)) softRefresh({incident: e.incident});
+  else if (ROUTE.r === "chat" && ROUTE.id === e.incident && e.event === "member") softRefresh({incident: e.incident, kind: "warroom_joined"});
 }
 
 /* ---------------------------------------------------------------- landscape */
