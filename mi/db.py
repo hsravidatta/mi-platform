@@ -93,6 +93,10 @@ CREATE TABLE IF NOT EXISTS mi_api_call (
 );
 
 -- emulator storage (kept in the same database for the prototype)
+CREATE TABLE IF NOT EXISTS snow_attachment (
+  sys_id TEXT PRIMARY KEY, table_name TEXT NOT NULL, table_sys_id TEXT NOT NULL, file_name TEXT NOT NULL,
+  content_type TEXT NOT NULL, size_bytes INT NOT NULL, data BYTEA NOT NULL, sys_created_on TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sys_created_by TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS snow_record (
   tbl TEXT NOT NULL,
   sys_id TEXT NOT NULL,

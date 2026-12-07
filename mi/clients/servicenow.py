@@ -93,6 +93,24 @@ class ServiceNow:
         _ok(r)
         return r.json()["result"]
 
+    # -- Attachment API
+    def attach(self, table: str, sys_id: str, file_name: str, content_type: str, data: bytes) -> dict:
+        r = self.c.request("POST", "/api/now/attachment/file", content=data,
+                           params={"table_name": table, "table_sys_id": sys_id, "file_name": file_name},
+                           headers={"Content-Type": content_type, "Accept": "application/json"})
+        _ok(r)
+        return r.json()["result"]
+
+    def attachments(self, table: str, sys_id: str, file_name: str = "") -> list[dict]:
+        q = f"table_name={table}^table_sys_id={sys_id}" + (f"^file_name={file_name}" if file_name else "")
+        r = _ok(self.c.request("GET", "/api/now/attachment", params={"sysparm_query": q, "sysparm_limit": 50}))
+        return r.json().get("result", [])
+
+    def delete_attachment(self, sys_id: str) -> None:
+        r = self.c.request("DELETE", f"/api/now/attachment/{sys_id}")
+        if r.status_code not in (200, 204, 404):
+            _ok(r)
+
     def work_note(self, table: str, sys_id: str, note: str) -> None:
         from mi import runtime
         self.update(table, sys_id, {"work_notes": f"[MI-AI] {runtime.brand(note)}"})

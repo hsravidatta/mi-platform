@@ -127,7 +127,8 @@ emulator derives its data from the same alerts the scenarios raise, so every sou
 | **Summary agent** | Versioned summary of the facts at each stage |
 | **Comms agent** (new) | The war-room and executive updates, §4.2 |
 | **Runbook agent**, **Executor** | Matching runbook and diagnostics; only the Executor runs approved steps |
-| **Scribe**, **RCA agent** | War-room tagging; post-incident report and problem record |
+| **Scribe**, **RCA agent** | War-room tagging; post-incident report, fishbone and upload to the problem record |
+| **War-room Action agent** (new) | Reads every war-room message (Cockpit and Teams) and proposes the next step to the MI owner: *resolve* ("service restarted, ticket can be closed", "users confirm it works"), *Monitoring* ("rolled back, watching"), a *remediation action* ("can someone restart…"), an *update* ("send an update to leadership"), *bring in a team* ("we need a DBA"). Negations and questions ("not resolved yet", "should we close?") are ignored. One open proposal per kind; shown on the MI and in the full-screen chat; acknowledged in the war room. **Nothing happens until the owner (or a resolver / admin) confirms**, except moving to Monitoring when Admin → Agent behaviour allows it. |
 
 Why a separate Context agent: the intake agent stays thin (detect and route), the Commander only decides, the
 lookups happen once per MI instead of in every agent, and ServiceNow read access sits with one agent.
@@ -221,6 +222,32 @@ impact in numbers, cause in one sentence, next steps, expected restoration, next
 - Times in updates use **Admin ▸ General ▸ Time zone for update times** (e.g. Asia/Kolkata).
 
 ---
+
+### 4.3 When the agents can't fix it
+If no runbook matches, or the agents' fix does not pass verification, the workflow records *remediation failed* and
+waits for people: engineers lead the fix in the war room and the MIM Manager presses **Mark resolved** (primary
+button) with what fixed it. **Mark resolved** is available at any point after declaration: if agents are still
+working, the platform stops the workflow, withdraws pending approvals, records an *override* event and resolves the
+MI directly; the RCA follows as usual. (Running workflows keep their old behaviour through a Temporal patch,
+`verify-fail-manual-v1`.)
+
+### 4.4 Impersonation ("act as another user")
+For demos of several personas and for support. Admin → Access → **Impersonation**:
+
+| Setting | Meaning | Default |
+|---|---|---|
+| Allow impersonation | master switch | **off** |
+| Who may impersonate | admin logins; empty = every admin | empty |
+| Whom | `non_admins` · `demo_users` (local accounts) · `all` | non_admins |
+| Consent | `consent` (the person accepts in the Cockpit within 10 min, unless they pre-consented in their profile) · `notify` · `none` | consent |
+| Maximum duration | minutes; the session then returns to the admin's own identity | 30 |
+| Allow decisions | approve / reject / declare / resolve / post updates while impersonating | **off** |
+
+Microsoft 365 connect, Teams channel binding and e-mail sharing are always blocked while impersonating. An orange
+banner shows on every page with **Stop**. Traceability: timeline events (`mi_event.impersonator`, summary suffix
+"[X — impersonated by Y]"), war-room messages (`impersonator`, shown as *by Y*), approvals (`decided_via`) and the
+settings audit (`impersonator`) all carry the impersonator; every request, consent, start and end is in
+`mi_impersonation` and listed on the admin page.
 
 ## 5. White-labelling
 

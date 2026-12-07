@@ -35,13 +35,23 @@ def emit(incident: str | None, actor: str, kind: str, summary: str,
         summary = runtime.brand(summary)
     except Exception:
         pass
+    imp = None
+    if actor_type == "human":                   # who really acted, when someone is acting as this person
+        try:
+            from mi import impersonation
+            imp = impersonation.current.get()
+        except Exception:
+            imp = None
+        if imp:
+            summary = f"{summary} [{actor} — impersonated by {imp}]"
     row = db.q1(
-        "INSERT INTO mi_event (incident, actor_type, actor, kind, summary, evidence, payload) "
-        "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id, ts",
-        (incident, actor_type, actor, kind, summary, db.j(evidence or []), db.j(payload or {})),
+        "INSERT INTO mi_event (incident, actor_type, actor, kind, summary, evidence, payload, impersonator) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id, ts",
+        (incident, actor_type, actor, kind, summary, db.j(evidence or []), db.j(payload or {}), imp),
     )
     event = {"id": row["id"], "ts": row["ts"].isoformat(), "incident": incident, "actor_type": actor_type,
-             "actor": actor, "kind": kind, "summary": summary, "evidence": evidence or [], "payload": payload or {}}
+             "actor": actor, "kind": kind, "summary": summary, "evidence": evidence or [], "payload": payload or {},
+             "impersonator": imp}
     try:
         _r().publish(CHANNEL, json.dumps(event, default=str))
     except redis.RedisError as exc:  # live view degrades, the log is still written

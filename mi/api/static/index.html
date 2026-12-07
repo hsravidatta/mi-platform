@@ -317,6 +317,11 @@ body.chatmode>header{display:none}body.chatmode main{max-width:none;padding:0;he
 @media(max-width:900px){.chatx.pl,.chatx.pr,.chatx.pl.pr{grid-template-columns:0 minmax(0,1fr) 0}
   .chatx.pl .cpl,.chatx.pr .cpr{position:fixed;top:52px;bottom:0;z-index:30;width:min(320px,88vw);box-shadow:0 0 30px var(--shadow)}
   .chatx.pl .cpl{left:0}.chatx.pr .cpr{right:0}.chathead .tt{max-width:40vw}}
+.sugs{display:grid;gap:8px;margin-top:10px}.sug{display:flex;gap:12px;align-items:center;border:1px solid var(--accent);border-radius:10px;padding:10px 12px;background:var(--accent-bg)}
+.sug .ic{font-size:18px}.sug .h{font-weight:600}.cmain .sugs{margin:0 0 8px}@media(max-width:640px){.sug{flex-wrap:wrap}}
+#impbar{position:sticky;top:0;z-index:70;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:7px 14px;background:#b45309;color:#fff;font-size:13px}
+#impbar b{color:#fff}#impbar button{background:#fff;color:#7c2d12;border:0;font-weight:600;padding:4px 12px}
+body.imping>header{top:var(--impbar,0)}
 </style>
 </head>
 <body>
@@ -502,7 +507,7 @@ function busyUser() {
 function relevant(e) {
   if (!e) return true;
   if (ROUTE.r === "mi") return !e.incident || e.incident === ROUTE.id;
-  if (ROUTE.r === "chat") return e.incident === ROUTE.id && ["warroom_joined", "state_change", "owner_changed", "resolved"].includes(e.kind);
+  if (ROUTE.r === "chat") return e.incident === ROUTE.id && ["warroom_joined", "state_change", "owner_changed", "resolved", "suggestion", "suggestion_dismissed"].includes(e.kind);
   return ["dash", "mis", "approvals", "agents"].includes(ROUTE.r);
 }
 function softRefresh(e) {
@@ -770,7 +775,7 @@ function dlg({title, text = "", input = null, value = "", placeholder = "", ok =
     (back.querySelector("#" + id) || back.querySelector('[data-x="1"]')).focus();
   });
 }
-const confirmDlg = (title, text = "", ok = "OK", danger = false) => dlg({title, text, ok, danger}).then(v => v !== null);
+const confirmDlg = (title, text = "", ok = "OK", danger = false, cancel = "Cancel") => dlg({title, text, ok, danger, cancel}).then(v => v !== null);
 
 /* ---------------------------------------------------------------- views */
 const VIEWS = {}, AFTER = {};
@@ -1128,7 +1133,7 @@ VIEWS.mi = async () => {
       <h1 title="${esc(i.title)}">${esc(i.title)}</h1>
       <div class="chips" style="margin-top:6px">${(i.impacted_services || [i.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div></div>
     <div class="row">${!i.historical && i.stage !== "RESOLVED" ? `
-      ${(i.awaiting_manual || i.workflow_stopped) && canDo("resolve") ? `<button class="primary" id="btn-resolve">Mark resolved</button>` : ""}
+      ${canDo("resolve") && i.mode === "mi" && i.declared_at && !["RESOLVED", "REJECTED"].includes(i.stage) ? `<button class="${i.awaiting_manual || i.workflow_stopped ? "primary" : "ghost"}" id="btn-resolve" title="Service is restored: resolve in ${esc(alias("ServiceNow"))} and draft the RCA">Mark resolved</button>` : ""}
       ${i.resolve_error && canDo("resolve") ? `<button class="primary" id="btn-retry">Retry resolve</button>` : ""}
       ${i.mode === "mi" && i.declared_at && (i.owner === ME.name || canDo("declare") || ME.admin) ? `<button id="btn-update">Post update now</button>` : ""}
       ${canDo("pause") && !i.workflow_stopped ? `<button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}` : ""}
@@ -1142,6 +1147,7 @@ VIEWS.mi = async () => {
     <div class="h">${i.comms_pending.kind === "initial" ? "Initial notification" : i.comms_pending.kind === "final" ? "Final update" : "Update"} ready for approval${i.comms_pending.due_at ? ` · due ${new Date(i.comms_pending.due_at) < new Date() ? "now" : tm(i.comms_pending.due_at)}` : ""}</div>
     <div class="d">${i.owner === ME.name ? "Review it, edit if needed, and post it to the war-room and exec channels." : i.owner ? `Waiting for ${esc(i.owner_name || i.owner)} (MI owner) to approve.` : "No owner yet: a MIM manager who approves it becomes the owner."}</div></div>
     <a href="#/mi/${esc(i.number)}/updates"><button class="primary">Review update</button></a></div>` : ""}
+  ${suggestionsHtml(w)}
   ${i.mode === "mi" ? `<div class="card stepper-wrap" style="margin-top:12px">${stepper(i.stage, w.events)}</div>` : ""}
   <div style="margin-top:12px">${nowBox(i.now, false, pending)}${pending.map(a => approvalCard(a, i.number)).join("")}</div>
   <div class="two"><nav class="side" aria-label="MI sections">${tabs.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) =>
@@ -1222,12 +1228,14 @@ AFTER.mi = () => {
     catch (e) { toast(esc(e.message), "err"); }
   });
   $("#btn-resolve")?.addEventListener("click", async () => {
-    const note = await dlg({title: `Mark ${i.number} resolved`, text: "What fixed it? This becomes the resolution note in ServiceNow and the root-cause statement in the RCA.",
+    const busy = !(i.awaiting_manual || i.workflow_stopped);
+    const note = await dlg({title: `Mark ${i.number} resolved`, text: (busy ? "⚠ The agents are still working on this MI (approvals, verification or monitoring). Resolving now stops them and withdraws pending approvals. " : "")
+                            + `What fixed it? This becomes the resolution note in ${alias("ServiceNow")} and the root-cause statement in the RCA.`,
                             input: "textarea", placeholder: "e.g. Restarted the payroll app pool after the certificate renewal", ok: "Mark resolved", required: true});
     if (note === null) return;
     try {
       const r = await post(`/api/mi/${i.number}/resolve`, {note});
-      if (r.via === "direct") { toast(`${esc(i.number)} resolved in ServiceNow; the RCA draft is ready.`, "ok"); render(true); return; }
+      if (r.via.startsWith("direct")) { toast(`${esc(i.number)} resolved in ${esc(alias("ServiceNow"))}${r.via.includes("stopped") ? " (agents stopped)" : ""}; the RCA draft is ready.`, "ok"); render(true); return; }
       track(`Marked ${i.number} resolved`, [{label: "Resolution sent to the MI workflow"},
         {label: "Workflow recorded the human resolution", match: e => e.incident === i.number && e.kind === "manual_resolution"},
         {label: "Monitoring recovery", match: e => e.incident === i.number && e.kind === "state_change" && e.summary.includes("MONITORING")},
@@ -1307,6 +1315,8 @@ function wsSummary(w) {
 function wsReport(w) {
   if (!w.report) return `<div class="empty">The RCA agent drafts the report automatically when the MI is resolved: five whys, contributing factors, SME notes from the war room, approvals, timeline and preventive actions. It also raises a ServiceNow problem record.</div>`;
   return `<div class="row" style="margin-bottom:8px;flex-wrap:wrap"><span class="muted small">${esc(w.report.status || "")}${w.report.problem ? ` · problem ${esc(w.report.problem)}` : ""}</span><span class="spacer"></span>
+    ${(() => { const up = w.report.problem_upload; return up ? `<span class="pill" title="${esc((up.errors || []).join("; ") || "uploaded " + (up.at || ""))}">${up.errors?.length ? "⚠" : "✓"} ${esc(alias("ServiceNow"))} problem ${esc(up.problem || "—")}${up.attached ? " · report attached" : ""}</span>` : ""; })()}
+    ${canDo("resolve") || ME.admin ? `<button class="ghost" id="btn-rcaup" data-n="${esc(w.incident.number)}" title="Send the RCA to the MI's problem record in ${esc(alias("ServiceNow"))} again">⇪ Upload to problem</button>` : ""}
     <button class="primary" id="btn-share" data-n="${esc(w.incident.number)}">✉ Share by e-mail</button><a href="/reports/${esc(w.incident.number)}" target="_blank">Open full page / print →</a></div>
     <div id="sharelog" class="small muted" style="margin-bottom:8px"></div>
     <iframe src="/reports/${esc(w.incident.number)}" title="RCA report" style="width:100%;height:75vh;border:1px solid var(--line);border-radius:10px;background:#fff"></iframe>`;
@@ -1352,6 +1362,16 @@ async function shareDrawer(n) {
   };
 }
 document.addEventListener("click", e => { const b = e.target.closest("#btn-share"); if (b) { e.preventDefault(); shareDrawer(b.dataset.n); } });
+document.addEventListener("click", async e => {
+  const b = e.target.closest("#btn-rcaup"); if (!b) return;
+  b.disabled = true;
+  try { const r = await post(`/api/mi/${encodeURIComponent(b.dataset.n)}/report/upload`);
+    if (r.ok) toast(`RCA sent to problem ${esc(r.problem)}${r.attached ? " (report attached)" : ""}${r.created ? " — problem opened" : ""}.`, "ok", 7000);
+    else toast(`RCA upload: ${esc(r.error || (r.errors || []).join("; "))}`, "err", 10000);
+    render(true);
+  } catch (x) { toast(esc(x.message), "err", 9000); }
+  b.disabled = false;
+});
 
 /* ---------------------------------------------------------------- war room */
 function wsWarroom(w) {
@@ -1387,6 +1407,38 @@ function composerHtml(i) {
 function msgsHtml(w) {
   return `${(w.war_room.messages_total || 0) > w.war_room.messages.length ? `<div class="earlier"><button class="ghost" id="wr-earlier" data-before="${w.war_room.messages[0]?.id || 0}">Load earlier messages · ${w.war_room.messages_total - w.war_room.messages.length} more</button></div>` : ""}${w.war_room.messages.map(msgHtml).join("")}`;
 }
+/* War-room Action agent proposals: the owner confirms or dismisses; nothing happens before that. */
+const SUG_ICON = {resolve: "✅", monitoring: "🩺", action: "🛠", comms: "✉", invite: "👥"};
+function suggestionsHtml(w) {
+  const list = w.suggestions || []; if (!list.length) return "";
+  const i = w.incident, can = canDo("resolve") || ME.admin || i.owner === ME.name;
+  return `<div class="sugs">${list.map(x => `<div class="sug" data-sid="${x.id}"><div class="ic">${SUG_ICON[x.kind] || "🤖"}</div>
+    <div style="flex:1;min-width:0"><div class="h">${esc(x.title)} <span class="small dim">· War-room Action agent</span></div>
+      <div class="d small">${esc(x.detail)} <span class="dim">From ${esc(x.author)}: “${esc((x.payload?.note || x.payload?.text || "").slice(0, 160))}”</span></div></div>
+    ${can ? `<button class="primary" data-sug="accept" data-kind="${esc(x.kind)}">${{resolve: "Mark resolved…", monitoring: "Move to Monitoring", action: "Acknowledge", comms: "Draft update", invite: "Invite"}[x.kind] || "Accept"}</button>
+      <button class="ghost" data-sug="dismiss">Dismiss</button>` : `<span class="small dim">The MI owner decides</span>`}</div>`).join("")}</div>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-sug]"); if (!b) return;
+  e.preventDefault();
+  const box = b.closest(".sug"), sid = box.dataset.sid, w = CACHE.ws, x = (w?.suggestions || []).find(s => String(s.id) === sid);
+  if (!x) return;
+  try {
+    if (b.dataset.sug === "accept" && x.kind === "resolve") {
+      const note = await dlg({title: `Mark ${w.incident.number} resolved`, text: `Proposed from the war room by the War-room Action agent. What fixed it? This becomes the resolution note in ${alias("ServiceNow")} and the root cause in the RCA.`,
+        input: "textarea", value: x.payload?.note || "", ok: "Mark resolved", required: true});
+      if (note === null) return;
+      const r = await post(`/api/mi/${w.incident.number}/resolve`, {note});
+      await post(`/api/suggestions/${sid}`, {decision: "accept"}).catch(() => {});
+      toast(`${esc(w.incident.number)}: resolution sent (${esc(r.via)}).`, "ok");
+    } else {
+      const r = await post(`/api/suggestions/${sid}`, {decision: b.dataset.sug});
+      toast(b.dataset.sug === "dismiss" ? "Dismissed." : x.kind === "comms" ? "Update drafted: review it on the Updates tab." : x.kind === "invite" ? `Invited ${r.invited ?? 0} person(s).` : x.kind === "action" ? "Acknowledged: it runs only through an approved remediation step." : "Done.", "ok");
+    }
+    render(true);
+  } catch (err) { toast(esc(err.message), "err", 8000); }
+});
+
 /* ---------------------------------------------------------------- full-screen chat (#/chat/<INC>), Teams-like
    One chat column in the middle; people on the left and "captured" on the right as panels you can hide; header and
    ticker hidden. Works in the same window (Full screen) or in its own window (Pop out, e.g. on a second monitor). */
@@ -1409,7 +1461,7 @@ VIEWS.chat = async () => {
       <a href="#/mi/${esc(i.number)}" ${popped ? `target="mi-main"` : ""}><button class="ghost" title="Open the MI workspace">MI</button></a>
       <button class="ghost ic" id="chat-close" title="${popped ? "Close this window" : "Leave full screen (Esc)"}">✕</button></div>
     <aside class="cp cpl">${peoplePanel(w.war_room.members)}</aside>
-    <section class="cmain"><div class="msgs" id="msgs">${msgsHtml(w)}</div>${composerHtml(i)}</section>
+    <section class="cmain">${suggestionsHtml(w)}<div class="msgs" id="msgs">${msgsHtml(w)}</div>${composerHtml(i)}</section>
     <aside class="cp cpr">${capturedPanel(w, 10)}</aside></div>`;
 };
 AFTER.chat = () => {
@@ -1456,7 +1508,7 @@ function peoplePanel(members) {
 function msgHtml(m) {
   const agent = m.source === "agent", me = !agent && m.author === CACHE.myName;
   const tags = (m.tags || []).filter(t => ["decision", "action", "customer_impact", "hypothesis", "observation", "question"].includes(t));
-  return `<div class="msg ${agent ? "agent" : ""} ${me ? "me" : ""}" data-id="${m.id}"><div class="meta"><b>${esc(m.author)}</b> ${esc(m.team && !agent ? "· " + m.team : "")} · ${tm(m.ts)}${m.source === "teams" ? " · via Teams" : ""}
+  return `<div class="msg ${agent ? "agent" : ""} ${me ? "me" : ""}" data-id="${m.id}"><div class="meta"><b>${esc(m.author)}</b> ${esc(m.team && !agent ? "· " + m.team : "")} · ${tm(m.ts)}${m.source === "teams" ? " · via Teams" : ""}${m.impersonator ? ` · <span class="pill" title="Posted while ${esc(m.impersonator)} was acting as ${esc(m.author)}">by ${esc(m.impersonator)}</span>` : ""}
     ${tags.map(t => `<span class="tag ${t}">${t.replace("_", " ")}</span>`).join("")}</div><div class="bub">${esc(m.text)}</div></div>`;
 }
 function wrInit() {
@@ -1625,6 +1677,7 @@ function paintMenu() {
     <hr>
     <a class="mi-item" role="menuitem" href="#/profile"><span class="ic">⚙</span>Profile &amp; settings</a>
     <button class="mi-item" role="menuitem" data-pm="access"><span class="ic">🛡</span>Your access and role</button>
+    <button class="mi-item" role="menuitem" data-pm="impersonate" id="pm-imp" hidden><span class="ic">🎭</span>Act as another user…</button>
     <a class="mi-item" role="menuitem" href="#/usage"><span class="ic">∑</span>My AI usage</a>
     ${ME.admin ? `<a class="mi-item" role="menuitem" href="#/admin"><span class="ic">⚒</span>Admin</a>` : ""}
     <hr><div class="mi-label">Theme</div>
@@ -1674,11 +1727,81 @@ function initMenu() {
     const t = e.target.closest("[data-theme-pick],[data-pm],a"); if (!t) return;
     if (t.dataset.themePick) return setTheme(t.dataset.themePick);
     toggleMenu(false);
-    ({access: accessDrawer, sync: syncPhoto, upload: () => $("#photo-file").click(), remove: removePhoto})[t.dataset.pm]?.();
+    ({access: accessDrawer, sync: syncPhoto, upload: () => $("#photo-file").click(), remove: removePhoto, impersonate: impDrawer})[t.dataset.pm]?.();
   });
   $("#photo-file").onchange = e => { uploadPhoto(e.target.files[0]); e.target.value = ""; };
   document.addEventListener("click", () => { if (!$("#pdrop").hidden) toggleMenu(false); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#pdrop").hidden) { toggleMenu(false); $("#me").focus(); } });
+}
+
+/* ---------------------------------------------------------------- impersonation ("act as another user")
+   Regulated by Admin → Access → Impersonation: who, whom, consent, duration, decisions. While acting, a banner says
+   so on every page and everything is recorded as "X — impersonated by Y". */
+let IMP = null;
+async function impInit() {
+  try { IMP = await api("/api/impersonate"); } catch { IMP = null; }
+  $("#pm-imp") && ($("#pm-imp").hidden = !(IMP?.allowed));
+  impBanner();
+  if (IMP?.enabled && !ME.impersonator) { clearInterval(impInit._t); impInit._t = setInterval(impInbox, 15000); impInbox(); }
+}
+function impBanner() {
+  const a = ME.impersonator; document.body.classList.toggle("imping", !!a);
+  let b = $("#impbar");
+  if (!a) { b?.remove(); return; }
+  if (!b) { b = document.createElement("div"); b.id = "impbar"; b.setAttribute("role", "status"); document.body.prepend(b); }
+  const left = () => Math.max(0, Math.round((new Date(a.ends_at) - Date.now()) / 60000));
+  b.innerHTML = `<span>🎭 You are acting as <b>${esc(ME.display)}</b> (${esc(ME.role_label || ME.role)}) — impersonated by <b>${esc(a.display)}</b> · ${esc(a.reason)} · ends in <span id="impleft">${left()}</span> min · everything is recorded as ${esc(ME.display)} (by ${esc(a.display)})</span>
+    <button id="imp-stop">Stop acting as ${esc(ME.display.split(" ")[0])}</button>`;
+  $("#imp-stop").onclick = async () => { await post("/api/impersonate/stop"); location.reload(); };
+  clearInterval(impBanner._t); impBanner._t = setInterval(() => { const l = left(); if ($("#impleft")) $("#impleft").textContent = l; if (l <= 0) location.reload(); }, 30000);
+}
+async function impInbox() {
+  if (document.querySelector(".dlg-back") || ME.impersonator) return;
+  let r; try { r = await api("/api/impersonate"); } catch { return; }
+  for (const q of r.inbox || []) {
+    if (impInbox.seen?.has(q.id)) continue; (impInbox.seen ||= new Set()).add(q.id);
+    const ok = await confirmDlg(`${q.requester_display} asks to act as you`,
+      `Reason: “${q.reason}”. For up to ${r.minutes} minutes they would see and do what you can${r.decisions ? ", including approvals and resolving" : " (view and chat only — no decisions)"}. Everything is recorded as done by them on your behalf.`, "Allow", false, "Deny");
+    try { await post(`/api/impersonate/consent/${q.id}`, {allow: ok}); toast(ok ? `${esc(q.requester_display)} may act as you.` : "Denied.", ok ? "ok" : "err"); } catch (e) { toast(esc(e.message), "err"); }
+  }
+}
+async function impLogCard() {
+  let L = []; try { L = await api("/api/admin/impersonation-log"); } catch {}
+  return `<div class="card" style="margin-top:14px"><h2>Impersonation sessions</h2><p class="small muted">Every request, consent and session. Actions taken during a session carry the impersonator in the timeline, war room, approvals and the audit log.</p>
+    <div class="tablewrap"><table><thead><tr><th>Requested</th><th>Impersonator</th><th>Acted as</th><th>Reason</th><th>Consent</th><th>Status</th><th>Started</th><th>Ended</th></tr></thead><tbody>
+    ${L.map(x => `<tr><td>${esc(tm(x.requested_at))}</td><td>${esc(x.requester_display || x.requester)}</td><td>${esc(x.target_display || x.target)}</td><td>${esc(x.reason)}</td>
+      <td>${esc(x.consent_mode)}${x.decided_at ? ` · ${esc(tm(x.decided_at))}` : ""}</td><td><span class="pill">${esc(x.status)}</span></td><td>${x.started_at ? esc(tm(x.started_at)) : "—"}</td><td>${x.ended_at ? esc(tm(x.ended_at)) + (x.ended_how ? ` (${esc(x.ended_how)})` : "") : "—"}</td></tr>`).join("") || `<tr><td colspan="8" class="empty">No impersonation yet.</td></tr>`}
+    </tbody></table></div></div>`;
+}
+async function impDrawer() {
+  const r = await api("/api/impersonate"); const d = $("#drawer");
+  d.innerHTML = `<div class="row"><h2 style="margin:0">Act as another user</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p class="small muted">For demos of other personas and for support. ${r.consent === "consent" ? "The person must <b>accept</b> in the MI Cockpit (unless they pre-consented)." : r.consent === "notify" ? "The person is <b>notified</b>." : "The person is not asked."}
+    Lasts up to ${r.minutes} min. ${r.decisions ? "Decisions (approve, resolve, post) are allowed and recorded as theirs, by you." : "View and chat only: decisions are off while impersonating."} Microsoft 365 and e-mail actions are off. Everything is in the audit trail.</p>
+    <input type="search" id="imp-q" placeholder="Find a person" style="width:100%;margin:6px 0" autocomplete="off">
+    <div id="imp-list" style="max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:8px">${r.targets.map(t => `<label class="shp" data-q="${esc((t.name + " " + t.team + " " + t.role_label).toLowerCase())}"><input type="radio" name="imp-t" value="${esc(t.login)}">
+      <span><b>${esc(t.name)}</b> <span class="small dim">${esc(t.team)}</span><br><span class="small muted">${esc(t.role_label)}${t.preconsented ? " · pre-consented" : ""}</span></span></label>`).join("") || `<div class="empty small">Nobody you may act as.</div>`}</div>
+    <label class="small" for="imp-reason" style="display:block;margin-top:10px">Reason (kept in the audit trail)</label>
+    <input id="imp-reason" placeholder="e.g. Demo of the LOB engineer view for the steering committee" style="width:100%">
+    <div id="imp-st" class="small" style="min-height:20px;margin-top:6px"></div>
+    <div class="row"><span class="spacer"></span><button class="primary" id="imp-go">Request</button></div>`;
+  d.classList.add("open");
+  $("#imp-q").oninput = e => { const q = e.target.value.trim().toLowerCase(); d.querySelectorAll("#imp-list .shp").forEach(l => l.hidden = !!q && !l.dataset.q.includes(q)); };
+  $("#imp-go").onclick = async () => {
+    const t = d.querySelector("input[name=imp-t]:checked")?.value, st = $("#imp-st");
+    if (!t) { st.textContent = "Pick a person."; return; }
+    $("#imp-go").disabled = true;
+    try {
+      let q = await post("/api/impersonate/request", {target: t, reason: $("#imp-reason").value});
+      for (let i = 0; q.status === "pending" && i < 200; i++) {
+        st.innerHTML = `<span class="spin"></span> Waiting for ${esc(q.target_display)} to accept… (up to 10 min)`;
+        await new Promise(res => setTimeout(res, 3000)); q = await api(`/api/impersonate/request/${q.id}`);
+      }
+      if (q.status !== "approved") { st.textContent = `Not started: ${q.status}.`; $("#imp-go").disabled = false; return; }
+      const s = await post(`/api/impersonate/start/${q.id}`);
+      st.textContent = `Now acting as ${s.as}…`; location.hash = "#/"; location.reload();
+    } catch (e) { st.textContent = e.message; $("#imp-go").disabled = false; }
+  };
 }
 
 /* ---------------------------------------------------------------- AI usage (tokens, requests)
@@ -1797,7 +1920,9 @@ VIEWS.profile = async () => {
            <div class="row" style="margin-top:8px"><input type="text" id="pf-hint" placeholder="Work email (optional)" value="${esc(PROFILE.upn || "")}" style="flex:1"><a href="/auth/m365/connect?next=${back}" id="pf-conn"><button class="primary">Connect Microsoft 365</button></a></div>`}
       <h3 style="margin-top:18px">Access</h3>
       <div class="small"><b>${esc(p.label || "")}</b> · approves ${p.approve_max_tier ? `Tier 1–${p.approve_max_tier} (${esc((p.approve_domains || []).join(", "))})` : "nothing (read-only)"}</div>
-      <div class="row" style="margin-top:8px"><button class="ghost" id="pf-acc">Show what each role can do</button><a href="/logout"><button class="ghost">Sign out</button></a></div></div>
+      <div class="row" style="margin-top:8px"><button class="ghost" id="pf-acc">Show what each role can do</button><a href="/logout"><button class="ghost">Sign out</button></a></div>
+      ${IMP?.enabled ? `<h3 style="margin-top:18px">Impersonation</h3><label class="small" style="display:flex;gap:8px;align-items:flex-start;color:var(--text)"><input type="checkbox" id="pf-impok" ${PROFILE.allow_impersonation ? "checked" : ""}>
+        <span>Admins may act as me without asking each time (for demos). I am still notified, and everything they do is recorded as done by them on my behalf. Untick to be asked again.</span></label>` : ""}</div>
   </div>`;
 };
 AFTER.profile = () => {
@@ -1807,6 +1932,7 @@ AFTER.profile = () => {
   $("#pf-up")?.addEventListener("click", () => $("#photo-file").click());
   $("#pf-rm")?.addEventListener("click", removePhoto);
   $("#pf-acc")?.addEventListener("click", accessDrawer);
+  $("#pf-impok")?.addEventListener("change", async e => { await api("/api/me/impersonation-consent", {method: "PUT", body: JSON.stringify({allow: e.target.checked})}); toast(e.target.checked ? "Pre-consent given." : "You'll be asked each time.", "ok"); });
   $("#pf-disc")?.addEventListener("click", async () => { await post("/api/m365/disconnect"); render(true); });
   $("#pf-conn")?.addEventListener("click", e => { const h = $("#pf-hint").value.trim(); if (h) { e.preventDefault(); location.href = `/auth/m365/connect?next=${encodeURIComponent("/#/profile")}&login_hint=${encodeURIComponent(h)}`; } });
 };
@@ -2053,9 +2179,9 @@ async function intBanner() {
 const ADM_NAV = [
   ["Connections", [["integrations", "Integrations", "*"]]],
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
-  ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"]]],
+  ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
+  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (change records for context; emergency changes for Tier 3 steps), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
@@ -2066,6 +2192,8 @@ const GROUPS = {
   appdynamics: ["AppDynamics", ["appdynamics"], "Health-rule violations on applications, tiers and business transactions (Controller REST, OAuth API client with a read-only role). Used by the Context, ERP and cloud agents."],
   email: ["E-mail", ["email"], "Outgoing e-mail for sharing RCA reports. <b>Recipients must be in the allowed domains</b> (empty = the e-mail domains of registered users); anything else is refused on the server, whoever sends it. <b>smtp</b> sends through your relay or Exchange Online SMTP AUTH from one service address with the sender as Reply-To; <b>graph</b> sends from each person's own Microsoft 365 mailbox (they consent to Mail.Send when connecting). The demo uses the mail emulator (mailbox on port 8025)."],
   litellm: ["AI models (LiteLLM)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
+  impersonation: ["Impersonation", [], "Lets admins <b>act as another user</b> — to demo several personas or to support someone — in a regulated way: off by default; you choose <b>who</b> may impersonate and <b>whom</b>; the person must <b>accept</b> (or is notified; people can pre-consent in their profile); sessions <b>expire</b>; decisions can be kept off; Microsoft 365 and e-mail actions are always off. Every action is recorded under the person <b>and</b> the impersonator (timeline, war room, approvals, audit), and every session is listed below."],
+  agentbehaviour: ["Agent behaviour", [], "How autonomous the agents are. The <b>War-room Action agent</b> reads every war-room message (MI Cockpit and Teams) and proposes the next step to the MI owner — resolve, move to Monitoring, a remediation action, an update, bringing in a team. Proposals appear on the MI and in the full-screen chat; <b>nothing happens until the owner confirms</b>, except moving to Monitoring when you allow it below."],
   telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
   demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
   general: ["General", [], ""],
@@ -2156,14 +2284,14 @@ VIEWS.admin = async () => {
         <h3 style="margin-top:18px">Automatic health checks</h3>
         <table><tr><th>Check</th><th>Status</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th></tr>${cids.map(healthRow).join("") || '<tr><td colspan="6" class="dim">No automatic check for this integration.</td></tr>'}</table></div>
     </div>`;
-  } else if (["general", "models", "demo", "telemetry"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
-      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}`;
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;
@@ -2426,6 +2554,7 @@ AFTER.admin = () => {
   const refreshMe = async () => { try { const m = await api("/api/me"); const changed = m.role !== ME.role || m.admin !== ME.admin || JSON.stringify(m.permissions) !== JSON.stringify(ME.permissions);
     ME = m; ALIAS = m.aliases || ALIAS; if (changed) { toast(`Your access changed: ${esc(m.permissions?.label || m.role)}${m.admin ? " + admin" : ""}.`, "ok"); render(true); } } catch {} };
   setInterval(refreshMe, 120000); addEventListener("focus", refreshMe);
+  impInit();
   initMenu(); initTicker(); await loadProfile();
   CACHE.myName = ME.display || ME.name;
   if (canDo("presenter")) {

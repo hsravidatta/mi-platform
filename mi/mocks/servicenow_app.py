@@ -150,8 +150,73 @@ async def update_record(table: str, sys_id: str, request: Request) -> dict:
     rec = _apply_fields(table, row["data"], data, _user(request))
     if table == "incident" and rec.get("major_incident_state") == "accepted" and was != "accepted":
         _teams_autocreate(rec)
+        _problem_autocreate(rec, _user(request))
     _save(table, rec)
     return {"result": rec}
+
+
+def _problem_autocreate(rec: dict, user: str) -> None:
+    """Like a MIM process that opens a problem when a major incident is accepted: one problem per MI, linked from
+    incident.problem_id (switch: SN_PROBLEM_AUTOCREATE)."""
+    import os
+    if os.environ.get("SN_PROBLEM_AUTOCREATE", "true").lower() != "true" or rec.get("problem_id"):
+        return
+    prb = {"sys_id": uuid.uuid4().hex, "sys_created_on": _now(), "sys_created_by": "mim.process",
+           "number": _next_number("problem")}
+    prb = _apply_fields("problem", prb, {"short_description": f"Problem for major incident {rec.get('number')}: "
+                                                              f"{rec.get('short_description', '')}"[:160],
+                                         "state": "101", "first_reported_by_task": rec.get("sys_id"),
+                                         "cmdb_ci": rec.get("cmdb_ci", ""), "assignment_group": "Problem Management"},
+                        "mim.process")
+    _save("problem", prb)
+    rec["problem_id"] = prb["number"]
+    _journal("incident", rec["sys_id"], "work_notes", f"Problem {prb['number']} opened by the major incident process.",
+             "mim.process")
+
+
+# ------------------------------------------------------------------ Attachment API (subset)
+@app.post("/api/now/attachment/file", status_code=201)
+async def attach_file(request: Request, table_name: str, table_sys_id: str, file_name: str) -> dict:
+    data = await request.body()
+    if not db.q1("SELECT 1 AS x FROM snow_record WHERE tbl=%s AND sys_id=%s", (table_name, table_sys_id)):
+        raise HTTPException(404, {"error": {"message": "Invalid table or sys_id"}})
+    sid = uuid.uuid4().hex
+    ctype = request.headers.get("content-type", "application/octet-stream")
+    db.q1("INSERT INTO snow_attachment (sys_id, table_name, table_sys_id, file_name, content_type, size_bytes, data, "
+          "sys_created_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING sys_id",
+          (sid, table_name, table_sys_id, file_name, ctype, len(data), data, _user(request)))
+    return {"result": _att_meta(db.q1("SELECT * FROM snow_attachment WHERE sys_id=%s", (sid,)), request)}
+
+
+def _att_meta(r: dict, request: Request) -> dict:
+    base = str(request.base_url).rstrip("/")
+    return {"sys_id": r["sys_id"], "file_name": r["file_name"], "table_name": r["table_name"],
+            "table_sys_id": r["table_sys_id"], "content_type": r["content_type"], "size_bytes": str(r["size_bytes"]),
+            "sys_created_on": r["sys_created_on"].strftime("%Y-%m-%d %H:%M:%S"), "sys_created_by": r["sys_created_by"],
+            "download_link": f"{base}/api/now/attachment/{r['sys_id']}/file"}
+
+
+@app.get("/api/now/attachment")
+def list_attachments(request: Request, sysparm_query: str = "", sysparm_limit: int = 100) -> dict:
+    q = dict(p.split("=", 1) for p in sysparm_query.split("^") if "=" in p)
+    rows = db.q("SELECT * FROM snow_attachment WHERE (%(t)s='' OR table_sys_id=%(t)s) AND (%(n)s='' OR table_name=%(n)s) "
+                "AND (%(f)s='' OR file_name=%(f)s) ORDER BY sys_created_on DESC LIMIT %(l)s",
+                {"t": q.get("table_sys_id", ""), "n": q.get("table_name", ""), "f": q.get("file_name", ""), "l": sysparm_limit})
+    return {"result": [_att_meta(r, request) for r in rows]}
+
+
+@app.get("/api/now/attachment/{sys_id}/file")
+def get_attachment(sys_id: str) -> Response:
+    r = db.q1("SELECT content_type, data FROM snow_attachment WHERE sys_id=%s", (sys_id,))
+    if not r:
+        raise HTTPException(404, {"error": {"message": "Record doesn't exist"}})
+    return Response(content=bytes(r["data"]), media_type=r["content_type"])
+
+
+@app.delete("/api/now/attachment/{sys_id}", status_code=204)
+def delete_attachment(sys_id: str) -> Response:
+    db.q("DELETE FROM snow_attachment WHERE sys_id=%s RETURNING 1", (sys_id,))
+    return Response(status_code=204)
 
 
 def _teams_autocreate(rec: dict) -> None:

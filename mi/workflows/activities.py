@@ -356,23 +356,99 @@ def resolve(number: str, hypothesis: str) -> None:
     teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), channel="exec", incident=number)
 
 
+def _find_problem(sn, number: str, inc: dict | None) -> dict | None:
+    """The problem the MIM process opened for this MI: incident.problem_id, else one first reported by the incident,
+    else one this platform opened earlier (u_external_id)."""
+    if inc and inc.get("problem_id"):
+        p = sn.find_one("problem", f"number={inc['problem_id']}") or sn.find_one("problem", f"sys_id={inc['problem_id']}")
+        if p:
+            return p
+    if inc and inc.get("sys_id"):
+        p = sn.find_one("problem", f"first_reported_by_task={inc['sys_id']}^ORfirst_reported_by_task={number}^ORDERBYsys_created_on")
+        if p:
+            return p
+    return sn.find_one("problem", f"u_external_id=rca-{number}")
+
+
+def upload_rca(number: str, body: dict | None = None, by: str = "agent-rca") -> dict:
+    """Put the RCA where Problem Management works: the MI's problem record (found or opened per Admin setting),
+    with the report attached and the cause/fix fields written. Returns what was done; never raises for one step."""
+    from mi.api.report_html import render
+    mode = (runtime.get("rca_problem_mode") or "existing_or_create")
+    body = body or (db.q1("SELECT body FROM mi_report WHERE incident=%s", (number,)) or {}).get("body")
+    if not body:
+        return {"ok": False, "error": "no RCA report yet"}
+    out: dict = {"mode": mode, "problem": None, "created": False, "attached": None, "fields": False, "errors": []}
+    if mode == "off":
+        return {**out, "ok": True}
+    sn, inc = _sn(), _inc(number)
+    prb = None if mode == "create" else _find_problem(sn, number, inc)
+    if not prb and mode in ("existing_or_create", "create"):
+        prb = sn.create("problem", {
+            "short_description": f"RCA for {number}: {(body['root_cause']['statement'] or '')[:120]}",
+            "cmdb_ci": (inc or {}).get("cmdb_ci", ""), "state": "101", "first_reported_by_task": (inc or {}).get("sys_id", number),
+            "description": runtime.brand(body.get("narrative", "")), "u_external_id": f"rca-{number}"})
+        out["created"] = True
+        if inc:
+            try:
+                sn.update("incident", inc["sys_id"], {"problem_id": prb.get("number")})
+            except Exception as exc:
+                out["errors"].append(f"link incident → problem: {exc}")
+    if not prb:
+        return {**out, "ok": False, "error": "no problem record linked to this MI (mode: existing_only)"}
+    out["problem"], out["problem_sys_id"] = prb.get("number"), prb.get("sys_id")
+    rc = body.get("root_cause") or {}
+    if runtime.get("rca_problem_fields") is not False:
+        try:
+            whys = "\n".join(f"{i + 1}. {w}" for i, w in enumerate(body.get("five_whys", [])))
+            acts = "\n".join(f"- {p['action']} ({p['owner']}, {p['due_days']} days)" for p in body.get("preventive_actions", []))
+            sn.update("problem", prb["sys_id"], {
+                "cause_notes": runtime.brand(f"{rc.get('statement', '')}\n\nFive whys:\n{whys}"),
+                "fix_notes": runtime.brand((db.q1("SELECT root_cause FROM mi_incident WHERE number=%s", (number,)) or {})
+                                           .get("root_cause") or rc.get("statement", "")),
+                "work_notes": runtime.brand(f"[MI-AI] RCA for major incident {number} attached "
+                                            f"({len(body.get('five_whys', []))} whys, fishbone, timeline).\n"
+                                            f"Preventive actions:\n{acts}")})
+            out["fields"] = True
+        except Exception as exc:
+            out["errors"].append(f"problem fields: {exc}")
+    if runtime.get("rca_problem_attach") is not False:
+        name = f"RCA-{number}.html"
+        try:
+            for old in sn.attachments("problem", prb["sys_id"], name):
+                sn.delete_attachment(old["sys_id"])
+            a = sn.attach("problem", prb["sys_id"], name, "text/html", runtime.brand(render(body)).encode())
+            out["attached"] = {"file": name, "sys_id": a.get("sys_id"), "size": a.get("size_bytes")}
+        except Exception as exc:
+            out["errors"].append(f"attachment: {exc}")
+    out["ok"] = not out["errors"]
+    out["at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    body["problem"] = out["problem"]
+    body["problem_upload"] = {k: out[k] for k in ("problem", "created", "attached", "fields", "errors", "at", "mode")}
+    rca.save(number, body)
+    what = (f"problem {out['problem']} {'opened' if out['created'] else 'linked'}"
+            + (f", report attached ({out['attached']['file']})" if out["attached"] else "")
+            + (", cause/fix written" if out["fields"] else "") + (f"; issues: {'; '.join(out['errors'])}" if out["errors"] else ""))
+    events.emit(number, by, "rca_uploaded" if out["ok"] else "rca_upload_failed", f"RCA → ServiceNow: {what}"[:500],
+                payload={"problem": out["problem"]}, actor_type="human" if by != "agent-rca" else "agent")
+    return out
+
+
 @activity.defn(name="rca_report")
 def rca_report(number: str) -> dict:
     body = rca.save(number, rca.build(number))
     inc = _inc(number)
-    prb = _sn().create("problem", {
-        "short_description": f"RCA for {number}: {(body['root_cause']['statement'] or '')[:120]}",
-        "cmdb_ci": (inc or {}).get("cmdb_ci", ""), "state": "101", "first_reported_by_task": number,
-        "description": runtime.brand(body["narrative"]),
-        "u_open_actions": "; ".join(f"{p['action']} ({p['owner']}, {p['due_days']} days)" for p in body["preventive_actions"]),
-        "u_external_id": f"rca-{number}"})
-    body["problem"] = prb.get("number")
-    rca.save(number, body)
-    if inc:
-        _sn().work_note("incident", inc["sys_id"], f"[MI-AI] RCA draft ready; problem {prb.get('number')} raised for preventive actions.")
+    try:
+        up = upload_rca(number, body)
+    except Exception as exc:                       # ServiceNow down: the RCA stays in the Cockpit; upload can be retried
+        up = {"ok": False, "problem": None, "error": str(exc)}
+        events.emit(number, "agent-rca", "rca_upload_failed", f"RCA → ServiceNow failed: {exc}"[:400], actor_type="system")
+    prb = {"number": up.get("problem")}
+    if inc and prb["number"]:
+        _sn().work_note("incident", inc["sys_id"], f"[MI-AI] RCA draft ready and attached to problem {prb['number']}.")
     events.emit(number, "agent-rca", "rca_drafted",
-                f"RCA draft ready ({len(body['five_whys'])} whys, {len(body['preventive_actions'])} preventive actions); "
-                f"problem {prb.get('number')} raised", payload={"problem": prb.get("number")})
+                f"RCA draft ready ({len(body['five_whys'])} whys, {len(body['preventive_actions'])} preventive actions)"
+                + (f"; problem {prb['number']}" if prb["number"] else ""), payload={"problem": prb["number"]})
     teams.post(teams.card(f"📄 RCA draft · {number}", text=body["narrative"],
                           actions=[("Open report", f"{settings.public_base_url}/reports/{number}")]), channel="exec",
                incident=number)

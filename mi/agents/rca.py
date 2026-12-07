@@ -43,6 +43,48 @@ def _context_evidence(number: str) -> dict:
             "version": c.get("version")}
 
 
+FISHBONE = ["Change & release", "Technology & capacity", "Process & runbooks", "People & knowledge",
+            "Monitoring & detection", "Vendors & external"]
+
+
+def fishbone(inc: dict, ev: list[dict], appr: list[dict], caps: list[dict], recent_changes: list[dict], ctx: dict,
+             ke: dict | None, metrics: dict, cause: str) -> dict:
+    """Ishikawa (fishbone) view for the problem owner: each bone lists the facts the platform holds that may have
+    contributed — from records only (changes, alerts, findings, approvals, war-room notes, timings), nothing invented."""
+    b: dict[str, list[str]] = {k: [] for k in FISHBONE}
+    sus = [c for c in (ctx.get("changes") or []) if c.get("suspicious")] if isinstance(ctx, dict) else []
+    for c in (sus or recent_changes)[:3]:
+        b["Change & release"].append(f"{c.get('number')}: {(c.get('text') or c.get('short_description') or '')[:70]}"
+                                     + (" (suspicious timing)" if c.get("suspicious") else ""))
+    for e in ev:
+        if e["kind"] == "finding" and "[ruled out]" not in e["summary"] and len(b["Technology & capacity"]) < 3:
+            b["Technology & capacity"].append(f"{e['actor'].replace('agent-', '').upper()}: {e['summary'][:80]}")
+    sig = (ctx or {}).get("signals") or {}
+    hot = [f"{k}: {v}" for k, v in sig.items() if v]
+    if hot:
+        b["Monitoring & detection"].append("Signals at the time — " + ", ".join(hot)[:90])
+    if metrics.get("detect_to_declare_min") is not None and metrics["detect_to_declare_min"] > 15:
+        b["Monitoring & detection"].append(f"{metrics['detect_to_declare_min']} min from detection to declaration")
+    if not any(e["kind"] == "action_executed" for e in ev):
+        b["Process & runbooks"].append("No runbook matched: the fix was manual")
+    if any(e["kind"] == "remediation_failed" for e in ev):
+        b["Process & runbooks"].append("Runbook ran but did not restore service")
+    if ke:
+        b["Process & runbooks"].append(f"Known error {ke.get('id')} existed; preventive action still open")
+    slow = [a for a in appr if (_mins(a["created_at"], a["decided_at"]) or 0) > 10]
+    if slow:
+        b["Process & runbooks"].append(f"{len(slow)} approval(s) waited over 10 min")
+    if metrics.get("approval_escalations"):
+        b["People & knowledge"].append(f"{metrics['approval_escalations']} approval escalation(s): approver reachability")
+    for m in [m for m in caps if "hypothesis" in (m.get("tags") or [])][:3]:
+        b["People & knowledge"].append(f"{m['author']}: {m['text'][:70]}")
+    for e in ev:
+        if any(w in e["summary"].lower() for w in ("vendor", "salesforce trust", "third-party", "provider", "isp")) \
+                and len(b["Vendors & external"]) < 2 and e["kind"] in ("finding", "warroom_capture", "hypothesis"):
+            b["Vendors & external"].append(e["summary"][:80])
+    return {"effect": (inc.get("title") or "Service impact")[:90], "cause": cause[:140], "bones": b}
+
+
 def build(number: str) -> dict:
     inc = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,)) or {}
     ev = db.q("SELECT id, ts, actor, actor_type, kind, summary, payload FROM mi_event WHERE incident=%s ORDER BY id", (number,))
@@ -130,6 +172,7 @@ def build(number: str) -> dict:
         "war_room": {"members": warroom.members(number), "captured": caps},
         "timeline": timeline, "metrics": metrics, "went_well": went_well, "to_improve": improve,
         "preventive_actions": prevent,
+        "fishbone": fishbone(inc, ev, appr, caps, recent_changes, _context_evidence(number), ke, metrics, cause),
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     polished = llm.complete("reasoning", "Write a 4-sentence RCA narrative for executives from these facts. "

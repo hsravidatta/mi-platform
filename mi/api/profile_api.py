@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 
-from mi import access, m365, profile
+from mi import access, db, m365, profile
 
 router = APIRouter()
 
@@ -22,7 +22,8 @@ def _view(u: dict) -> dict:
             "auth": u.get("auth", "local"), "theme": p["theme"], "has_photo": bool(p["has_photo"]),
             "photo_source": p["photo_source"],
             "photo_url": f"/api/profile/photo/{u['name']}?v={ver}" if p["has_photo"] else None,
-            "m365": m365.status(u["name"]) if m365.mode() != "off" else {"connected": False, "mode": "off"}}
+            "m365": m365.status(u["name"]) if m365.mode() != "off" else {"connected": False, "mode": "off"},
+            "allow_impersonation": bool((db.q1("SELECT allow_impersonation FROM mi_user WHERE login=%s", (u["name"],)) or {}).get("allow_impersonation"))}
 
 
 @router.get("/api/profile")

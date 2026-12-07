@@ -67,6 +67,13 @@ def need_user(request: Request) -> dict:
     u = user(request)
     if not u:
         raise HTTPException(401, "login required")
+    from mi import impersonation
+    if u.get("impersonator"):
+        if impersonation.expired(u) or not impersonation.cfg()["enabled"]:
+            orig = impersonation.stop(u, "expired" if impersonation.expired(u) else "impersonation turned off")
+            request.session["user"] = u = orig
+        else:
+            impersonation.current.set(u["impersonator"]["name"])
     # re-read person and role on every request, so Admin changes (role, disable) apply at once
     person = access._person(login=u["name"]) or (access._person(upn=u["upn"]) if u.get("upn") else None)
     if person is not None:
@@ -84,11 +91,24 @@ def need_user(request: Request) -> dict:
     return u
 
 
+DECISIONS = {"declare", "resolve", "approve", "comms_post", "reject"}
+
+
 def need(request: Request, action: str) -> dict:
     u = need_user(request)
     if not access.can(u["role"], action):
         raise HTTPException(403, f"{u.get('role_label', u['role'])} cannot {action.replace('_', ' ')}")
+    not_while_impersonating(u, action)
     return u
+
+
+def not_while_impersonating(u: dict, action: str) -> None:
+    """Admin → Impersonation decides whether decisions may be taken while acting as someone else."""
+    if u.get("impersonator") and action in DECISIONS:
+        from mi import impersonation
+        if not impersonation.cfg()["decisions"]:
+            raise HTTPException(403, f"Not while impersonating: decisions ({action}) are off for impersonated sessions "
+                                     "(Admin → Access → Impersonation)")
 
 
 @app.on_event("startup")
@@ -171,6 +191,8 @@ def cockpit(request: Request):
 def me(request: Request) -> dict:
     u = need_user(request)
     from mi import runtime
+    imp = u.get("impersonator")
+    u = {**u, "impersonator": {k: v for k, v in imp.items() if k != "original"} if imp else None}
     return {**u, "permissions": access.permissions(u["role"]), "aliases": runtime.aliases(),
             "itsm": {"mode": settings.itsm_adapter, "url": settings.snow_url.rstrip("/") if settings.itsm_adapter == "pdi" else ""}}
 
@@ -309,7 +331,29 @@ async def api_workspace(number: str, request: Request) -> dict:
     if not w:
         raise HTTPException(404, "incident not found")
     w["you"] = post_rights(u, w.get("incident"))
+    from mi.agents import actions
+    w["suggestions"] = await asyncio.to_thread(actions.open_for, number)
     return w
+
+
+@app.post("/api/suggestions/{sid}")
+async def decide_suggestion(sid: int, request: Request, body: dict = Body(...)) -> dict:
+    """The MI owner (or a MIM manager) accepts or dismisses a War-room Action agent proposal."""
+    u = need_user(request)
+    not_while_impersonating(u, "approve")
+    from mi.agents import actions
+    row = await asyncio.to_thread(db.q1, "SELECT s.*, i.owner FROM mi_suggestion s JOIN mi_incident i ON i.number=s.incident "
+                                  "WHERE s.id=%s", (sid,))
+    if not row:
+        raise HTTPException(404, "no such proposal")
+    if not (access.can(u["role"], "resolve") or row["owner"] == u["name"] or access.is_admin(u)):
+        raise HTTPException(403, "the MI owner or a MIM manager decides")
+    try:
+        r = await asyncio.to_thread(actions.decide, sid, body.get("decision", "accept"), u["name"], body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    await asyncio.to_thread(auto_own, row["incident"], u, "acted on a war-room proposal")
+    return r
 
 
 @app.get("/api/history")
@@ -354,6 +398,105 @@ def _report_mail(number: str, body: dict, sender: str, note: str) -> tuple[str, 
     return runtime.brand(subject), runtime.brand(html), runtime.brand(text)
 
 
+@app.post("/api/mi/{number}/report/upload")
+async def upload_report(number: str, request: Request) -> dict:
+    """Send the RCA to the MI's ServiceNow problem record again (after edits, or if the upload failed)."""
+    u = need_user(request)
+    if not (access.can(u["role"], "resolve") or access.is_admin(u)):
+        raise HTTPException(403, "MIM managers and admins can upload the RCA")
+    from mi.workflows import activities
+    try:
+        return await asyncio.to_thread(activities.upload_rca, number, None, u["name"])
+    except Exception as exc:
+        raise HTTPException(502, f"ServiceNow: {exc}") from exc
+
+
+# ------------------------------------------------------------------ impersonation (act as another user)
+@app.get("/api/impersonate")
+async def imp_info(request: Request) -> dict:
+    u = need_user(request)
+    from mi import impersonation as imp
+    c = imp.cfg()
+    return {"enabled": c["enabled"], "allowed": imp.may_impersonate(u), "consent": c["consent"], "minutes": c["minutes"],
+            "decisions": c["decisions"], "targets": await asyncio.to_thread(imp.targets, u) if imp.may_impersonate(u) else [],
+            "active": u.get("impersonator") and {k: v for k, v in u["impersonator"].items() if k != "original"},
+            "inbox": await asyncio.to_thread(imp.inbox, u["name"]) if not u.get("impersonator") else []}
+
+
+@app.post("/api/impersonate/request")
+async def imp_request(request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    from mi import impersonation as imp
+    try:
+        return await asyncio.to_thread(imp.request, u, body.get("target", ""), body.get("reason", ""),
+                                       request.client.host if request.client else "", request.headers.get("user-agent", ""))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/impersonate/request/{rid}")
+async def imp_request_status(rid: int, request: Request) -> dict:
+    u = need_user(request)
+    from mi import impersonation as imp
+    return await asyncio.to_thread(imp.status, u, rid)
+
+
+@app.post("/api/impersonate/consent/{rid}")
+async def imp_consent(rid: int, request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    from mi import impersonation as imp
+    try:
+        return await asyncio.to_thread(imp.decide, u["name"], rid, bool(body.get("allow")))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/impersonate/start/{rid}")
+async def imp_start(rid: int, request: Request) -> dict:
+    u = need_user(request)
+    from mi import impersonation as imp
+    try:
+        ident, row = await asyncio.to_thread(imp.start, u, rid)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    request.session["user"] = ident
+    return {"ok": True, "as": ident["display"], "until": ident["impersonator"]["ends_at"]}
+
+
+@app.post("/api/impersonate/stop")
+async def imp_stop(request: Request) -> dict:
+    u = need_user(request)
+    from mi import impersonation as imp
+    orig = await asyncio.to_thread(imp.stop, u, "stopped")
+    if orig:
+        request.session["user"] = orig
+    return {"ok": True}
+
+
+@app.put("/api/me/impersonation-consent")
+async def imp_preconsent(request: Request, body: dict = Body(...)) -> dict:
+    """A person allows admins to act as them without asking each time (revocable)."""
+    u = need_user(request)
+    if u.get("impersonator"):
+        raise HTTPException(403, "not while impersonated")
+    allow = bool(body.get("allow"))
+    await asyncio.to_thread(db.q, "UPDATE mi_user SET allow_impersonation=%s WHERE login=%s RETURNING 1", (allow, u["name"]))
+    from mi import runtime
+    runtime.audit(u["name"], "impersonation", u["name"], "pre-consent " + ("given" if allow else "withdrawn"))
+    return {"ok": True, "allow": allow}
+
+
+@app.get("/api/admin/impersonation-log")
+async def imp_log(request: Request) -> list[dict]:
+    u = need_user(request)
+    if not access.is_admin(u):
+        raise HTTPException(403, "admins only")
+    from mi import impersonation as imp
+    return await asyncio.to_thread(imp.log)
+
+
 @app.get("/api/mail/recipients")
 async def mail_recipients(request: Request) -> dict:
     """People registered on the platform (with an e-mail) and the domains anyone may send to."""
@@ -374,6 +517,8 @@ async def mi_emails(number: str, request: Request) -> list[dict]:
 async def share_report(number: str, request: Request, body: dict = Body(...)) -> dict:
     """E-mail the RCA report to people in the allowed domains only (checked here, whoever asks)."""
     u = need_user(request)
+    if u.get("impersonator"):
+        raise HTTPException(403, "Not while impersonating: e-mail goes out in a person's name")
     from mi import mailer, runtime
     from mi.api.report_html import render
     row = await asyncio.to_thread(db.q1, "SELECT body FROM mi_report WHERE incident=%s", (number,))
@@ -466,13 +611,13 @@ async def _wf_running(number: str) -> bool:
         return False
 
 
-async def _resolve_directly(number: str, note: str, by: str) -> None:
-    """The MI workflow is not running (it failed or was terminated): resolve here, the same way the workflow would."""
+async def _resolve_directly(number: str, note: str, by: str, reason: str = "MI workflow was not running") -> None:
+    """Resolve here, the same way the workflow would (ServiceNow, stage, RCA): the workflow is not running."""
     from mi.workflows import activities
     row = await asyncio.to_thread(db.q1, "SELECT root_cause FROM mi_incident WHERE number=%s", (number,))
     cause = note or (row or {}).get("root_cause") or "service restored"
     events.emit(number, by, "manual_resolution", f"Marked resolved by {by}: {note or 'service restored'} "
-                "(MI workflow was not running; resolved directly)", actor_type="human")
+                f"({reason}; resolved directly)", actor_type="human")
     try:
         await asyncio.to_thread(activities.resolve, number, cause)
     except Exception as exc:
@@ -486,13 +631,29 @@ async def _resolve_directly(number: str, note: str, by: str) -> None:
 
 @app.post("/api/mi/{number}/resolve")
 async def manual_resolve(number: str, request: Request, body: dict = Body(default={})) -> dict:
+    """A MIM manager confirms the service is restored. While the workflow waits for people, it is signalled; while
+    agents are still working (approvals, verification, monitoring) the MIM manager's word wins: the workflow is
+    stopped, pending approvals are withdrawn, and the MI is resolved here the same way (ServiceNow, RCA, comms)."""
     u = need(request, "resolve")
     note, by = (body.get("note") or "")[:500], f"{u['name']} ({u['auth']})"
     await asyncio.to_thread(auto_own, number, u, "marked it resolved")
     if await _wf_running(number):
-        await (await temporal()).get_workflow_handle(f"mi-{number}").signal(
-            "command", {"command": "resolve", "note": note, "by": by})
-        return {"ok": True, "via": "workflow"}
+        h = (await temporal()).get_workflow_handle(f"mi-{number}")
+        waiting = False
+        try:
+            waiting = bool((await asyncio.wait_for(h.query("state"), 5)).get("waiting_for_manual_resolution"))
+        except Exception:
+            pass
+        if waiting:
+            await h.signal("command", {"command": "resolve", "note": note, "by": by})
+            return {"ok": True, "via": "workflow"}
+        await h.terminate(f"Resolved by {u['name']} while agents were still working")
+        n = await asyncio.to_thread(db.q, "UPDATE mi_approval SET status='cancelled', decided_by=%s, decided_at=now() "
+                                    "WHERE incident=%s AND status='pending' RETURNING id", (u["name"], number))
+        events.emit(number, u["name"], "override", f"{u['name']} marked the MI resolved while agents were still working; "
+                    f"agents stopped{f', {len(n)} pending approval(s) withdrawn' if n else ''}", actor_type="human")
+        await _resolve_directly(number, note, u["name"], reason="resolved while agents were working")
+        return {"ok": True, "via": "direct (agents stopped)"}
     await _resolve_directly(number, note, u["name"])
     return {"ok": True, "via": "direct"}
 
@@ -597,6 +758,7 @@ def _comm_row(cid: int) -> dict:
 @app.post("/api/comms/{cid}/post")
 async def comms_post(cid: int, request: Request, body: dict = Body(default={})) -> dict:
     u = need_user(request)
+    not_while_impersonating(u, "comms_post")
     row = _comm_row(cid)
     if not _comms_rights(u, row["incident"])[0]:
         raise HTTPException(403, "the MI owner approves updates (take ownership first)")
@@ -835,8 +997,12 @@ async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> 
     u = need_user(request)
     if body.get("decision") not in ("approve", "reject"):
         raise HTTPException(400, "decision must be approve or reject")
+    not_while_impersonating(u, body["decision"])
     r = await _decide(approval_id, body["decision"], f"{u.get('display', u['name'])} ({u['auth']})", u["role"],
                       body.get("reason", ""))
+    if u.get("impersonator"):
+        await asyncio.to_thread(db.q, "UPDATE mi_approval SET decided_via=%s WHERE id=%s RETURNING 1",
+                                (u["impersonator"]["name"], approval_id))
     if body["decision"] == "approve" and (not isinstance(r, dict) or r.get("ok", True)) and \
             (access.can(u["role"], "warroom_post") or access.is_admin(u)):
         row = await asyncio.to_thread(db.q1, "SELECT incident FROM mi_approval WHERE id=%s", (approval_id,))

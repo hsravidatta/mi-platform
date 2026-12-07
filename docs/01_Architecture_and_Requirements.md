@@ -624,6 +624,11 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 | FR-58 | Share the RCA report by e-mail to registered people, allowed domains only (SMTP or Graph) | Must | ✅ |
 | FR-59 | Responsive Cockpit (phone, tablet) | Should | ✅ |
 | FR-60 | Managed Postgres / Redis connection configurable and testable in Admin | Should | ✅ |
+| FR-62 | MIM Manager can mark an MI resolved at any point after declaration (agents stopped, pending approvals withdrawn, override recorded); when the agents' fix does not verify, the MI waits for people instead of auto-resolving | Must | ✅ |
+| FR-63 | War-room Action agent: reads every war-room message (Cockpit and Teams) and proposes resolve / Monitoring / remediation / update / bring in a team; the owner confirms | Should | ✅ |
+| FR-64 | Regulated impersonation ("act as another user"): off by default, admin-only, consent / notify / none, time-boxed, decisions off unless allowed, every action recorded with the impersonator | Should | ✅ |
+| FR-65 | Fishbone (Ishikawa) diagram in the RCA report, built from records only | Should | ✅ |
+| FR-66 | RCA written to the ServiceNow problem the MI process opened (or a new one, by setting): cause and fix notes, report attached, re-upload on demand | Must | ✅ |
 | FR-61 | Remediation through the customer's AWX (Linux SSH, Windows WinRM), keys from a vault, targets limited by CMDB + Admin target groups + AWX inventory + mapped job templates | Must | ○ designed, next |
 | FR-57 | Horizontal scale-out across hosts (Temporal cluster, Postgres HA, NATS cluster, Kubernetes) | Could | ○ (file 15 §scale-out) |
 

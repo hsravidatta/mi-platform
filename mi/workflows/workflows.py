@@ -196,6 +196,7 @@ class MajorIncidentWorkflow:
         # 4. remediate step by step: approval per tier, emergency change for tier 3, executor only after approval
         if merged["remediation"]:
             await self._stage(number, "MITIGATING", f"runbook {merged['runbook']}")
+        ran = 0
         for rstep in merged["remediation"]:
             await workflow.wait_condition(lambda: not self.paused)
             aid = f"{number}-{rstep['id']}"
@@ -214,15 +215,35 @@ class MajorIncidentWorkflow:
                     continue
                 approval_id = aid
             await workflow.execute_activity("execute_step", args=[number, rstep, approval_id], **SHORT)
+            ran += 1
             await workflow.sleep(timedelta(seconds=3))
+        verified = True
+        fixed_by_agents = bool(merged["remediation"])
+        if merged["remediation"] and merged["runbook"] and workflow.patched("verify-fail-manual-v1"):
+            if ran:
+                verified = False
+                for _ in range(20):
+                    v = await workflow.execute_activity("verify", args=[number, merged["runbook"]], **SHORT)
+                    if v["passed"]:
+                        verified = True
+                        break
+                    await workflow.sleep(timedelta(seconds=6))
+            if not ran or not verified:          # nothing ran, or it didn't restore service: people take over
+                fixed_by_agents = False
+                await workflow.execute_activity("record_event", args=[
+                    number, "mi-commander", "remediation_failed",
+                    ("Every remediation step was rejected" if not ran else
+                     "The runbook ran but recovery could not be verified") +
+                    ": engineers lead the fix in the war room."], **SHORT)
 
         # 4b. no runbook matched: engineers remediate in the war room; the MIM manager marks it resolved
         cause = merged["hypothesis"]
-        if not merged["remediation"]:
+        if not fixed_by_agents:
             self.awaiting_manual = True
             await workflow.execute_activity("record_event", args=[
                 number, "mi-commander", "awaiting_manual",
-                "No runbook matched: engineers lead the fix in the war room. The Scribe keeps capturing decisions and "
+                ("The agents' fix did not restore the service" if merged["remediation"] else "No runbook matched")
+                + ": engineers lead the fix in the war room. The Scribe keeps capturing decisions and "
                 "actions; when service is back, the MIM manager uses Mark resolved in the MI Cockpit."], **SHORT)
             await workflow.wait_condition(lambda: self.manual is not None)
             self.awaiting_manual = False
@@ -237,12 +258,13 @@ class MajorIncidentWorkflow:
                 await workflow.sleep(_scaled(5 * 60, speed))
 
         # 5. verify recovery, monitor, resolve
-        if merged["remediation"] and merged["runbook"]:
-            for _ in range(20):
-                v = await workflow.execute_activity("verify", args=[number, merged["runbook"]], **SHORT)
-                if v["passed"]:
-                    break
-                await workflow.sleep(timedelta(seconds=6))
+        if fixed_by_agents and merged["runbook"]:
+            if not workflow.patched("verify-fail-manual-v1"):     # MIs started before this change: as before
+                for _ in range(20):
+                    v = await workflow.execute_activity("verify", args=[number, merged["runbook"]], **SHORT)
+                    if v["passed"]:
+                        break
+                    await workflow.sleep(timedelta(seconds=6))
             await self._stage(number, "MONITORING")
             if on("summary"):
                 await workflow.execute_activity("summarize", args=[number, False], **LONG)

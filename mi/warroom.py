@@ -39,6 +39,19 @@ def roster(lobs: list[str], extra: list[str] | None = None) -> list[dict]:
     return out
 
 
+def invite_team(incident: str, team: str) -> int:
+    """Invite the on-call people whose team matches (e.g. 'Network' → Network-Ops) to the war room."""
+    r = yaml.safe_load(ROSTER.read_text())
+    key = team.lower().split()[0] if team else ""
+    people = [p for grp in r.get("lob", {}).values() for p in grp if key and key in p["team"].lower()]
+    n = 0
+    for p in people:
+        row = db.q1("INSERT INTO mi_warroom_member (incident, name, team, role) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING "
+                    "RETURNING name", (incident, p["name"], p["team"], p["role"]))
+        n += 1 if row else 0
+    return n
+
+
 def is_open(incident: str) -> bool:
     return bool(db.q1("SELECT 1 AS x FROM mi_warroom_member WHERE incident=%s LIMIT 1", (incident,)))
 
@@ -72,8 +85,12 @@ def join(incident: str, name: str, team: str | None = None, role: str | None = N
 def post(incident: str, author: str, source: str, text: str, team: str | None = None,
          classify_it: bool = True) -> dict:
     tags = scribe.classify(text, incident) if classify_it and source != "agent" else []
-    row = db.q1("INSERT INTO mi_warroom_msg (incident, author, team, source, text, tags) VALUES (%s,%s,%s,%s,%s,%s) "
-                "RETURNING *", (incident, author, team, source, text, db.j(tags)))
+    imp = None
+    if source == "cockpit":
+        from mi import impersonation
+        imp = impersonation.current.get()
+    row = db.q1("INSERT INTO mi_warroom_msg (incident, author, team, source, text, tags, impersonator) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *", (incident, author, team, source, text, db.j(tags), imp))
     _pub({"incident": incident, "event": "message", "message": row})
     if source in ("cockpit", "agent"):            # Teams users see what is said in the Cockpit war room
         from mi import m365
@@ -86,6 +103,12 @@ def post(incident: str, author: str, source: str, text: str, team: str | None = 
             events.emit(incident, scribe.AGENT, "warroom_capture",
                         f"Captured {', '.join(t.replace('_', ' ') for t in captured)} from {author}: {text[:160]}",
                         payload={"msg_id": row["id"], "tags": tags, "author": author, "team": team})
+        try:                                       # War-room Action agent: proposals for the MI owner
+            from mi.agents import actions
+            actions.on_message(incident, row)
+        except Exception as exc:
+            import logging
+            logging.getLogger("mi.warroom").warning("action agent failed: %s", exc)
         m = re.search(r"@(mi|agent|commander)\b[:,]?\s*(.*)", text, re.I)
         if m:
             post(incident, "MI Commander", "agent", scribe.answer(incident, m.group(2) or "status"), team="AI agent",

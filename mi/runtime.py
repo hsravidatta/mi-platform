@@ -124,6 +124,15 @@ DEFS: list[Def] = [
         "read change_request for the Context agent; raise emergency changes for Tier 3 steps"),
     Def("snow_mod_problem", "servicenow", "Module · Problem Management", "bool", "snow_mod_problem", "SNOW_MOD_PROBLEM",
         "read open problems / known errors; create the problem record with the RCA"),
+    Def("rca_problem_mode", "servicenow", "RCA → problem record", "select", None, "RCA_PROBLEM_MODE",
+        "existing_or_create = use the problem the MIM process opened for the MI (incident.problem_id or "
+        "first_reported_by_task), else open one · existing_only = never open one · create = always open a new one · off",
+        ["existing_or_create", "existing_only", "create", "off"], default="existing_or_create"),
+    Def("rca_problem_attach", "servicenow", "Attach the RCA report to the problem", "bool", None, "RCA_PROBLEM_ATTACH",
+        "uploads RCA-<INC>.html (with the fishbone) through the Attachment API; replaced when the RCA is regenerated",
+        default=True),
+    Def("rca_problem_fields", "servicenow", "Write the RCA into problem fields", "bool", None, "RCA_PROBLEM_FIELDS",
+        "cause_notes (root cause, five whys), fix_notes (resolution), work note with preventive actions", default=True),
     Def("snow_mod_itom", "servicenow", "Module · ITOM (CMDB + Event Management alerts)", "bool", "snow_mod_itom", "SNOW_MOD_ITOM",
         "read cmdb_ci / cmdb_rel_ci and em_alert (ITOM Health)"),
     # Dynatrace
@@ -151,6 +160,31 @@ DEFS: list[Def] = [
     Def("llm_prices", "litellm", "Prices for cost estimates", "json", None, "LLM_PRICES",
         'USD per 1M tokens, input and output, by model name or alias; "*" for any other. '
         'e.g. {"mi-fast": [0.25, 1.25], "mi-reasoning": [3, 15]}. Empty = no cost shown.', default="{}"),
+    # Impersonation (act as another user), regulated
+    Def("imp_enabled", "impersonation", "Allow impersonation", "bool", None, "IMP_ENABLED",
+        "admins can act as another user (demos of several personas, support). Off by default", default=False),
+    Def("imp_impersonators", "impersonation", "Who may impersonate", "str", None, "IMP_IMPERSONATORS",
+        "comma-separated admin logins; empty = every admin. Never someone who is themselves impersonated"),
+    Def("imp_targets", "impersonation", "Whom", "select", None, "IMP_TARGETS",
+        "non_admins (default) · demo_users = local/demo accounts only · all (admins too)",
+        ["non_admins", "demo_users", "all"], default="non_admins"),
+    Def("imp_consent", "impersonation", "Consent", "select", None, "IMP_CONSENT",
+        "consent = the person must accept in the Cockpit within 10 min (people can pre-consent in their profile) · "
+        "notify = they are told (Cockpit and e-mail) · none", ["consent", "notify", "none"], default="consent"),
+    Def("imp_max_minutes", "impersonation", "Maximum duration (minutes)", "int", None, "IMP_MAX_MINUTES",
+        "the session returns to the admin's own identity after this", default=30),
+    Def("imp_allow_decisions", "impersonation", "Allow decisions while impersonating", "bool", None, "IMP_ALLOW_DECISIONS",
+        "approve, reject, declare, resolve, post updates as the person (recorded as 'X as Y'); off = view and chat only",
+        default=False),
+    # War-room Action agent
+    Def("warroom_action_enabled", "agentbehaviour", "War-room Action agent", "bool", None, "WARROOM_ACTION_ENABLED",
+        "reads war-room messages for 'ticket can be closed', 'restarted', 'please roll back', 'update the execs', "
+        "'need a DBA' and proposes the next step to the MI owner", default=True),
+    Def("warroom_action_ack", "agentbehaviour", "Acknowledge in the war room", "bool", None, "WARROOM_ACTION_ACK",
+        "the agent says in the chat what it understood and that the owner confirms in the Cockpit", default=True),
+    Def("warroom_action_auto_monitoring", "agentbehaviour", "Move to Monitoring by itself", "bool", None,
+        "WARROOM_ACTION_AUTO_MONITORING", "when someone reports a fix as done; resolving always needs a person",
+        default=False),
     # OpenTelemetry (the platform's own telemetry)
     Def("otel_enabled", "telemetry", "Export telemetry", "bool", "otel_enabled", "OTEL_ENABLED", "send the platform's traces, metrics and logs over OTLP"),
     Def("otel_endpoint", "telemetry", "OTLP endpoint", "url", "otel_endpoint", "OTEL_ENDPOINT",
@@ -352,6 +386,10 @@ def init() -> None:
     db.q(_usage.SQL)
     from mi import mailer as _mailer
     db.q(_mailer.SQL)
+    from mi.agents import actions as _actions
+    db.q(_actions.SQL)
+    from mi import impersonation as _imp
+    db.q(_imp.SQL)
 
 
 def _raw() -> dict[str, dict]:
@@ -419,7 +457,10 @@ def reset(key: str, actor: str) -> None:
 
 
 def audit(actor: str, area: str, item: str, change: str) -> None:
-    db.q("INSERT INTO mi_setting_audit (actor, area, item, change) VALUES (%s,%s,%s,%s)", (actor, area, item, change))
+    from mi import impersonation
+    imp = impersonation.current.get()
+    db.q("INSERT INTO mi_setting_audit (actor, area, item, change, impersonator) VALUES (%s,%s,%s,%s,%s)",
+         (actor, area, item, change + (f" [as {actor} by {imp}]" if imp else ""), imp))
 
 
 def notify() -> None:

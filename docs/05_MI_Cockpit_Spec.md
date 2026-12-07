@@ -55,7 +55,16 @@ or key opens help for the current page.
   update (data policy, ACL, instance asleep) the MI shows **Couldn't resolve in ServiceNow** with the reason and a
   **Retry resolve** button, and retries every 2 minutes. If the MI's workflow has stopped, the MI says so, shows the **failed step and its error**, and offers
   **Resume workflow** (MIM managers, admins: the failed step runs again and everything already done is kept) or
-  *Mark resolved*, which resolves it directly and drafts the RCA.
+  *Mark resolved*, which resolves it directly and drafts the RCA. *Mark resolved* shows for anyone who may resolve on
+  every declared MI that is not closed — it is the primary button when the MI waits for people or has stopped; if
+  agents are still working, the dialog says they will be stopped (docs/14 §4.3).
+- **Agent proposals.** The War-room Action agent's proposals (resolve, Monitoring, action, update, bring in a team)
+  sit above the stepper and in the full-screen chat with **Do it** / **Dismiss**; *resolve* opens the resolve dialog
+  prefilled with the war-room message.
+- **Report tab.** Fishbone diagram in the report; a pill shows the ServiceNow problem it was written to, with
+  **Upload to problem** to write it again.
+- **Impersonation.** Profile menu → *Act as another user…* (when allowed); an orange banner with **Stop** while acting;
+  targets get an Allow/Deny prompt; war-room messages show *by <impersonator>* (docs/14 §4.4).
 
 ### 0.2 Roles and what each person sees and can do
 

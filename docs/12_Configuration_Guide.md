@@ -336,8 +336,10 @@ coloured health dot, and inside each product two tabs:
 | Access | Sign-in (SSO) | Entra ID on/off, tenant/client/secret, simulator, default role, mappings | immediately |
 | | Users | add, edit, admin flag, enable/disable, local password, delete | next click |
 | | Roles | tier, domains, capabilities (declare, pause, resolve, war room, demo, **workflow_admin**) | next click |
+| | Impersonation | on/off, who, whom, consent, max minutes, decisions; session log (docs/14 §4.4) | within ~10 s |
 | Agents | Agent registry | register (from the agent card), edit triggers/tools, test, rotate keys, enable/disable, delete (docs/14 §3) | next MI |
-| Platform | General & branding | public base URL, product name, logos (dark/light), time zone for update times, demo speed | within ~10 s |
+| Platform | Agent behaviour | War-room Action agent on/off, acknowledge, auto-Monitoring | within ~10 s |
+| | General & branding | public base URL, product name, logos (dark/light), time zone for update times, demo speed | within ~10 s |
 | | AI models | LiteLLM mode, URL, key, model aliases | within ~10 s |
 | | Demo lab | the simulated SAP and Salesforce/CPI systems behind the scenarios (test only) | — |
 | | Network | proxy, no-proxy, TLS verification, extra CAs | within ~10 s |
@@ -419,6 +421,11 @@ Live controls are in **Admin → Performance & scale** and **Admin → AI models
 | `LITELLM_BASE_URL` | bundled emulator | Empty = `mock-litellm:8800`; set your LiteLLM to use real models |
 
 See [docs/15](15_Enterprise_Scale_and_UX.md).
+
+## 10a. New settings (agents, RCA upload, impersonation)
+- **Admin → Platform → Agent behaviour**: `warroom_action_enabled` (on), `warroom_action_ack` (acknowledge in the war room, on), `warroom_action_auto_monitoring` (off).
+- **Admin → ServiceNow**: `rca_problem_mode`, `rca_problem_fields`, `rca_problem_attach` (file 08 §B6b).
+- **Admin → Access → Impersonation**: see file 14 §4.4. Each person can pre-consent under **Profile → Impersonation**.
 
 ## 11. E-mail (sharing RCA reports)
 

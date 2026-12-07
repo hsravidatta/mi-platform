@@ -190,6 +190,28 @@ RESOLVED ──▶ start RCAWorkflow(mi-{INC}-rca)
 - Every claim cites evidence; claims below 0.5 confidence go into *open questions*, not findings.
 - CAPA owners come from CMDB support groups only (no invented names).
 
+### B6a. Fishbone diagram
+The report has a **Fishbone (contributing factors by category)** section after the five whys: an inline SVG (prints and
+e-mails with the report) with the effect at the head and six bones — Change & release, Technology & capacity,
+Process & runbooks, People & knowledge, Monitoring & detection, Vendors & external. Each bone lists up to three facts
+taken **only from records** (changes, capacity metrics, runbook match and approvals, war-room roster, alerts and
+detection time, vendor CIs); a bone with nothing on record says *none recorded* rather than guessing.
+
+### B6b. Upload to the ServiceNow problem record
+When the RCA is drafted, `upload_rca` finds the MI's problem — `incident.problem_id`, then a problem whose
+`first_reported_by_task` is the incident, then the platform's external id — and, per Admin → ServiceNow:
+
+| Setting | Values | Default |
+|---|---|---|
+| `rca_problem_mode` | `existing_or_create` · `existing_only` · `create` · `off` | existing_or_create |
+| `rca_problem_fields` | write `cause_notes` (statement + five whys), `fix_notes`, work note with preventive actions | on |
+| `rca_problem_attach` | attach `RCA-<INC>.html` (an older copy is replaced) | on |
+
+A problem the platform opens is linked back through `incident.problem_id`. The outcome shows on the Report tab
+(pill + **Upload to problem** button for a manual re-upload) and in the timeline (`rca_uploaded` / `rca_upload_failed`).
+The ServiceNow emulator opens a problem when an MI is accepted (`SN_PROBLEM_AUTOCREATE`, default on), as many
+instances do through a business rule, and implements the Attachment API.
+
 ### B7. Evaluation
 The scorer (`evals/scorers/rca.py`) compares output against the scenario `ground_truth.rca` (file 03):
 - trigger matched

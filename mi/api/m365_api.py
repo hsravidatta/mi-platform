@@ -18,6 +18,11 @@ def _user(request: Request) -> dict:
     return need_user(request)
 
 
+def _no_impersonation(u: dict) -> None:
+    if u.get("impersonator"):
+        raise HTTPException(403, "Not while impersonating: Microsoft 365 acts with a person's own sign-in")
+
+
 def _can_bind(u: dict) -> bool:
     return access.can(u["role"], "warroom_post") or access.is_admin(u)
 
@@ -26,6 +31,7 @@ def _can_bind(u: dict) -> bool:
 @router.get("/auth/m365/connect")
 def connect(request: Request, login_hint: str = "", next: str = "/"):
     u = _user(request)
+    _no_impersonation(u)
     if m365.mode() == "off":
         raise HTTPException(400, "Teams integration is off (Admin → Connections → Microsoft Teams)")
     if m365.mode() == "emulator":
@@ -125,6 +131,7 @@ def mi_teams(number: str, request: Request) -> dict:
 @router.put("/api/mi/{number}/teams")
 def set_channel(number: str, request: Request, body: dict = Body(...)) -> dict:
     u = _user(request)
+    _no_impersonation(u)
     if not _can_bind(u):
         raise HTTPException(403, "your role can't change this MI's Teams channels")
     purpose = body.get("purpose")

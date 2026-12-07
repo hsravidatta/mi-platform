@@ -37,6 +37,46 @@ def _ctx(c: dict) -> str:
             + (f"<p><b>Open problems</b></p><ul>{pr}</ul>" if pr else ""))
 
 
+def fishbone_svg(fb: dict | None) -> str:
+    """Ishikawa (fishbone) diagram as inline SVG, so it prints and e-mails with the report: three bones above and
+    three below a spine ending in the effect; each bone's facts sit in a block beside it (or 'none recorded')."""
+    if not fb or not fb.get("bones"):
+        return ""
+    import textwrap
+    bones = list(fb["bones"].items())
+    W, H, spine_y, head_x = 1080, 560, 280, 860
+    ends = [370, 620, 870 - 20]                  # where each bone meets the spine
+    o = [f'<svg viewBox="0 0 {W} {H}" role="img" aria-label="Fishbone diagram" style="width:100%;max-width:1080px;'
+         f'font-family:Segoe UI,Arial,sans-serif">',
+         '<defs><marker id="fa" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">'
+         '<polygon points="0 0,10 4,0 8" fill="#0e7490"/></marker></defs>',
+         f'<line x1="20" y1="{spine_y}" x2="{head_x + 4}" y2="{spine_y}" stroke="#0e7490" stroke-width="3" marker-end="url(#fa)"/>']
+    eff = textwrap.wrap(fb.get("effect", ""), 20)[:5]
+    bh = 24 + 16 * len(eff)
+    o.append(f'<rect x="{head_x + 10}" y="{spine_y - bh / 2}" width="176" height="{bh}" rx="8" fill="#ecfeff" stroke="#0e7490"/>')
+    o += [f'<text x="{head_x + 98}" y="{spine_y - bh / 2 + 22 + i * 16}" font-size="12.5" font-weight="700" '
+          f'text-anchor="middle" fill="#0f172a">{_e(t)}</text>' for i, t in enumerate(eff)]
+    for idx, (name, facts) in enumerate(bones[:6]):
+        up, col = idx % 2 == 0, idx // 2
+        xe = ends[col]
+        xs, ys = xe - 100, (44 if up else H - 44)          # outer end of the bone
+        o.append(f'<line x1="{xs}" y1="{ys}" x2="{xe}" y2="{spine_y}" stroke="#64748b" stroke-width="2"/>')
+        o.append(f'<text x="{xs}" y="{ys - 12 if up else ys + 24}" font-size="13" font-weight="700" text-anchor="middle" '
+                 f'fill="#0f172a">{_e(name)}</text>')
+        lines: list[tuple[str, bool]] = []
+        for f in (facts or ["none recorded"])[:3]:
+            for j, w in enumerate(textwrap.wrap(str(f), 28)[:3]):
+                lines.append((("• " if j == 0 else "   ") + w, bool(facts)))
+        lines = lines[:7]
+        x_text = xs - 8                                      # right-aligned block left of the bone, clear of it
+        y0 = ys + 22 if up else ys - 14 - 15 * (len(lines) - 1)
+        for j, (t, real) in enumerate(lines):
+            o.append(f'<text x="{x_text}" y="{y0 + 15 * j}" font-size="10.5" text-anchor="end" '
+                     f'fill="{"#334155" if real else "#94a3b8"}">{_e(t.strip())}</text>')
+    o.append("</svg>")
+    return "".join(o)
+
+
 def render(b: dict) -> str:
     m = b.get("metrics", {})
     rc = b.get("root_cause", {})
@@ -82,6 +122,7 @@ th{{color:#475569;font-weight:600}}.nw{{white-space:nowrap}}.kpi{{display:grid;g
 <h2>Root cause</h2><p><b>{_e(rc.get('statement'))}</b>{f" <span class='muted'>(confidence {_e(rc.get('confidence'))})</span>" if rc.get('confidence') else ''}</p>
 {f"<p class='muted'>Matches known error {_e(rc.get('known_error'))}: {_e(rc.get('known_error_title'))}</p>" if rc.get('known_error') else ''}
 <h2>Five whys</h2><ol>{li(b.get('five_whys', []))}</ol>
+{f"<h2>Fishbone (contributing factors by category)</h2><div class='box' style='overflow-x:auto'>{fishbone_svg(b.get('fishbone'))}</div><p class='muted'>Built from records only (changes, alerts, findings, approvals, war-room notes, timings); the problem owner confirms or completes it.</p>" if b.get('fishbone') else ''}
 {f"<h2>Contributing factors</h2><ul>{li(b.get('contributing_factors', []))}</ul>" if not hist else ''}
 {f"<h2>Ruled out</h2><ul>{li(b.get('ruled_out', []))}</ul>" if b.get('ruled_out') else ''}
 {_ctx(b.get('context') or {})}
