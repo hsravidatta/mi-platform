@@ -1,0 +1,170 @@
+"""Admin → Remediation: AWX, Vault, Hosts & target groups, Action mapping, Credentials; MI-side AWX runs.
+
+Vault secret values are write-only here: the browser can save or replace them, never read them back.
+"""
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Body, HTTPException, Request
+
+from mi import remediation, vault
+from mi.api.admin import actor, admin
+
+router = APIRouter()
+
+
+def _guard(u: dict) -> None:
+    """Vault and remediation configuration: never while impersonating (secrets and targets are the admin's own act)."""
+    if u.get("impersonator"):
+        raise HTTPException(403, "Not while impersonating: vault and remediation settings need your own identity")
+
+
+async def _t(fn, *a):
+    try:
+        return await asyncio.to_thread(fn, *a)
+    except (ValueError, vault.VaultError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+# ------------------------------------------------------------------ overview
+@router.get("/api/admin/remediation")
+async def overview(request: Request) -> dict:
+    admin(request)
+    from mi.clients.awx import mode
+    hs, gs, acts, creds = await asyncio.gather(*(asyncio.to_thread(f) for f in (
+        remediation.hosts, remediation.groups, remediation.actions_map, remediation.credentials)))
+    return {"awx_mode": mode(), "vault_provider": vault.provider(), "hosts": hs, "groups": gs, "actions": acts,
+            "credentials": creds}
+
+
+@router.post("/api/admin/remediation/awx/test")
+async def awx_test(request: Request) -> dict:
+    admin(request)
+    return await asyncio.to_thread(remediation.test_awx)
+
+
+@router.get("/api/admin/remediation/awx/templates")
+async def awx_templates(request: Request) -> list[dict]:
+    admin(request)
+
+    def go():
+        from mi.clients.awx import Awx
+        cli = Awx()
+        return [{"id": t["id"], "name": t["name"], "playbook": t.get("playbook"), "description": t.get("description", ""),
+                 "missing_prompts": Awx.template_check(t)} for t in cli.job_templates()]
+    try:
+        return await asyncio.to_thread(go)
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300]) from exc
+
+
+@router.post("/api/admin/remediation/awx/sync-hosts")
+async def awx_sync(request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    try:
+        return await asyncio.to_thread(remediation.sync_hosts, actor(u))
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300]) from exc
+
+
+@router.post("/api/admin/remediation/defaults")
+async def defaults(request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    return await asyncio.to_thread(remediation.ensure_defaults, actor(u))
+
+
+# ------------------------------------------------------------------ vault
+@router.get("/api/admin/vault")
+async def vault_list(request: Request) -> dict:
+    admin(request)
+    try:
+        items = await asyncio.to_thread(vault.listing)
+        err = None
+    except Exception as exc:
+        items, err = [], str(exc)[:300]
+    return {"provider": vault.provider(), "secrets": items, "error": err}
+
+
+@router.post("/api/admin/vault/test")
+async def vault_test(request: Request) -> dict:
+    admin(request)
+    return await asyncio.to_thread(vault.test)
+
+
+@router.put("/api/admin/vault/{name}")
+async def vault_put(name: str, request: Request, body: dict = Body(...)) -> dict:
+    """Fields: username, ssh_key, passphrase, password, become_password, token. Blank fields keep the stored value."""
+    u = admin(request)
+    _guard(u)
+    allowed = {"username", "ssh_key", "passphrase", "password", "become_password", "token"}
+    fields = {k: v for k, v in body.items() if k in allowed}
+    return await _t(vault.update_fields, name, fields, actor(u))
+
+
+@router.post("/api/admin/vault/{name}/generate-ssh")
+async def vault_gen(name: str, request: Request, body: dict = Body(default={})) -> dict:
+    """New ed25519 key pair; the private key goes straight into the vault, the public key comes back to install."""
+    u = admin(request)
+    _guard(u)
+    priv, pub = vault.generate_ssh_key(body.get("comment") or f"mi-platform-{name}")
+    out = await _t(vault.update_fields, name, {"username": body.get("username", ""), "ssh_key": priv}, actor(u))
+    return {**out, "public_key": pub}
+
+
+@router.delete("/api/admin/vault/{name}")
+async def vault_del(name: str, request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    await _t(vault.delete, name, actor(u))
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ hosts, groups, credentials, actions
+def _crud(kind: str, save, delete):
+    @router.put(f"/api/admin/remediation/{kind}")
+    async def put(request: Request, body: dict = Body(...)) -> dict:
+        u = admin(request)
+        _guard(u)
+        return await _t(save, body, actor(u))
+
+    @router.delete(f"/api/admin/remediation/{kind}/{{key:path}}")
+    async def delete_(key: str, request: Request) -> dict:
+        u = admin(request)
+        _guard(u)
+        await _t(delete, key, actor(u))
+        return {"ok": True}
+    put.__name__, delete_.__name__ = f"put_{kind}", f"delete_{kind}"
+
+
+_crud("hosts", remediation.save_host, remediation.delete_host)
+_crud("groups", remediation.save_group, remediation.delete_group)
+_crud("credentials", remediation.save_credential, remediation.delete_credential)
+_crud("actions", remediation.save_action, remediation.delete_action)
+
+
+@router.post("/api/admin/remediation/credentials/{name}/sync")
+async def cred_sync(name: str, request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    return await _t(remediation.sync_credential, name, actor(u))
+
+
+@router.post("/api/admin/remediation/actions/{key}/preview")
+async def action_preview(key: str, request: Request, body: dict = Body(default={})) -> dict:
+    """The four checks for this action against an MI (no job runs): 'which hosts would this touch for INC…?'"""
+    admin(request)
+    number = body.get("incident", "")
+    if not number:
+        raise HTTPException(400, "incident is required")
+    return await _t(remediation.evaluate, number, {"id": "preview", "action": key, "params": body.get("params") or {}})
+
+
+# ------------------------------------------------------------------ MI side
+@router.get("/api/mi/{number}/awx-runs")
+async def mi_runs(number: str, request: Request) -> list[dict]:
+    from mi.api.app import need_user
+    need_user(request)
+    return await asyncio.to_thread(remediation.runs, number)

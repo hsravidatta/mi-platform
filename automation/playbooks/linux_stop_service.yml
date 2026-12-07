@@ -1,0 +1,18 @@
+---
+# Lab fault injection (scenario S4): stop a service. Never mapped to a runbook action.
+- name: Stop {{ service | default('orders-api') }} (lab fault)
+  hosts: all
+  gather_facts: false
+  become: "{{ not (mi_lab_svc | default(false)) }}"
+  vars:
+    service: orders-api
+  tasks:
+    - name: Stop {{ service }} (systemd)
+      ansible.builtin.systemd:
+        name: "{{ service }}"
+        state: stopped
+      when: not (mi_lab_svc | default(false))
+
+    - name: Stop {{ service }} (lab service manager)
+      ansible.builtin.command: /usr/local/bin/labsvc stop {{ service }}
+      when: mi_lab_svc | default(false)

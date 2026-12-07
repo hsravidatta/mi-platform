@@ -1,0 +1,32 @@
+---
+# Verification after a restart: fails unless the service is active and (if given) its health URL answers 200.
+- name: Check {{ service | default('orders-api') }}
+  hosts: all
+  gather_facts: false
+  vars:
+    service: orders-api
+    health_url: ""
+  tasks:
+    - name: Service is active (systemd)
+      ansible.builtin.command: systemctl is-active {{ service }}
+      register: active
+      changed_when: false
+      check_mode: false
+      when: not (mi_lab_svc | default(false))
+
+    - name: Service is running (lab service manager)
+      ansible.builtin.command: /usr/local/bin/labsvc status {{ service }}
+      changed_when: false
+      check_mode: false
+      when: mi_lab_svc | default(false)
+
+    - name: Health endpoint answers 200
+      ansible.builtin.uri:
+        url: "{{ health_url if health_url else 'http://' + (ansible_host | default(inventory_hostname)) + ':8080/health' }}"
+        status_code: 200
+      register: health
+      retries: 5
+      delay: 2
+      until: health.status == 200
+      check_mode: false
+      when: health_url != "" or (mi_lab_svc | default(false))

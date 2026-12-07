@@ -1,0 +1,21 @@
+---
+# Reschedule an SAP background job off-peak with lower parallelism (SM37).
+- name: Reschedule {{ jobname | default('ZBILL_MONTHEND') }}
+  hosts: all
+  gather_facts: false
+  run_once: true
+  vars:
+    jobname: ZBILL_MONTHEND
+    start: "22:00"
+    parallel_tasks: 4
+    package_size: 500
+    sap_basis_url: "http://127.0.0.1:8300"
+  tasks:
+    - name: Reschedule
+      ansible.builtin.uri:
+        url: "{{ sap_basis_url }}/basis/sm37/jobs/{{ jobname }}/reschedule"
+        method: POST
+        headers: { Authorization: "Bearer {{ sap_ops_token }}" }
+        body_format: json
+        body: { start: "{{ start }}", parallel_tasks: "{{ parallel_tasks | int }}", package_size: "{{ package_size | int }}" }
+      changed_when: true

@@ -35,6 +35,8 @@ def _alerts(args: dict) -> dict:
     res = OpsRamp().search(qs)["results"]
     if args.get("lob"):
         res = [a for a in res if (a.get("tags") or {}).get("lob") == args["lob"]]
+    if args.get("rule"):
+        res = [a for a in res if (a.get("tags") or {}).get("rule") == args["rule"] and a.get("currentState") != "OK"]
     return {"count": len(res), "alerts": [{"id": a["id"], "subject": a["subject"], "state": a["currentState"],
                                            "resource": (a.get("resource") or {}).get("name"), "app": a.get("app"),
                                            "lob": (a.get("tags") or {}).get("lob"), "description": a.get("description")}
@@ -141,6 +143,8 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
                                                 q="SELECT COUNT() FROM Order WHERE Status='Activated' AND SAP_Order_Number__c=null"),
                            "Salesforce orders not yet in SAP"),
     "sfdc.lab.status": (0, lambda a: SF().get("/lab/status"), "Salesforce/CPI health"),
+    "lab.linux.health": (0, lambda a: __import__("mi.remediation", fromlist=["x"]).lab_health(a.get("ci", "lab-orders-api")),
+                         "Health of the hosts running a lab service (their health URLs)"),
     "cpi.failed.messages": (0, lambda a: SF().get("/api/v1/MessageProcessingLogs", **{"$filter": "Status eq 'FAILED'",
                                                                                      "$top": str(a.get("top", 5))}),
                             "CPI failed message processing logs"),
@@ -152,6 +156,11 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
     "sap.job.reschedule": (2, lambda a: SAP().post(f"/basis/sm37/jobs/{a.get('jobname', 'ZBILL_MONTHEND')}/reschedule",
                                                    {k: a[k] for k in ("start", "parallel_tasks", "package_size") if k in a}),
                            "Reschedule SAP job"),
+    # host actions exist only through AWX (Admin → Remediation maps them to job templates)
+    "linux.service.restart": (2, lambda a: {"ran": False, "error": "linux.service.restart runs only through AWX: map it "
+                                                                    "in Admin → Remediation → Actions"}, "Restart a Linux service (AWX)"),
+    "windows.service.restart": (2, lambda a: {"ran": False, "error": "windows.service.restart runs only through AWX: map "
+                                                                      "it in Admin → Remediation → Actions"}, "Restart a Windows service (AWX)"),
     "cpi.messages.retry": (2, lambda a: SF().post(f"/api/v1/IntegrationRuntimeArtifacts('{a.get('iflow', 'SFDC_Order_to_S4')}')/restart"),
                            "Restart iFlow and reprocess failed messages"),
 }

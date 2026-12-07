@@ -581,6 +581,45 @@ def health_checks() -> int:
     return max(15, int(settings.health_interval_s))
 
 
+@activity.defn(name="awx_plan")
+def awx_plan(number: str, step: dict) -> dict:
+    """Before approval: the four checks and the dry run (check mode) for a step mapped to an AWX job template.
+    {"mapped": False} when the step runs through the built-in executor."""
+    from mi import remediation
+    try:
+        return remediation.plan(number, step)
+    except Exception as exc:                  # a broken AWX never stops the MI: the step is reported as blocked
+        events.emit(number, remediation.AGENT, "awx_plan", f"AWX step {step.get('id')} blocked: {exc}"[:300])
+        return {"mapped": True, "ok": False, "reason": str(exc)[:300], "checks": [], "targets": []}
+
+
+@activity.defn(name="awx_execute")
+def awx_execute(number: str, step: dict, approval_id: str | None) -> dict:
+    """After approval: canary, batches, verification, rollback. Never retried automatically (not idempotent)."""
+    from mi import remediation
+    if step["tier"] >= 2:
+        row = db.q1("SELECT status FROM mi_approval WHERE id=%s", (approval_id,)) if approval_id else None
+        if not row or row["status"] != "approved":
+            events.emit(number, "svc-executor", "policy_denied", f"Refused {step['action']}: no approved action record",
+                        actor_type="system")
+            return {"ok": False, "reason": "no approval"}
+
+    def beat(job_id: int) -> None:
+        try:
+            activity.heartbeat({"job": job_id})
+        except Exception:
+            pass
+    try:
+        out = remediation.execute(number, step, approval_id, beat)
+    except Exception as exc:
+        out = {"ok": False, "reason": str(exc)[:300]}
+    events.emit(number, "svc-executor", "action_executed" if out.get("ok") else "awx_failed",
+                f"{step['id']} {step['name']} via AWX → " + (f"done on {', '.join(out.get('hosts_done', []))}" if out.get("ok")
+                                                               else f"FAILED: {out.get('reason')}"),
+                evidence=[f"approval:{approval_id}"] if approval_id else [], payload={"action": step["action"], "result": out})
+    return out
+
+
 ALL = [comms_tick, teams_sync, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
-       verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report]
+       verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report, awx_plan, awx_execute]

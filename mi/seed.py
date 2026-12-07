@@ -18,8 +18,11 @@ CIS = [
     ("sfdc-org-prod", "cmdb_ci_appl", "CRM-Salesforce"), ("dns-resolver-prod", "cmdb_ci_appl", "Network-Ops"),
     ("wan-edge-01", "cmdb_ci_netgear", "Network-Ops"),
     ("exo-tenant-prod", "cmdb_ci_appl", "Messaging"), ("mail-gw-01", "cmdb_ci_server", "Messaging"),
+    ("lab-orders-api", "cmdb_ci_appl", "Linux-Platform"), ("lab-linux-1", "cmdb_ci_linux_server", "Linux-Platform"),
+    ("lab-linux-2", "cmdb_ci_linux_server", "Linux-Platform"), ("win-app-01", "cmdb_ci_win_server", "Windows-Platform"),
 ]
-SERVICES = ["SAP S/4HANA Order-to-Cash", "Salesforce Sales Cloud", "Salesforce → SAP Order Integration", "Corporate Email"]
+SERVICES = ["SAP S/4HANA Order-to-Cash", "Salesforce Sales Cloud", "Salesforce → SAP Order Integration", "Corporate Email",
+            "Lab Orders API"]
 RELS = [
     ("SAP S/4HANA Order-to-Cash", "sap-s4-prd", "Depends on::Used by"),
     ("sap-s4-prd", "sap-s4-db-prd", "Depends on::Used by"),
@@ -33,6 +36,9 @@ RELS = [
     ("Salesforce Sales Cloud", "sfdc-org-prod", "Depends on::Used by"),
     ("Corporate Email", "exo-tenant-prod", "Depends on::Used by"),
     ("exo-tenant-prod", "mail-gw-01", "Depends on::Used by"),
+    ("Lab Orders API", "lab-orders-api", "Depends on::Used by"),
+    ("lab-orders-api", "lab-linux-1", "Runs on::Runs"),
+    ("lab-orders-api", "lab-linux-2", "Runs on::Runs"),
 ]
 
 
@@ -65,6 +71,11 @@ def seed() -> None:
         "u_open_actions": "PIR-2026-09 #2: cap ZBILL_MONTHEND at 8 parallel tasks and run after 20:00 — OVERDUE"})
     from mi import history
     log.info("seed complete (%s historical MIs added)", history.seed_history())
+    try:
+        from mi import remediation
+        log.info("remediation defaults: %s", remediation.ensure_defaults())
+    except Exception as exc:
+        log.warning("remediation defaults not set: %s", exc)
 
 
 def scenario_pre_state() -> None:

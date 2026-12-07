@@ -176,6 +176,57 @@ DEFS: list[Def] = [
     Def("imp_allow_decisions", "impersonation", "Allow decisions while impersonating", "bool", None, "IMP_ALLOW_DECISIONS",
         "approve, reject, declare, resolve, post updates as the person (recorded as 'X as Y'); off = view and chat only",
         default=False),
+    # Vault (secrets for remediation)
+    Def("vault_provider", "vault", "Where secrets are kept", "select", None, "VAULT_PROVIDER",
+        "local = encrypted in the platform's database · hashicorp = HashiCorp Vault / OpenBao (KV v2) · "
+        "azure = Azure Key Vault", ["local", "hashicorp", "azure"], default="local"),
+    Def("vault_addr", "vault", "Vault address", "url", None, "VAULT_ADDR", "https://vault.northwind.example:8200"),
+    Def("vault_namespace", "vault", "Namespace", "str", None, "VAULT_NAMESPACE", "Vault Enterprise / HCP only, e.g. admin/itops"),
+    Def("vault_auth", "vault", "Sign-in", "select", None, "VAULT_AUTH", "token, or AppRole (recommended)",
+        ["token", "approle"], default="token"),
+    Def("vault_token", "vault", "Token", "secret", None, "VAULT_TOKEN", "a periodic token with read/list on the prefix"),
+    Def("vault_approle_mount", "vault", "AppRole mount", "str", None, "VAULT_APPROLE_MOUNT", "", default="approle"),
+    Def("vault_role_id", "vault", "AppRole role ID", "str", None, "VAULT_ROLE_ID"),
+    Def("vault_secret_id", "vault", "AppRole secret ID", "secret", None, "VAULT_SECRET_ID"),
+    Def("vault_kv_mount", "vault", "KV v2 mount", "str", None, "VAULT_KV_MOUNT", "", default="secret"),
+    Def("vault_prefix", "vault", "Path prefix", "str", None, "VAULT_PREFIX",
+        "secrets live at <mount>/data/<prefix><name>; the policy only needs this prefix", default="mi-platform/"),
+    Def("azure_kv_url", "vault", "Azure Key Vault URL", "url", None, "AZURE_KV_URL", "https://<name>.vault.azure.net"),
+    Def("azure_kv_tenant", "vault", "Azure tenant ID", "str", None, "AZURE_KV_TENANT"),
+    Def("azure_kv_client_id", "vault", "Azure client ID", "str", None, "AZURE_KV_CLIENT_ID",
+        "app registration with the 'Key Vault Secrets User' role (Officer to save from here)"),
+    Def("azure_kv_client_secret", "vault", "Azure client secret", "secret", None, "AZURE_KV_CLIENT_SECRET"),
+    # AWX / Ansible Automation Platform
+    Def("awx_mode", "awx", "AWX integration", "select", None, "AWX_MODE",
+        "live = your AWX / Ansible Automation Platform · emulator = built-in demo AWX (lab hosts) · "
+        "off = remediation runs through the built-in executor only", ["live", "emulator", "off"], default="emulator"),
+    Def("awx_url", "awx", "AWX URL", "url", None, "AWX_URL",
+        "https://awx.northwind.example (AAP 2.4+: the controller URL; the platform adds /api/v2 or /api/controller/v2)",
+        default="http://localhost:8900"),
+    Def("awx_api_prefix", "awx", "API path", "select", None, "AWX_API_PREFIX",
+        "/api/v2 for AWX and AAP ≤ 2.4 controller; /api/controller/v2 through the AAP 2.5 gateway",
+        ["/api/v2", "/api/controller/v2"], default="/api/v2"),
+    Def("awx_token", "awx", "OAuth2 token", "secret", None, "AWX_TOKEN",
+        "a token for a user with Execute on the mapped job templates and Read on the inventory"),
+    Def("awx_token_vault", "awx", "…or token from the vault", "str", None, "AWX_TOKEN_VAULT",
+        "name of a vault secret with a 'token' field; wins over the token above"),
+    Def("awx_inventory", "awx", "Inventory", "str", None, "AWX_INVENTORY",
+        "the AWX inventory the platform may target (name); hosts outside it are never touched", default="MI Lab"),
+    Def("awx_organization", "awx", "Organization", "str", None, "AWX_ORGANIZATION",
+        "where the platform creates machine credentials it pushes from the vault", default="Northwind"),
+    Def("awx_job_timeout_min", "awx", "Job timeout (minutes)", "int", None, "AWX_JOB_TIMEOUT_MIN",
+        "a job still running after this is cancelled and the step fails", default=15),
+    # Remediation guard rails
+    Def("rem_check_mode", "remediation", "Dry run (check mode) before approval", "bool", None, "REM_CHECK_MODE",
+        "AWX runs the job in check mode on the targets; the approver sees what would change", default=True),
+    Def("rem_canary", "remediation", "Canary host first", "bool", None, "REM_CANARY",
+        "one host first, verified, before the rest", default=True),
+    Def("rem_batch_size", "remediation", "Batch size after the canary", "int", None, "REM_BATCH_SIZE",
+        "hosts per AWX job; a target group can lower it", default=5),
+    Def("rem_stop_on_failure", "remediation", "Stop and roll back on the first failed batch", "bool", None,
+        "REM_STOP_ON_FAILURE", "runs the mapped rollback template on the failed batch", default=True),
+    Def("rem_allow_real", "remediation", "Allow hosts marked Real", "bool", None, "REM_ALLOW_REAL",
+        "master switch: off = only Lab hosts are ever touched, whatever the target groups say", default=False),
     # War-room Action agent
     Def("warroom_action_enabled", "agentbehaviour", "War-room Action agent", "bool", None, "WARROOM_ACTION_ENABLED",
         "reads war-room messages for 'ticket can be closed', 'restarted', 'please roll back', 'update the execs', "
@@ -325,7 +376,7 @@ def brand(text: str, al: dict[str, str] | None = None) -> str:
             text = re.sub(r"\bTeams\b", a, text)
     return text
 INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-observability,mock-graph," \
-                    "lab-sap,lab-sfdc,lab-monitor,agent-erp,agent-network,agent-security,agent-cloud,nginx"
+                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx"
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
 
 
@@ -390,6 +441,9 @@ def init() -> None:
     db.q(_actions.SQL)
     from mi import impersonation as _imp
     db.q(_imp.SQL)
+    from mi import remediation as _rem, vault as _vault
+    db.q(_vault.SQL)
+    db.q(_rem.SQL)
 
 
 def _raw() -> dict[str, dict]:

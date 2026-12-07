@@ -1,0 +1,731 @@
+"""Remediation through AWX: which hosts the platform may touch, with what, and how.
+
+A runbook step (e.g. action `linux.service.restart`) runs through AWX only if Admin → Remediation maps it to a job
+template. Before anything runs, every host must pass four checks:
+
+    1. CMDB impact     the host (or its CI) is in the MI's impact from the CMDB (context pack)
+    2. Target group    the host is in the target group mapped to the action; a host marked Real also needs the
+                       group's "allow Real hosts" and the master switch
+    3. AWX inventory   the host is in the AWX inventory the platform is allowed to use
+    4. Job template    the action is mapped to an existing template that prompts for limit / variables / job type
+
+Hosts that fail a check are left out (and listed, with the reason). With no host left, the step does not run.
+
+Then, before approval, AWX runs the template in check mode on the targets (dry run): the approver sees what would
+change. After approval: the canary host first, verified, then the rest in batches; each batch is verified; on a
+failure the rollback template runs on that batch and the step stops. The approved target list is a ceiling: hosts are
+re-checked before the run and can drop out, never be added.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any, Callable
+
+from mi import db, events
+
+log = logging.getLogger("mi.remediation")
+AGENT = "svc-executor"
+
+SQL = """
+CREATE TABLE IF NOT EXISTS mi_rem_host (
+  name TEXT PRIMARY KEY,
+  os TEXT NOT NULL DEFAULT 'linux',          -- linux | windows
+  address TEXT NOT NULL DEFAULT '',
+  ci TEXT NOT NULL DEFAULT '',
+  env TEXT NOT NULL DEFAULT 'real',          -- lab | real
+  health_url TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  awx_id INT,
+  in_awx BOOLEAN NOT NULL DEFAULT false,
+  source TEXT NOT NULL DEFAULT 'manual',     -- awx | manual
+  synced_at TIMESTAMPTZ,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mi_rem_group (
+  name TEXT PRIMARY KEY,
+  description TEXT NOT NULL DEFAULT '',
+  hosts JSONB NOT NULL DEFAULT '[]',
+  allow_real BOOLEAN NOT NULL DEFAULT false,
+  max_batch INT NOT NULL DEFAULT 5,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mi_rem_credential (
+  name TEXT PRIMARY KEY,
+  os TEXT NOT NULL DEFAULT 'linux',
+  source TEXT NOT NULL DEFAULT 'platform',   -- platform = pushed from the vault · awx = kept in AWX (its own vault lookup)
+  vault_secret TEXT NOT NULL DEFAULT '',
+  awx_name TEXT NOT NULL DEFAULT '',
+  become BOOLEAN NOT NULL DEFAULT true,
+  awx_id INT,
+  synced_at TIMESTAMPTZ,
+  sync_error TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mi_rem_action (
+  action TEXT PRIMARY KEY,                   -- runbook action key, e.g. linux.service.restart
+  label TEXT NOT NULL DEFAULT '',
+  template TEXT NOT NULL,
+  verify_template TEXT NOT NULL DEFAULT '',
+  rollback_template TEXT NOT NULL DEFAULT '',
+  target_group TEXT NOT NULL,
+  credential TEXT NOT NULL DEFAULT '',
+  check_mode BOOLEAN NOT NULL DEFAULT true,
+  run_once BOOLEAN NOT NULL DEFAULT false,   -- acts on an application, not each host: one host is enough
+  extra_vars JSONB NOT NULL DEFAULT '{}',
+  allowed_vars JSONB NOT NULL DEFAULT '[]',
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS mi_rem_run (
+  id BIGSERIAL PRIMARY KEY,
+  incident TEXT,
+  step_id TEXT,
+  action TEXT,
+  approval_id TEXT,
+  phase TEXT NOT NULL,                       -- check | canary | batch | verify | rollback | test
+  template TEXT,
+  job_id INT,
+  job_type TEXT,
+  hosts JSONB NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'pending',
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ended_at TIMESTAMPTZ,
+  summary JSONB NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS mi_rem_run_incident ON mi_rem_run (incident, id);
+"""
+
+
+def _set(key: str, default: Any = None) -> Any:
+    from mi import runtime
+    v = runtime.get(key)
+    return default if v in (None, "") else v
+
+
+def _awx():
+    from mi.clients.awx import Awx
+    return Awx()
+
+
+def _iso(r: dict) -> dict:
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in r.items()}
+
+
+# ------------------------------------------------------------------ admin data
+def hosts() -> list[dict]:
+    return [_iso(r) for r in db.q("SELECT * FROM mi_rem_host ORDER BY name")]
+
+
+def groups() -> list[dict]:
+    return [_iso(r) for r in db.q("SELECT * FROM mi_rem_group ORDER BY name")]
+
+
+def actions_map() -> list[dict]:
+    return [_iso(r) for r in db.q("SELECT * FROM mi_rem_action ORDER BY action")]
+
+
+def credentials() -> list[dict]:
+    return [_iso(r) for r in db.q("SELECT * FROM mi_rem_credential ORDER BY name")]
+
+
+def action(key: str) -> dict | None:
+    return db.q1("SELECT * FROM mi_rem_action WHERE action=%s", (key,))
+
+
+def group(name: str) -> dict | None:
+    return db.q1("SELECT * FROM mi_rem_group WHERE name=%s", (name,))
+
+
+def save_host(h: dict, by: str) -> dict:
+    name = str(h.get("name", "")).strip()
+    if not name:
+        raise ValueError("host name is required")
+    env = h.get("env", "real")
+    if env not in ("lab", "real"):
+        raise ValueError("env: lab or real")
+    os_ = h.get("os", "linux")
+    if os_ not in ("linux", "windows"):
+        raise ValueError("os: linux or windows")
+    row = db.q1("INSERT INTO mi_rem_host (name, os, address, ci, env, health_url, notes, updated_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (name) DO UPDATE SET os=EXCLUDED.os, "
+                "address=EXCLUDED.address, ci=EXCLUDED.ci, env=EXCLUDED.env, health_url=EXCLUDED.health_url, "
+                "notes=EXCLUDED.notes, updated_by=EXCLUDED.updated_by, updated_at=now(), "
+                "source=CASE WHEN mi_rem_host.source='awx' THEN 'awx+admin' ELSE mi_rem_host.source END RETURNING *",
+                (name, os_, h.get("address", ""), h.get("ci", ""), env, h.get("health_url", ""), h.get("notes", ""), by))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"host {name}", f"saved ({env}, {os_}, CI {h.get('ci') or '—'})")
+    return _iso(row)
+
+
+def delete_host(name: str, by: str) -> None:
+    db.q("DELETE FROM mi_rem_host WHERE name=%s RETURNING 1", (name,))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"host {name}", "deleted")
+
+
+def save_group(g: dict, by: str) -> dict:
+    name = str(g.get("name", "")).strip()
+    if not name:
+        raise ValueError("group name is required")
+    hs = [str(x).strip() for x in (g.get("hosts") or []) if str(x).strip()]
+    row = db.q1("INSERT INTO mi_rem_group (name, description, hosts, allow_real, max_batch, enabled, updated_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (name) DO UPDATE SET description=EXCLUDED.description, "
+                "hosts=EXCLUDED.hosts, allow_real=EXCLUDED.allow_real, max_batch=EXCLUDED.max_batch, "
+                "enabled=EXCLUDED.enabled, updated_by=EXCLUDED.updated_by, updated_at=now() RETURNING *",
+                (name, g.get("description", ""), json.dumps(hs), bool(g.get("allow_real")),
+                 max(1, int(g.get("max_batch") or 5)), g.get("enabled", True) is not False, by))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"target group {name}", f"saved: {len(hs)} host(s), Real {'allowed' if g.get('allow_real') else 'not allowed'}")
+    return _iso(row)
+
+
+def delete_group(name: str, by: str) -> None:
+    used = db.q1("SELECT action FROM mi_rem_action WHERE target_group=%s LIMIT 1", (name,))
+    if used:
+        raise ValueError(f"used by action {used['action']}: change that mapping first")
+    db.q("DELETE FROM mi_rem_group WHERE name=%s RETURNING 1", (name,))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"target group {name}", "deleted")
+
+
+def save_action(a: dict, by: str) -> dict:
+    key = str(a.get("action", "")).strip()
+    if not key or not a.get("template") or not a.get("target_group"):
+        raise ValueError("action, job template and target group are required")
+    if not group(a["target_group"]):
+        raise ValueError(f"no target group '{a['target_group']}'")
+    allowed = a.get("allowed_vars") or []
+    if isinstance(allowed, str):
+        allowed = [x.strip() for x in allowed.split(",") if x.strip()]
+    xv = a.get("extra_vars") or {}
+    if isinstance(xv, str):
+        xv = json.loads(xv or "{}")
+    row = db.q1("INSERT INTO mi_rem_action (action, label, template, verify_template, rollback_template, target_group, "
+                "credential, check_mode, run_once, extra_vars, allowed_vars, enabled, updated_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (action) DO UPDATE SET label=EXCLUDED.label, "
+                "template=EXCLUDED.template, verify_template=EXCLUDED.verify_template, "
+                "rollback_template=EXCLUDED.rollback_template, target_group=EXCLUDED.target_group, "
+                "credential=EXCLUDED.credential, check_mode=EXCLUDED.check_mode, run_once=EXCLUDED.run_once, "
+                "extra_vars=EXCLUDED.extra_vars, allowed_vars=EXCLUDED.allowed_vars, enabled=EXCLUDED.enabled, "
+                "updated_by=EXCLUDED.updated_by, updated_at=now() RETURNING *",
+                (key, a.get("label", ""), a["template"], a.get("verify_template", ""), a.get("rollback_template", ""),
+                 a["target_group"], a.get("credential", ""), a.get("check_mode", True) is not False,
+                 bool(a.get("run_once")), json.dumps(xv), json.dumps(allowed), a.get("enabled", True) is not False, by))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"action {key}", f"→ AWX '{a['template']}' on group '{a['target_group']}'")
+    return _iso(row)
+
+
+def delete_action(key: str, by: str) -> None:
+    db.q("DELETE FROM mi_rem_action WHERE action=%s RETURNING 1", (key,))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"action {key}", "mapping deleted (the built-in executor runs it, if it can)")
+
+
+def save_credential(c: dict, by: str) -> dict:
+    name = str(c.get("name", "")).strip()
+    if not name:
+        raise ValueError("credential name is required")
+    src = c.get("source", "platform")
+    if src == "platform" and not c.get("vault_secret"):
+        raise ValueError("name the vault secret that holds the key or password")
+    if src == "awx" and not c.get("awx_name"):
+        raise ValueError("name the AWX credential")
+    row = db.q1("INSERT INTO mi_rem_credential (name, os, source, vault_secret, awx_name, become, updated_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (name) DO UPDATE SET os=EXCLUDED.os, source=EXCLUDED.source, "
+                "vault_secret=EXCLUDED.vault_secret, awx_name=EXCLUDED.awx_name, become=EXCLUDED.become, "
+                "updated_by=EXCLUDED.updated_by, updated_at=now() RETURNING *",
+                (name, c.get("os", "linux"), src, c.get("vault_secret", ""), c.get("awx_name", ""),
+                 c.get("become", True) is not False, by))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"credential {name}", f"saved ({src})")
+    return _iso(row)
+
+
+def delete_credential(name: str, by: str) -> None:
+    db.q("DELETE FROM mi_rem_credential WHERE name=%s RETURNING 1", (name,))
+    from mi import runtime
+    runtime.audit(by, "remediation", f"credential {name}", "deleted (the AWX credential is left in AWX)")
+
+
+# ------------------------------------------------------------------ AWX sync
+def sync_hosts(by: str = "system") -> dict:
+    """Read the allowed AWX inventory: add hosts we don't know (as Real, so nothing runs on them until an admin says
+    otherwise), mark those that left the inventory. Admin-edited fields are kept."""
+    cli = _awx()
+    inv_name = _set("awx_inventory", "MI Lab")
+    inv = cli.inventory(inv_name)
+    if not inv:
+        raise ValueError(f"AWX inventory '{inv_name}' not found")
+    seen = []
+    for h in cli.hosts(inv["id"]):
+        try:
+            v = json.loads(h.get("variables") or "{}") if isinstance(h.get("variables"), str) else (h.get("variables") or {})
+        except ValueError:
+            v = {}
+        os_ = "windows" if str(v.get("ansible_connection", "")).lower() in ("winrm", "psrp") else "linux"
+        env = v.get("mi_env") if v.get("mi_env") in ("lab", "real") else "real"
+        db.q("INSERT INTO mi_rem_host (name, os, address, ci, env, health_url, awx_id, in_awx, source, synced_at, updated_by) "
+             "VALUES (%s,%s,%s,%s,%s,%s,%s,true,'awx',now(),%s) ON CONFLICT (name) DO UPDATE SET awx_id=EXCLUDED.awx_id, "
+             "in_awx=true, synced_at=now(), "          # AWX owns these until an admin edits the host here
+             "address=CASE WHEN mi_rem_host.source='awx' THEN EXCLUDED.address ELSE COALESCE(NULLIF(mi_rem_host.address,''), EXCLUDED.address) END, "
+             "ci=CASE WHEN mi_rem_host.source='awx' THEN EXCLUDED.ci ELSE COALESCE(NULLIF(mi_rem_host.ci,''), EXCLUDED.ci) END, "
+             "env=CASE WHEN mi_rem_host.source='awx' THEN EXCLUDED.env ELSE mi_rem_host.env END, "
+             "health_url=CASE WHEN mi_rem_host.source='awx' THEN EXCLUDED.health_url ELSE COALESCE(NULLIF(mi_rem_host.health_url,''), EXCLUDED.health_url) END RETURNING 1",
+             (h["name"], os_, str(v.get("ansible_host", "")), str(v.get("mi_ci", "")), env,
+              str(v.get("mi_health_url", "")), h["id"], by))
+        seen.append(h["name"])
+    gone = db.q("UPDATE mi_rem_host SET in_awx=false WHERE in_awx AND NOT (name = ANY(%s)) RETURNING name", (seen,))
+    return {"inventory": inv_name, "hosts": len(seen), "left_inventory": [r["name"] for r in gone]}
+
+
+def sync_credential(name: str, by: str) -> dict:
+    c = db.q1("SELECT * FROM mi_rem_credential WHERE name=%s", (name,))
+    if not c:
+        raise ValueError(f"no credential '{name}'")
+    cli = _awx()
+    try:
+        if c["source"] == "awx":
+            found = cli.credential(c["awx_name"])
+            if not found:
+                raise ValueError(f"AWX credential '{c['awx_name']}' not found")
+            cid = int(found["id"])
+        else:
+            from mi import vault
+            data = vault.read(c["vault_secret"])
+            if c["os"] == "windows":
+                inputs = {"username": data.get("username", ""), "password": data.get("password", "")}
+            else:
+                inputs = {"username": data.get("username", "")}
+                if data.get("ssh_key"):
+                    inputs["ssh_key_data"] = data["ssh_key"]
+                    if data.get("passphrase"):
+                        inputs["ssh_key_unlock"] = data["passphrase"]
+                if data.get("password"):
+                    inputs["password"] = data["password"]
+                if c["become"]:
+                    inputs["become_method"] = "sudo"
+                    if data.get("become_password"):
+                        inputs["become_password"] = data["become_password"]
+            if not inputs.get("username"):
+                raise ValueError(f"vault secret '{c['vault_secret']}' has no username")
+            cid = cli.upsert_machine_credential(f"MI - {name}", _set("awx_organization", "Northwind"), inputs,
+                                                f"Pushed by the MI platform from its vault ({c['vault_secret']})")
+        db.q("UPDATE mi_rem_credential SET awx_id=%s, synced_at=now(), sync_error=NULL WHERE name=%s RETURNING 1", (cid, name))
+        from mi import runtime
+        runtime.audit(by, "remediation", f"credential {name}", f"synced to AWX (id {cid})")
+        return {"ok": True, "awx_id": cid}
+    except Exception as exc:
+        db.q("UPDATE mi_rem_credential SET sync_error=%s WHERE name=%s RETURNING 1", (str(exc)[:300], name))
+        return {"ok": False, "error": str(exc)[:300]}
+
+
+def _credential_id(name: str) -> int | None:
+    if not name:
+        return None
+    c = db.q1("SELECT * FROM mi_rem_credential WHERE name=%s", (name,))
+    if not c:
+        raise ValueError(f"credential '{name}' is not defined in Admin → Remediation")
+    if not c["awx_id"]:
+        r = sync_credential(name, "system")
+        if not r["ok"]:
+            raise ValueError(f"credential '{name}' could not be synced to AWX: {r['error']}")
+        return r["awx_id"]
+    return int(c["awx_id"])
+
+
+# ------------------------------------------------------------------ plan: the four checks + dry run
+def _impact(number: str) -> set[str]:
+    from mi.agents import context
+    c = context.get(number) or {}
+    out = set(c.get("impacted_cis") or [])
+    if (c.get("incident") or {}).get("ci"):
+        out.add(c["incident"]["ci"])
+    row = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,)) or {}
+    for k in ("ci", "cmdb_ci"):
+        if row.get(k):
+            out.add(row[k])
+    return {x for x in out if x}
+
+
+def _vars(a: dict, step: dict, number: str) -> dict:
+    allowed = set(a.get("allowed_vars") or [])
+    params = {k: v for k, v in (step.get("params") or {}).items() if k in allowed}
+    return {**(a.get("extra_vars") or {}), **params, "mi_incident": number, "mi_step": step.get("id", ""),
+            "mi_action": step.get("action", "")}
+
+
+def evaluate(number: str, step: dict, cli=None) -> dict:
+    """The four checks, without running anything."""
+    from mi.clients.awx import Awx, AwxError, mode
+    a = action(step.get("action", ""))
+    if not a or not a["enabled"] or mode() == "off":
+        return {"mapped": False}
+    out: dict = {"mapped": True, "action": a["action"], "template": a["template"], "checks": [], "hosts": [],
+                 "targets": [], "ok": False, "run_once": a["run_once"], "group": a["target_group"]}
+    try:
+        cli = cli or _awx()
+        t = cli.template(a["template"])
+    except (AwxError, Exception) as exc:
+        out["checks"].append({"name": "Job template", "ok": False, "detail": f"AWX: {exc}"[:240]})
+        out["reason"] = "AWX is not reachable or refused the request"
+        return out
+    if not t:
+        out["checks"].append({"name": "Job template", "ok": False, "detail": f"'{a['template']}' not found in AWX"})
+        out["reason"] = "the mapped job template does not exist"
+        return out
+    missing = Awx.template_check(t)
+    crit = [m for m in missing if m in ("Limit", "Variables")]
+    out["template_id"] = int(t["id"])
+    out["checks"].append({"name": "Job template", "ok": not crit,
+                          "detail": f"{t['name']} (id {t['id']}, playbook {t.get('playbook', '?')})" +
+                                    (f"; doesn't prompt for: {', '.join(missing)}" if missing else "")})
+    g = group(a["target_group"])
+    if not g or not g["enabled"]:
+        out["checks"].append({"name": "Target group", "ok": False, "detail": f"group '{a['target_group']}' missing or disabled"})
+        out["reason"] = "target group missing or disabled"
+        return out
+    allow_real = bool(g["allow_real"]) and bool(_set("rem_allow_real", False))
+    impact = _impact(number)
+    inv_name = _set("awx_inventory", "MI Lab")
+    inv = cli.inventory(inv_name)
+    in_awx = {h["name"] for h in cli.hosts(inv["id"])} if inv else set()
+    rows = {r["name"]: r for r in db.q("SELECT * FROM mi_rem_host WHERE name = ANY(%s)", (list(g["hosts"]),))}
+    for name in g["hosts"]:
+        h = rows.get(name)
+        why = []
+        if not h:
+            why.append("not in Admin → Hosts")
+        else:
+            if h["env"] == "real" and not allow_real:
+                why.append("marked Real; Real hosts are not allowed" +
+                           (" in this group" if _set("rem_allow_real", False) else " (master switch off)"))
+            if not ({name, h["ci"]} & impact):
+                why.append(f"not in the MI's CMDB impact (CI {h['ci'] or name})")
+        if name not in in_awx:
+            why.append(f"not in AWX inventory '{inv_name}'")
+        out["hosts"].append({"host": name, "env": (h or {}).get("env", "?"), "os": (h or {}).get("os", "?"),
+                             "ci": (h or {}).get("ci", ""), "ok": not why, "why": why})
+    targets = [x["host"] for x in out["hosts"] if x["ok"]]
+    if a["run_once"]:
+        targets = targets[:1]
+    n = len(g["hosts"])
+    out["checks"] += [
+        {"name": "CMDB impact", "ok": any(not any("CMDB" in w for w in x["why"]) for x in out["hosts"]),
+         "detail": f"{sum(1 for x in out['hosts'] if not any('CMDB' in w for w in x['why']))} of {n} host(s) in the MI's impact"},
+        {"name": "Target group", "ok": n > 0, "detail": f"'{g['name']}': {n} host(s); Real hosts {'allowed' if allow_real else 'not allowed'}"},
+        {"name": "AWX inventory", "ok": bool(inv) and any(x["host"] in in_awx for x in out["hosts"]),
+         "detail": f"'{inv_name}': " + (f"{sum(1 for x in out['hosts'] if x['host'] in in_awx)} of {n} present" if inv else "not found")},
+    ]
+    out["targets"] = targets
+    out["extra_vars"] = _vars(a, step, number)
+    out["max_batch"] = int(g["max_batch"])
+    out["ok"] = bool(targets) and all(c["ok"] for c in out["checks"] if c["name"] == "Job template")
+    if not targets:
+        out["reason"] = "no host passed all four checks"
+    return out
+
+
+def _batches(targets: list[str], max_batch: int) -> list[list[str]]:
+    size = max(1, min(int(_set("rem_batch_size", 5)), max_batch))
+    rest = list(targets)
+    out = []
+    if _set("rem_canary", True) and len(rest) > 1:
+        out.append([rest.pop(0)])
+    while rest:
+        out.append(rest[:size])
+        rest = rest[size:]
+    return out
+
+
+def plan(number: str, step: dict) -> dict:
+    """Checks + dry run, shown to the approver."""
+    from mi.clients.awx import AwxError
+    p = evaluate(number, step)
+    if not p.get("mapped"):
+        return p
+    a = action(step["action"]) or {}
+    p["batches"] = _batches(p.get("targets", []), p.get("max_batch", 5)) if p.get("targets") else []
+    if p["ok"] and _set("rem_check_mode", True) and a.get("check_mode"):
+        try:
+            res = _run_job(number, step, None, "check", p["template_id"], p["targets"], p["extra_vars"],
+                           _credential_id(a.get("credential", "")), "check")
+            p["dry_run"] = res
+            if res["status"] != "successful":
+                p["ok"] = False
+                bad = [h for h, s in res["hosts"].items() if s.get("failed") or s.get("unreachable")]
+                p["reason"] = f"dry run {res['status']}" + (f" on {', '.join(bad)}" if bad else "")
+        except (AwxError, ValueError) as exc:
+            p["ok"] = False
+            p["reason"] = f"dry run could not start: {exc}"[:300]
+    elif p["ok"]:
+        p["dry_run"] = {"skipped": "check mode is off for this action" if _set("rem_check_mode", True) else "check mode is off"}
+    events.emit(number, AGENT, "awx_plan",
+                (f"AWX plan for {step.get('id')} {step.get('name', '')}: '{p['template']}' on {', '.join(p['targets'])}"
+                 + (f"; dry run {p['dry_run'].get('status')}" if p.get("dry_run", {}).get("status") else "")
+                 if p["ok"] else f"AWX step {step.get('id')} blocked: {p.get('reason')}"),
+                payload={"plan": {k: p[k] for k in ("targets", "checks", "hosts") if k in p}})
+    return p
+
+
+# ------------------------------------------------------------------ running jobs
+def _summ(e: dict) -> str | None:
+    """A short line for a job event, or None for noise."""
+    ev, d = e.get("event", ""), e.get("event_data") or {}
+    host = e.get("host_name") or d.get("host") or ""
+    task = d.get("task") or e.get("task") or ""
+    if ev == "playbook_on_task_start":
+        return f"TASK [{task}]"
+    if ev in ("runner_on_ok", "runner_on_failed", "runner_on_unreachable", "runner_on_skipped"):
+        state = {"runner_on_ok": "changed" if e.get("changed") or (d.get("res") or {}).get("changed") else "ok",
+                 "runner_on_failed": "FAILED", "runner_on_unreachable": "UNREACHABLE",
+                 "runner_on_skipped": "skipping"}[ev]
+        msg = ((d.get("res") or {}).get("msg") or (d.get("res") or {}).get("stdout") or "")
+        return f"{state}: [{host}]" + (f" {str(msg)[:160]}" if msg and state != "ok" else "")
+    if ev == "playbook_on_stats":
+        return "PLAY RECAP"
+    return None
+
+
+def _run_job(number: str | None, step: dict, approval_id: str | None, phase: str, template_id: int,
+             hosts_: list[str], extra_vars: dict, cred: int | None, job_type: str = "run",
+             heartbeat: Callable | None = None, template_name: str = "") -> dict:
+    cli = _awx()
+    run = db.q1("INSERT INTO mi_rem_run (incident, step_id, action, approval_id, phase, template, job_type, hosts, status) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'launching') RETURNING id",
+                (number, step.get("id"), step.get("action"), approval_id, phase, template_name or str(template_id),
+                 job_type, json.dumps(hosts_)))
+    rid = run["id"]
+    lines: list[str] = []
+    try:
+        j = cli.launch(template_id, ",".join(hosts_), extra_vars, job_type, [cred] if cred else None)
+        job_id = int(j.get("job") or j.get("id"))
+        db.q("UPDATE mi_rem_run SET job_id=%s, status='running' WHERE id=%s RETURNING 1", (job_id, rid))
+
+        def on_event(e: dict) -> None:
+            s = _summ(e)
+            if s:
+                lines.append(s)
+                if len(lines) % 5 == 0:
+                    db.q("UPDATE mi_rem_run SET summary=%s WHERE id=%s RETURNING 1", (json.dumps({"log": lines[-200:]}), rid))
+
+        timeout = int(_set("awx_job_timeout_min", 15)) * 60
+        done = cli.wait(job_id, timeout, on_event, heartbeat)
+        per = {}
+        for s in cli.host_summaries(job_id):
+            per[s.get("host_name") or (s.get("summary_fields") or {}).get("host", {}).get("name", "?")] = {
+                "ok": s.get("ok", 0), "changed": s.get("changed", 0), "failed": bool(s.get("failed")) or s.get("failures", 0) > 0,
+                "unreachable": s.get("dark", 0) > 0, "skipped": s.get("skipped", 0)}
+        res = {"job_id": job_id, "status": done.get("status"), "hosts": per, "elapsed": done.get("elapsed"),
+               "url": f"{str(_set('awx_url', '')).rstrip('/')}/#/jobs/playbook/{job_id}/output", "log": lines[-40:],
+               "explanation": done.get("job_explanation") or done.get("result_traceback", "")[:300]}
+        db.q("UPDATE mi_rem_run SET status=%s, ended_at=now(), summary=%s WHERE id=%s RETURNING 1",
+             (res["status"], json.dumps({**res, "log": lines[-200:]}), rid))
+        return res
+    except Exception as exc:
+        db.q("UPDATE mi_rem_run SET status='error', ended_at=now(), summary=%s WHERE id=%s RETURNING 1",
+             (json.dumps({"error": str(exc)[:400], "log": lines[-200:]}), rid))
+        raise
+
+
+def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callable | None = None) -> dict:
+    """Run an approved AWX step: canary, batches, verify each, roll back on failure."""
+    p = step.get("awx") or {}
+    a = action(step["action"])
+    if not a:
+        raise ValueError(f"action {step['action']} is no longer mapped to AWX")
+    fresh = evaluate(number, step)
+    if not fresh.get("ok"):
+        raise ValueError(f"checks no longer pass: {fresh.get('reason')}")
+    approved = p.get("targets") or []
+    targets = [h for h in approved if h in fresh["targets"]]         # the approved list is a ceiling
+    dropped = [h for h in approved if h not in targets]
+    if dropped:
+        events.emit(number, AGENT, "awx_drift", f"Left out since approval (no longer pass the checks): {', '.join(dropped)}")
+    if not targets:
+        raise ValueError("no approved host still passes the checks")
+    cred = _credential_id(a["credential"])
+    xv = fresh["extra_vars"]
+    cli = _awx()
+    vt = cli.template(a["verify_template"]) if a["verify_template"] else None
+    rt = cli.template(a["rollback_template"]) if a["rollback_template"] else None
+    batches = _batches(targets, fresh.get("max_batch", 5))
+    done: list[str] = []
+    jobs = []
+    for i, b in enumerate(batches, 1):
+        phase = "canary" if i == 1 and len(batches) > 1 and len(b) == 1 and _set("rem_canary", True) else "batch"
+        label = f"{'canary ' if phase == 'canary' else ''}batch {i}/{len(batches)} ({', '.join(b)})"
+        res = _run_job(number, step, approval_id, phase, fresh["template_id"], b, xv, cred, "run", heartbeat, a["template"])
+        jobs.append(res)
+        ok = res["status"] == "successful"
+        bad = [f"{h} {'unreachable' if s.get('unreachable') else 'failed'}" for h, s in res["hosts"].items()
+               if s.get("failed") or s.get("unreachable")]
+        why = "" if ok else f"job {res['job_id']} {res['status']}" + (f" ({', '.join(bad)})" if bad else "") + (
+            f": {res['explanation']}" if res.get("explanation") else "")
+        if ok and vt:
+            v = _run_job(number, step, approval_id, "verify", int(vt["id"]), b, xv, cred, "run", heartbeat, a["verify_template"])
+            jobs.append(v)
+            if v["status"] != "successful":
+                ok, why = False, f"verification job {v['job_id']} {v['status']}"
+        events.emit(number, AGENT, "awx_batch" if ok else "awx_failed",
+                    f"AWX {label}: " + ("done" + (" and verified" if vt else "") if ok else f"FAILED — {why}"),
+                    evidence=[f"awx:job:{res['job_id']}"], payload={"job": res})
+        if not ok:
+            rolled = None
+            if rt and _set("rem_stop_on_failure", True):
+                rb = _run_job(number, step, approval_id, "rollback", int(rt["id"]), b, xv, cred, "run", heartbeat,
+                              a["rollback_template"])
+                jobs.append(rb)
+                rolled = rb["status"]
+                events.emit(number, AGENT, "awx_rollback", f"AWX rollback '{a['rollback_template']}' on {', '.join(b)}: {rolled}",
+                            evidence=[f"awx:job:{rb['job_id']}"])
+            if _set("rem_stop_on_failure", True):
+                return {"ok": False, "hosts_done": done, "failed_batch": b, "reason": why, "rollback": rolled,
+                        "jobs": [{k: j[k] for k in ("job_id", "status")} for j in jobs]}
+        else:
+            done += b
+    return {"ok": True, "hosts_done": done, "jobs": [{k: j[k] for k in ("job_id", "status")} for j in jobs]}
+
+
+def runs(number: str) -> list[dict]:
+    return [_iso(r) for r in db.q("SELECT * FROM mi_rem_run WHERE incident=%s ORDER BY id", (number,))]
+
+
+# ------------------------------------------------------------------ lab health (read-only tool for verification)
+def lab_health(ci: str = "lab-orders-api") -> dict:
+    import httpx
+    names = {ci}
+    try:                                          # the hosts the application runs on, from the CMDB
+        from mi.clients.servicenow import ServiceNow
+        names |= {r.get("child") for r in ServiceNow().query("cmdb_rel_ci", f"parent={ci}", limit=50) if r.get("child")}
+    except Exception:
+        pass
+    rows = db.q("SELECT name, health_url FROM mi_rem_host WHERE (ci = ANY(%s) OR name = ANY(%s)) AND health_url<>'' "
+                "ORDER BY name", (list(names), list(names)))
+    out = {}
+    for r in rows:
+        try:
+            out[r["name"]] = httpx.get(r["health_url"], timeout=3).status_code == 200
+        except Exception:
+            out[r["name"]] = False
+    return {"ci": ci, "hosts": out, "total": len(out), "healthy_hosts": sum(out.values()),
+            "unhealthy_hosts": sum(1 for v in out.values() if not v)}
+
+
+# ------------------------------------------------------------------ demo defaults (emulator)
+DEFAULT_GROUPS = [
+    {"name": "SAP application servers", "description": "Where SAP Basis automation runs (sapcontrol / RFC)",
+     "hosts": ["vm-sap-app-01"], "allow_real": False, "max_batch": 1},
+    {"name": "Lab Linux", "description": "Lab Linux hosts running the Orders API (real containers or emulated)",
+     "hosts": ["lab-linux-1", "lab-linux-2"], "allow_real": False, "max_batch": 2},
+    {"name": "Lab Windows", "description": "Lab Windows hosts (WinRM)", "hosts": ["win-app-01"], "allow_real": False,
+     "max_batch": 1},
+]
+DEFAULT_CREDENTIALS = [
+    {"name": "lab-linux-ssh", "os": "linux", "source": "platform", "vault_secret": "lab-linux-ssh", "become": True},
+    {"name": "lab-windows-winrm", "os": "windows", "source": "platform", "vault_secret": "lab-windows-winrm", "become": False},
+]
+DEFAULT_ACTIONS = [
+    {"action": "sap.job.cancel", "label": "Cancel SAP background job", "template": "SAP - Cancel background job",
+     "target_group": "SAP application servers", "credential": "lab-linux-ssh", "run_once": True,
+     "allowed_vars": ["jobname", "jobcount"]},
+    {"action": "sap.wp.restart_dialog", "label": "Restart SAP dialog work processes",
+     "template": "SAP - Restart dialog work processes", "target_group": "SAP application servers",
+     "credential": "lab-linux-ssh", "run_once": True},
+    {"action": "sap.job.reschedule", "label": "Reschedule SAP background job", "template": "SAP - Reschedule background job",
+     "target_group": "SAP application servers", "credential": "lab-linux-ssh", "run_once": True,
+     "allowed_vars": ["jobname", "start", "parallel_tasks", "package_size"]},
+    {"action": "linux.service.restart", "label": "Restart a Linux service", "template": "Linux - Restart service",
+     "verify_template": "Linux - Check service", "rollback_template": "Linux - Start service",
+     "target_group": "Lab Linux", "credential": "lab-linux-ssh", "allowed_vars": ["service"],
+     "extra_vars": {"service": "orders-api"}},
+    {"action": "windows.service.restart", "label": "Restart a Windows service", "template": "Windows - Restart service",
+     "verify_template": "Windows - Check service", "target_group": "Lab Windows", "credential": "lab-windows-winrm",
+     "allowed_vars": ["service"], "extra_vars": {"service": "W3SVC"}},
+]
+
+
+def ensure_defaults(by: str = "seed") -> dict:
+    """Demo set-up for the AWX emulator: lab secrets in the vault, credentials, groups, mappings, hosts from AWX.
+    Only fills what is empty: an admin's own configuration is never overwritten."""
+    from mi import vault
+    from mi.clients.awx import mode
+    done: dict = {}
+    if vault.provider() == "local":
+        if not db.q1("SELECT 1 AS x FROM mi_vault_secret WHERE name='lab-linux-ssh'"):
+            priv, pub = vault.generate_ssh_key("mi-platform-lab")
+            vault.write("lab-linux-ssh", {"username": "mi-automation", "ssh_key": priv}, by)
+            done["lab-linux-ssh"] = "generated"
+        if not db.q1("SELECT 1 AS x FROM mi_vault_secret WHERE name='lab-windows-winrm'"):
+            import secrets as _s
+            vault.write("lab-windows-winrm", {"username": "NORTHWIND\\svc-mi-lab", "password": _s.token_urlsafe(18)}, by)
+            done["lab-windows-winrm"] = "generated"
+        _publish_lab_key()
+    if mode() != "emulator":
+        return done
+    if not db.q1("SELECT 1 AS x FROM mi_rem_group LIMIT 1"):
+        for g in DEFAULT_GROUPS:
+            save_group(g, by)
+        done["groups"] = len(DEFAULT_GROUPS)
+    if not db.q1("SELECT 1 AS x FROM mi_rem_credential LIMIT 1"):
+        for c in DEFAULT_CREDENTIALS:
+            save_credential(c, by)
+        done["credentials"] = len(DEFAULT_CREDENTIALS)
+    if not db.q1("SELECT 1 AS x FROM mi_rem_action LIMIT 1"):
+        for a in DEFAULT_ACTIONS:
+            save_action(a, by)
+        done["actions"] = len(DEFAULT_ACTIONS)
+    try:
+        done["hosts"] = sync_hosts(by)
+        for c in DEFAULT_CREDENTIALS:
+            sync_credential(c["name"], by)
+    except Exception as exc:
+        done["awx"] = f"not reachable yet: {exc}"[:200]
+    return done
+
+
+def _publish_lab_key() -> None:
+    """Lab containers (docker compose) read the lab public key from a shared volume to authorise the platform."""
+    import os
+    d = os.environ.get("LAB_KEYS_DIR")
+    if not d:
+        return
+    try:
+        from mi import vault
+        pub = vault.describe("lab-linux-ssh", vault.read("lab-linux-ssh")).get("public_key", "")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "authorized_keys"), "w") as f:
+            f.write(pub + " mi-platform-lab\n")
+    except Exception as exc:
+        log.warning("could not publish the lab key: %s", exc)
+
+
+def test_awx() -> dict:
+    """Admin → AWX → Test: reach, token, inventory, templates."""
+    from mi.clients.awx import AwxError
+    t0 = time.time()
+    try:
+        cli = _awx()
+        ping = cli.ping()
+        me = cli.me()
+        inv_name = _set("awx_inventory", "MI Lab")
+        inv = cli.inventory(inv_name)
+        n_hosts = len(cli.hosts(inv["id"])) if inv else 0
+        tpls = cli.job_templates()
+        mapped = [a["template"] for a in actions_map()]
+        missing = [m for m in mapped if m not in {t["name"] for t in tpls}]
+        return {"ok": bool(inv) and not missing, "version": ping.get("version"), "user": me.get("username"),
+                "inventory": inv_name, "inventory_found": bool(inv), "hosts": n_hosts, "templates": len(tpls),
+                "missing_templates": missing, "latency_ms": int((time.time() - t0) * 1000),
+                "message": (f"AWX {ping.get('version', '')} as {me.get('username')}: inventory '{inv_name}' "
+                            + (f"with {n_hosts} host(s)" if inv else "NOT FOUND") + f", {len(tpls)} template(s)"
+                            + (f"; mapped but missing: {', '.join(missing)}" if missing else ""))}
+    except (AwxError, Exception) as exc:
+        return {"ok": False, "message": str(exc)[:300]}

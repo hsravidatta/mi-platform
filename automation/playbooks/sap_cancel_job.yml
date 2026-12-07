@@ -1,0 +1,29 @@
+---
+# Cancel an SAP background job (SM37) from the SAP application server.
+# Real estates: sapcontrol / XBP (BAPI_XBP_JOB_ABORT) via an RFC-enabled technical user; here the Basis REST
+# endpoint of the system is called from the app server so the job is stopped where it runs.
+- name: Cancel SAP background job {{ jobname | default('ZBILL_MONTHEND') }}
+  hosts: all
+  gather_facts: false
+  run_once: true
+  vars:
+    jobname: ZBILL_MONTHEND
+    sap_basis_url: "http://127.0.0.1:8300"
+  tasks:
+    - name: Read job status (SM37)
+      ansible.builtin.uri:
+        url: "{{ sap_basis_url }}/basis/sm37/jobs?name={{ jobname }}&status=active"
+        headers: { Authorization: "Bearer {{ sap_ops_token }}" }
+        return_content: true
+      register: jobs
+      check_mode: false
+
+    - name: Cancel the active job
+      ansible.builtin.uri:
+        url: "{{ sap_basis_url }}/basis/sm37/jobs/{{ jobname }}/{{ jobcount | default(jobs.json.jobs[0].jobcount) }}/cancel"
+        method: POST
+        headers: { Authorization: "Bearer {{ sap_ops_token }}" }
+        body_format: json
+        body: { approval_id: "{{ mi_step | default('') }}" }
+      when: jobs.json.jobs | length > 0
+      changed_when: true

@@ -205,6 +205,15 @@ OpsRampPollWorkflow (Temporal, every 15 s, watermark = last alert updatedTime)
 
 ---
 
+### 3.x AWX / Ansible Automation Platform (remediation)
+Controller REST API v2 (`/api/v2`, or `/api/controller/v2` behind the AAP 2.5 gateway), OAuth2 bearer token.
+Calls: `GET ping/ me/ inventories/?name= inventories/{id}/hosts/ job_templates/ credential_types/?kind=ssh
+organizations/?name= credentials/?name=`, `POST job_templates/{id}/launch/ {limit, extra_vars, job_type, credentials}`,
+`GET jobs/{id}/ jobs/{id}/job_events/?counter__gt= jobs/{id}/job_host_summaries/`, `POST jobs/{id}/cancel/`,
+`POST/PATCH credentials/` (Machine credentials pushed from the vault). Emulator: `mi/mocks/awx_app.py` (port 8900).
+Vault: HashiCorp Vault / OpenBao KV v2 (`/v1/auth/approle/login`, `/v1/<mount>/data|metadata/<prefix><name>`,
+`/v1/sys/health`) or Azure Key Vault (`/secrets/{name}?api-version=7.4`, client-credentials token). docs/16.
+
 ## 4. Event ingestion matrix (all API-based)
 | Source | Mode | API used | Temporal workflow | NATS subject |
 |---|---|---|---|---|

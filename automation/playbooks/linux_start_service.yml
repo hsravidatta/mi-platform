@@ -1,0 +1,18 @@
+---
+# Rollback for a failed restart: make sure the service is started.
+- name: Start {{ service | default('orders-api') }}
+  hosts: all
+  gather_facts: false
+  become: "{{ not (mi_lab_svc | default(false)) }}"
+  vars:
+    service: orders-api
+  tasks:
+    - name: Start {{ service }} (systemd)
+      ansible.builtin.systemd:
+        name: "{{ service }}"
+        state: started
+      when: not (mi_lab_svc | default(false))
+
+    - name: Start {{ service }} (lab service manager)
+      ansible.builtin.command: /usr/local/bin/labsvc start {{ service }}
+      when: mi_lab_svc | default(false)

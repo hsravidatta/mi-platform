@@ -7,7 +7,7 @@ x-core: &core
   image: mi-core:local
   env_file: .env
   restart: unless-stopped
-  volumes: [mistate:/app/state]                       # Admin → Database & cache writes datastore.json here
+  volumes: [mistate:/app/state, labkeys:/lab-keys]     # datastore.json (Admin → Database & cache); lab SSH public key
   environment:
     MI_SUPERVISED: "1"                                 # Admin may ask services to restart (Docker brings them back)
     PG_DSN: postgresql://mi:mi@postgres:5432/mi
@@ -27,6 +27,8 @@ x-core: &core
     ENTRA_AUTHORITY: ${ENTRA_AUTHORITY:-}
     LAB_SAP_URL: http://lab-sap:8300
     LAB_SFDC_URL: http://lab-sfdc:8400
+    AWX_URL: ${AWX_URL:-http://mock-awx:8900}           # built-in AWX emulator unless you set yours (or Admin → AWX)
+    LAB_KEYS_DIR: /lab-keys
     MI_API_URL: http://api:8000
     AGENT_ERP_URL: http://agent-erp:8501
     AGENT_NETWORK_URL: http://agent-network:8502
@@ -108,7 +110,35 @@ services:
       MAIL_EMU_HOST: mock-mail
       PG_DSN: postgresql://mi:mi@postgres:5432/mi
 
+  mock-awx:                                          # AWX controller emulator (API v2); runs real playbooks on lab-linux-*
+    build: { context: ., dockerfile: docker/awx-emulator.Dockerfile }
+    image: mi-awx-emulator:local
+    env_file: .env
+    restart: unless-stopped
+    command: ["uvicorn", "mi.mocks.awx_app:app", "--host", "0.0.0.0", "--port", "8900"]
+    ports: ["8900:8900"]
+    volumes: [mistate:/app/state]
+    environment:
+      AWX_EMU_PUBLIC_URL: http://mock-awx:8900
+      AWX_EMU_STATE: /app/state/awx-emulator.json
+      LAB_LINUX_REAL: ${LAB_LINUX_REAL:-0}              # 1 with the 'lab' profile: lab-linux-1/2 are real SSH hosts
+      LAB_SAP_URL: http://lab-sap:8300
+
   # ---------------------------------------------------------------- lab (same host)
+  lab-linux-1:                                       # real Linux hosts for remediation demos: LAB_LINUX_REAL=1 docker compose --profile lab up -d
+    build: ./docker/lab-linux
+    image: mi-lab-linux:local
+    profiles: ["lab"]
+    hostname: lab-linux-1
+    volumes: [labkeys:/lab-keys:ro]
+    restart: unless-stopped
+  lab-linux-2:
+    image: mi-lab-linux:local
+    profiles: ["lab"]
+    hostname: lab-linux-2
+    volumes: [labkeys:/lab-keys:ro]
+    restart: unless-stopped
+    depends_on: [lab-linux-1]
   lab-sap:
     <<: *core
     command: ["uvicorn", "mi.lab.sap_app:app", "--host", "0.0.0.0", "--port", "8300"]
@@ -184,4 +214,4 @@ services:
     environment: { <<: *agentenv, MI_AGENT_KEY: "${AGENT_KEY_CLOUD}", AGENT_PUBLIC_URL: "http://agent-cloud:8504" }
     ports: ["8504:8504"]
 
-volumes: { pgdata: {}, redisdata: {}, natsdata: {}, temporaldata: {}, mistate: {} }
+volumes: { pgdata: {}, redisdata: {}, natsdata: {}, temporaldata: {}, mistate: {}, labkeys: {} }

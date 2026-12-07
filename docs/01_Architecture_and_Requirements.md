@@ -629,7 +629,9 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 | FR-64 | Regulated impersonation ("act as another user"): off by default, admin-only, consent / notify / none, time-boxed, decisions off unless allowed, every action recorded with the impersonator | Should | ✅ |
 | FR-65 | Fishbone (Ishikawa) diagram in the RCA report, built from records only | Should | ✅ |
 | FR-66 | RCA written to the ServiceNow problem the MI process opened (or a new one, by setting): cause and fix notes, report attached, re-upload on demand | Must | ✅ |
-| FR-61 | Remediation through the customer's AWX (Linux SSH, Windows WinRM), keys from a vault, targets limited by CMDB + Admin target groups + AWX inventory + mapped job templates | Must | ○ designed, next |
+| FR-67 | Dry run (check mode) before approval, canary host, batches, verification and rollback for AWX steps; Real hosts only with a master switch and the target group's consent | Must | ✅ |
+| FR-68 | Lab hosts (emulated and real SSH containers) side by side with the emulation; scenario S4 on Linux hosts | Should | ✅ |
+| FR-61 | Remediation through the customer's AWX (Linux SSH, Windows WinRM), keys from a vault, targets limited by CMDB + Admin target groups + AWX inventory + mapped job templates | Must | ✅ (docs/16) |
 | FR-57 | Horizontal scale-out across hosts (Temporal cluster, Postgres HA, NATS cluster, Kubernetes) | Could | ○ (file 15 §scale-out) |
 
 ### 13.2 Non-functional requirements

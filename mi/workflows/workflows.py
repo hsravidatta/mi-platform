@@ -22,6 +22,13 @@ LONG = dict(start_to_close_timeout=timedelta(seconds=180), schedule_to_close_tim
             retry_policy=_RETRY)
 
 
+# AWX: the dry run may wait on a busy controller; a real run is never retried by Temporal (not idempotent), and a
+# lost worker is noticed through the heartbeat within 3 minutes.
+AWX_PLAN = dict(start_to_close_timeout=timedelta(minutes=20), retry_policy=RetryPolicy(maximum_attempts=2))
+AWX_RUN = dict(start_to_close_timeout=timedelta(minutes=120), heartbeat_timeout=timedelta(minutes=3),
+               retry_policy=RetryPolicy(maximum_attempts=1))
+
+
 def _scaled(business_seconds: float, speed: float) -> timedelta:
     return timedelta(seconds=max(1.0, business_seconds / max(speed, 1.0)))
 
@@ -197,30 +204,56 @@ class MajorIncidentWorkflow:
         if merged["remediation"]:
             await self._stage(number, "MITIGATING", f"runbook {merged['runbook']}")
         ran = 0
+        awx_failed = ""
         for rstep in merged["remediation"]:
             await workflow.wait_condition(lambda: not self.paused)
             aid = f"{number}-{rstep['id']}"
             approval_id = None
+            plan: dict = {}
+            blast = "SAP background processing for billing"
+            if workflow.patched("awx-remediation-v1"):
+                # mapped to an AWX job template? four checks + dry run before anyone is asked to approve
+                try:
+                    plan = await workflow.execute_activity("awx_plan", args=[number, rstep], **AWX_PLAN)
+                except ActivityError as exc:
+                    plan = {"mapped": True, "ok": False, "reason": f"the AWX checks did not complete ({exc.cause or exc})"}
+                if plan.get("mapped"):
+                    if not plan.get("ok"):
+                        await workflow.execute_activity("record_event", args=[
+                            number, "mi-commander", "step_skipped",
+                            f"{rstep['id']} {rstep['name']} not run: {plan.get('reason')}"], **SHORT)
+                        continue
+                    rstep = {**rstep, "awx": plan}
+                    blast = f"{len(plan['targets'])} host(s) via AWX: {', '.join(plan['targets'])}"
             if rstep["tier"] >= 2:
                 change = None
                 if rstep["tier"] >= 3 and conf("remediate", "tier3_emergency_change", True):
                     change = await workflow.execute_activity("create_emergency_change", args=[number, rstep], **SHORT)
                 d = await self._approve(number, speed, aid, rstep["tier"], rstep["name"],
                                         f"{merged['hypothesis']} (confidence {merged['confidence']})",
-                                        blast="SAP background processing for billing", rollback=str(rstep.get("rollback", "")),
+                                        blast=blast, rollback=str(rstep.get("rollback", "")),
                                         change=change, step=rstep)
                 if d.get("decision") != "approve":
                     await workflow.execute_activity("record_event", args=[number, "mi-commander", "step_skipped",
                                                                           f"{rstep['id']} rejected; continuing with next step"], **SHORT)
                     continue
                 approval_id = aid
-            await workflow.execute_activity("execute_step", args=[number, rstep, approval_id], **SHORT)
+            if plan.get("mapped"):
+                try:
+                    out = await workflow.execute_activity("awx_execute", args=[number, rstep, approval_id], **AWX_RUN)
+                except ActivityError as exc:          # worker lost mid-run: people check the hosts, nothing is re-run
+                    out = {"ok": False, "reason": f"the AWX run was interrupted ({exc.cause or exc}); check the AWX job"}
+                if not out.get("ok"):
+                    awx_failed = f"{rstep['id']} {rstep['name']}: {out.get('reason')}"
+                    break
+            else:
+                await workflow.execute_activity("execute_step", args=[number, rstep, approval_id], **SHORT)
             ran += 1
             await workflow.sleep(timedelta(seconds=3))
         verified = True
         fixed_by_agents = bool(merged["remediation"])
         if merged["remediation"] and merged["runbook"] and workflow.patched("verify-fail-manual-v1"):
-            if ran:
+            if ran and not awx_failed:
                 verified = False
                 for _ in range(20):
                     v = await workflow.execute_activity("verify", args=[number, merged["runbook"]], **SHORT)
@@ -228,11 +261,12 @@ class MajorIncidentWorkflow:
                         verified = True
                         break
                     await workflow.sleep(timedelta(seconds=6))
-            if not ran or not verified:          # nothing ran, or it didn't restore service: people take over
+            if not ran or not verified or awx_failed:   # nothing ran, or it didn't restore service: people take over
                 fixed_by_agents = False
                 await workflow.execute_activity("record_event", args=[
                     number, "mi-commander", "remediation_failed",
-                    ("Every remediation step was rejected" if not ran else
+                    (f"AWX remediation stopped at {awx_failed}" if awx_failed else
+                     "No remediation step ran (rejected, or blocked by the AWX checks)" if not ran else
                      "The runbook ran but recovery could not be verified") +
                     ": engineers lead the fix in the war room."], **SHORT)
 

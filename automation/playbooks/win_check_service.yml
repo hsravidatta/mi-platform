@@ -1,0 +1,17 @@
+---
+- name: Check {{ service | default('W3SVC') }}
+  hosts: all
+  gather_facts: false
+  vars:
+    service: W3SVC
+  tasks:
+    - name: Read service state
+      ansible.windows.win_service_info:
+        name: "{{ service }}"
+      register: info
+      check_mode: false
+
+    - name: Service is running
+      ansible.builtin.assert:
+        that: info.services | length > 0 and info.services[0].state == 'started'
+        fail_msg: "{{ service }} is not running"

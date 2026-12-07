@@ -89,6 +89,15 @@ def reset() -> None:
         httpx.post(settings.graph_url.rstrip("/").removesuffix("/v1.0") + "/lab/reset", timeout=5)
     except Exception:
         pass
+    try:                                          # AWX emulator: lab services back to running; run history cleared
+        from mi import runtime
+        from mi.clients.awx import mode
+        db.q("TRUNCATE mi_rem_run")
+        if mode() == "emulator":
+            import httpx
+            httpx.post(str(runtime.get("awx_url") or "http://localhost:8900").rstrip("/") + "/_lab/reset", timeout=5)
+    except Exception:
+        pass
     from mi import history
     history.seed_history()
     import redis

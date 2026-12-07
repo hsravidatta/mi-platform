@@ -46,6 +46,13 @@ def _interpret(action: str, out: Any) -> tuple[bool, str]:
         res = out["d"]["results"]
         return bool(res), (f"CPI: {out['d']['__count']} failed messages; latest: {res[0].get('_error') or res[0].get('CustomStatus')}"
                            if res else "CPI: no failed messages")
+    if action == "lab.linux.health":
+        bad = [h for h, ok in (out.get("hosts") or {}).items() if not ok]
+        return bool(bad), (f"{len(bad)}/{out.get('total', 0)} host(s) failing their health check: {', '.join(bad)}"
+                           if bad else f"all {out.get('total', 0)} host(s) healthy")
+    if action == "opsramp.alerts":
+        return bool(out.get("count")), f"{out.get('count', 0)} matching alert(s)" + (
+            f": {out['alerts'][0]['subject']}" if out.get("alerts") else "")
     return False, str(out)[:160]
 
 

@@ -1,0 +1,15 @@
+---
+# Restart stuck dialog work processes (SM50). Real estates: sapcontrol -function RestartService / dpmon.
+- name: Restart SAP dialog work processes
+  hosts: all
+  gather_facts: false
+  run_once: true
+  vars:
+    sap_basis_url: "http://127.0.0.1:8300"
+  tasks:
+    - name: Restart dialog WPs
+      ansible.builtin.uri:
+        url: "{{ sap_basis_url }}/basis/sm50/restart-dialog"
+        method: POST
+        headers: { Authorization: "Bearer {{ sap_ops_token }}" }
+      changed_when: true

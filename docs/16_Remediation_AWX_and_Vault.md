@@ -1,0 +1,106 @@
+# 16. Remediation through AWX, with secrets from a vault
+
+Runbook steps that touch servers run as **AWX / Ansible Automation Platform job templates** on the customer's
+controller. The platform never opens SSH or WinRM itself: AWX reaches the hosts directly (Linux over SSH, Windows
+over WinRM) with a machine credential whose key or password comes from a **vault**. What the platform adds is the
+control around each run: which hosts, checked how, approved by whom, in what order, verified, rolled back.
+
+## 1. The path of one step
+
+```
+runbook step (action linux.service.restart)
+  │  mapped in Admin → Remediation → Action mapping?  no → built-in executor (lab and SaaS API actions), as before
+  ▼  yes
+four checks on every host of the mapped target group            awx_plan activity, before anyone is asked
+  1 CMDB impact     host (or its CI) in the MI's impact (context pack, two hops)
+  2 Target group    in the group; a host marked Real also needs the group's "allow Real" AND the master switch
+  3 AWX inventory   present in the one inventory the platform may use
+  4 Job template    exists, and prompts for Limit + Variables (+ Job type, Credentials)
+  → hosts that fail are left out, with the reason; none left → the step is not run (people take over)
+dry run: AWX runs the template in check mode on the targets      shown on the approval card
+approval (Tier 2/3, as before; Tier 3 also raises the emergency change)
+run                                                              awx_execute activity, never retried by Temporal
+  re-check: the approved host list is a ceiling (hosts can drop out, never be added)
+  canary host → verify template → batch 2 → verify → …           batch size: Guard rails, capped by the group
+  failed job or failed verification → rollback template on that batch → stop → people take over
+runbook verification (as before), Monitoring, resolve
+```
+
+Every step is in the MI's timeline (`awx_plan`, `awx_batch`, `awx_failed`, `awx_rollback`, `awx_drift`) and in
+`mi_rem_run` (phase, AWX job id, hosts, status, the job's condensed output). AWX keeps its own job history; the
+platform's jobs carry `mi_incident`, `mi_step` and `mi_action` in their extra variables.
+
+## 2. Admin → Remediation
+
+| Page | What |
+|---|---|
+| **AWX** | mode (`emulator`, `live`, `off`), URL, API path (`/api/v2`, or `/api/controller/v2` through the AAP 2.5 gateway), OAuth2 token (or the name of a vault secret holding it), inventory, organization, job timeout. **Test AWX**, the job templates with their missing launch prompts, **Sync hosts** |
+| **Vault & credentials** | provider: `local` (encrypted in the platform's database), `hashicorp` (HashiCorp Vault or OpenBao, KV v2, token or AppRole, namespace, mount, prefix), `azure` (Azure Key Vault, app registration). Secrets are **write-only**: set, replace, delete, generate an SSH key pair; the list shows names, kinds, user names and SSH public keys with fingerprints, never values. **Machine credentials**: *pushed from vault* (the platform creates/updates the AWX Machine credential `MI - <name>`; AWX stores it encrypted) or *kept in AWX* (an existing AWX credential, e.g. one using AWX's own HashiCorp Vault / Azure Key Vault lookup plugin: no key passes through the platform) |
+| **Hosts & target groups** | every host the platform may ever touch: OS, **Lab or Real**, CMDB CI, address, health URL, present in AWX. Synced hosts arrive as **Real** unless AWX marks them `mi_env: lab`; AWX owns address, CI and health URL until an admin edits the host. Target groups: hosts, allow Real, max batch, enabled |
+| **Action mapping** | runbook action → job template, verify template, rollback template, target group, credential, dry run on/off, run once (application-level actions such as an SAP job), **allowed variables** (the only step parameters passed to AWX), fixed variables. **Preview** shows which hosts an action would touch for a given MI (no job runs) |
+| **Guard rails** | dry run before approval, canary first, batch size, stop and roll back on the first failure, **allow Real hosts** (master switch, off by default) |
+
+Vault and remediation settings cannot be changed while impersonating. Every change is in the audit log.
+
+### Least privilege
+- **AWX token**: a dedicated user with *Execute* on the mapped templates and *Read* on the inventory; nothing else.
+- **Templates**: *Prompt on launch* for Limit, Variables, Job type, Credentials. A launch where AWX ignores the limit is
+  cancelled at once.
+- **Vault (HashiCorp/OpenBao)**: AppRole with a policy on `<mount>/data/<prefix>*` (read; create/update only if
+  secrets are saved from the Cockpit) and `<mount>/metadata/<prefix>*` (list).
+- **Azure Key Vault**: *Key Vault Secrets User* (read) or *Secrets Officer* (to save from the Cockpit); the platform
+  lists only secrets tagged `owner=mi-platform`.
+
+## 3. Lab and real hosts side by side
+
+The AWX emulator (`mock-awx`, port 8900) speaks the AWX API v2 subset the platform uses, with the inventory **MI Lab**:
+
+| Host | | How it runs |
+|---|---|---|
+| `vm-sap-app-01` | Lab, Linux | emulated: the SAP playbooks call the SAP lab (S3's cancel / restart WPs / reschedule) |
+| `lab-linux-1`, `lab-linux-2` | Lab, Linux | emulated, **or real** containers with sshd and the `orders-api` service (`LAB_LINUX_REAL=1`) |
+| `win-app-01` | Lab, Windows | emulated (WinRM playbooks are real and run against a real Windows host in AWX) |
+| `mail-gw-01` | Real | shows the guard: never touched while Real hosts are not allowed |
+
+Real lab hosts with docker compose:
+
+```bash
+LAB_LINUX_REAL=1 docker compose --profile lab up -d --build
+```
+
+The API writes the public key of the vault secret `lab-linux-ssh` (generated at first start) to the shared volume
+`/lab-keys`; the containers authorise it for the user `mi-automation`. The emulator then runs the real playbooks from
+`automation/playbooks/` with ansible-runner over SSH. Your own Linux VM joins the same way: copy the public key from
+Admin → Vault into `authorized_keys`, add the host as **Lab** with its CI in Hosts, in the AWX inventory and in a
+target group. With your real AWX, point Admin → AWX at it and add the playbooks as a project (job templates as in
+the emulator, all with prompts on launch).
+
+## 4. Scenario S4: Orders API down on the Linux hosts
+
+1. The fault is injected **through AWX** (*Linux - Stop service* on `lab-linux-1`), so it is real on real hosts.
+2. Monitoring raises *OrdersApiDown*; a P1 opens in ServiceNow on `lab-orders-api` (runs on `lab-linux-1/2`).
+3. RB-LAB-001 matches (health URLs + alert), proposes R1 *Restart orders-api* (`linux.service.restart`).
+4. The approval card shows **What AWX will do**: the four checks, both hosts as targets, dry run *would change*,
+   order *canary lab-linux-1 → batch 2 lab-linux-2*.
+5. After approval: canary restarted and verified (*Linux - Check service*: service running and health 200), then
+   lab-linux-2; the runbook check (every host healthy) passes; Monitoring; resolve; RCA.
+
+Failure demo: `POST :8900/_lab/fail-next {"host":"lab-linux-2"}` after the dry run makes batch 2 unreachable: the
+rollback template runs on lab-linux-2, the step stops and the MI waits for people (Mark resolved).
+
+## 5. Files
+`mi/vault.py` (providers), `mi/clients/awx.py` (client), `mi/remediation.py` (checks, plan, run, sync, defaults),
+`mi/mocks/awx_app.py` (emulator), `mi/api/remediation_api.py` (Admin API), `automation/playbooks/*.yml`,
+`docker/lab-linux/` (lab host image), `knowledge/runbooks/RB-LAB-001-…`, workflow patch `awx-remediation-v1`.
+
+## 6. API
+| Method | Path | |
+|---|---|---|
+| GET | `/api/admin/remediation` | hosts, groups, mappings, credentials, modes |
+| POST | `/api/admin/remediation/awx/test` · `/awx/sync-hosts` · `/defaults` | test; sync inventory; load lab defaults |
+| GET | `/api/admin/remediation/awx/templates` | templates with missing prompts |
+| PUT/DELETE | `/api/admin/remediation/{hosts,groups,credentials,actions}[/{key}]` | edit |
+| POST | `/api/admin/remediation/credentials/{name}/sync` | push to / link in AWX |
+| POST | `/api/admin/remediation/actions/{key}/preview` | `{incident}` → the four checks, no job |
+| GET/PUT/DELETE | `/api/admin/vault[/{name}]`, POST `/api/admin/vault/{name}/generate-ssh`, POST `/api/admin/vault/test` | secrets (write-only) |
+| GET | `/api/mi/{number}/awx-runs` | the MI's AWX jobs |

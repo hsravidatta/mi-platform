@@ -1,0 +1,31 @@
+#!/bin/sh
+# labsvc: a minimal service manager for the lab containers (no systemd).
+#   labsvc start|stop|restart|status orders-api
+# The service binds to the address the SSH session came in on (so two lab hosts can share one machine in tests),
+# or to 0.0.0.0 when started outside SSH.
+set -e
+[ -f /etc/labsvc.conf ] && . /etc/labsvc.conf
+cmd="$1"; svc="${2:-orders-api}"
+[ "$svc" = "orders-api" ] || { echo "unknown service $svc" >&2; exit 2; }
+bind="${LABSVC_BIND:-$(echo "${SSH_CONNECTION:-}" | awk '{print $3}')}"
+[ -n "$bind" ] || bind=0.0.0.0
+dir="${LABSVC_DIR:-/tmp/labsvc}"; mkdir -p "$dir"
+pid="$dir/$svc-$bind.pid"; log="$dir/$svc-$bind.log"
+running() { [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; }
+start() {
+  if running; then echo "$svc already running ($bind)"; return 0; fi
+  nohup python3 /opt/lab/orders_api.py "$bind" "${LABSVC_PORT:-8080}" >"$log" 2>&1 &
+  echo $! >"$pid"; sleep 0.5
+  running && echo "$svc started on $bind:${LABSVC_PORT:-8080}" || { echo "$svc failed to start" >&2; cat "$log" >&2; exit 1; }
+}
+stop() {
+  if running; then kill "$(cat "$pid")"; sleep 0.3; fi
+  rm -f "$pid"; echo "$svc stopped ($bind)"
+}
+case "$cmd" in
+  start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  status) if running; then echo "$svc is running ($bind, pid $(cat "$pid"))"; else echo "$svc is stopped ($bind)"; exit 3; fi ;;
+  *) echo "usage: labsvc start|stop|restart|status orders-api" >&2; exit 2 ;;
+esac

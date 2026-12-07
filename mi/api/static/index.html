@@ -322,6 +322,8 @@ body.chatmode>header{display:none}body.chatmode main{max-width:none;padding:0;he
 #impbar{position:sticky;top:0;z-index:70;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:7px 14px;background:#b45309;color:#fff;font-size:13px}
 #impbar b{color:#fff}#impbar button{background:#fff;color:#7c2d12;border:0;font-weight:600;padding:4px 12px}
 body.imping>header{top:var(--impbar,0)}
+.awxd{margin:8px 0;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--bg2,transparent)}
+.awxd summary{cursor:pointer}.awxplan table{width:100%;margin-top:4px}.awxplan .steps li{grid-template-columns:24px 140px 1fr}
 </style>
 </head>
 <body>
@@ -342,7 +344,7 @@ body.imping>header{top:var(--impbar,0)}
     <div class="spacer"></div>
     <div class="live"><span class="dot up" id="livedot"></span><span id="livetxt">live</span></div>
     <div class="row" id="presenter" style="display:none">
-      <select id="scn" aria-label="Demo scenario"><option value="S3">S3 · SAP month-end</option><option value="S1">S1 · Email</option><option value="S1+S3">S1 + S3 together</option></select>
+      <select id="scn" aria-label="Demo scenario"><option value="S3">S3 · SAP month-end</option><option value="S1">S1 · Email</option><option value="S4">S4 · Linux hosts (AWX)</option><option value="S1+S3">S1 + S3 together</option></select>
       <button id="btn-start" class="primary">Start</button><button id="btn-reset" class="ghost">Reset</button>
     </div>
     <button class="ghost helpbtn" id="btn-help" title="Help for this page (?)" aria-label="Help for this page">?</button>
@@ -598,6 +600,7 @@ function approvalCard(a, incident) {
     ${a.escalation_level ? `<span class="pill p2">escalated ×${a.escalation_level}</span>` : ""}<span class="spacer"></span><span class="dim small">waiting since ${tm(a.created_at)}</span></div>
     <dl><dt>Why</dt><dd>${esc(a.why || "")}</dd>${a.blast_radius ? `<dt>Blast radius</dt><dd>${esc(a.blast_radius)}</dd>` : ""}
     ${a.rollback ? `<dt>Rollback</dt><dd>${esc(a.rollback)}</dd>` : ""}${a.change_number ? `<dt>Change</dt><dd class="mono">${esc(a.change_number)} (emergency)</dd>` : ""}</dl>
+    ${a.step && a.step.awx ? `<details class="awxd" open><summary class="small"><b>What AWX will do</b> · ${(a.step.awx.targets || []).length} host(s) · dry run ${esc((a.step.awx.dry_run || {}).status || "skipped")}</summary>${awxPlanHtml(a.step.awx)}</details>` : ""}
     <div class="row">${canDecide ? `<button class="ok" data-decide="approve" data-id="${esc(a.id)}" data-inc="${esc(incident || a.incident)}">Approve</button>
     <button class="bad" data-decide="reject" data-id="${esc(a.id)}" data-inc="${esc(incident || a.incident)}">Reject</button>` :
     `<span class="small" style="color:var(--warn)">Your role (${esc(PERM().label)}) can't decide this. Who can: ${esc((a.who_can || []).join(", "))}.</span>`}
@@ -1765,6 +1768,273 @@ async function impInbox() {
     try { await post(`/api/impersonate/consent/${q.id}`, {allow: ok}); toast(ok ? `${esc(q.requester_display)} may act as you.` : "Denied.", ok ? "ok" : "err"); } catch (e) { toast(esc(e.message), "err"); }
   }
 }
+/* ---------------------------------------------------------------- Admin → Remediation (AWX, vault, hosts, mappings)
+   Clicks are delegated (data-rem="…"), forms open in the drawer; every change goes to the audit log on the server. */
+const REM = {};
+const remOk = b => b ? `<span class="st ok"><i>✓</i></span>` : `<span class="st fail"><i>✕</i></span>`;
+const envPill = e => e === "real" ? `<span class="pill" style="background:var(--crit-bg,#5b1d1d);color:#fff">Real</span>` : `<span class="pill">Lab</span>`;
+async function remLoad() { REM.d = await api("/api/admin/remediation"); return REM.d; }
+async function remTemplates() { try { REM.tpls = await api("/api/admin/remediation/awx/templates"); REM.tplErr = ""; } catch (e) { REM.tpls = []; REM.tplErr = e.message; } return REM.tpls; }
+
+async function remExtra(g) {
+  if (g === "awx") {
+    const t = await remTemplates();
+    return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Connection and templates</h2><span class="spacer"></span>
+        <button class="primary" data-rem="awx-test">Test AWX</button><button data-rem="sync-hosts">Sync hosts from the inventory</button></div>
+      <div class="out" id="rem-out"></div>
+      ${REM.tplErr ? `<div class="empty small" style="margin-top:10px">${esc(REM.tplErr)}</div>` : `<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Job template</th><th>Playbook</th><th>Prompts on launch</th><th>Mapped to</th></tr></thead><tbody>
+        ${t.map(x => { const used = (REM.d?.actions || []).filter(a => [a.template, a.verify_template, a.rollback_template].includes(x.name)).map(a => a.action);
+          return `<tr><td><b>${esc(x.name)}</b><div class="small dim">${esc(x.description || "")}</div></td><td class="mono small">${esc(x.playbook || "")}</td>
+          <td>${x.missing_prompts.length ? `<span class="small" style="color:var(--warn)">missing: ${esc(x.missing_prompts.join(", "))}</span>` : `<span class="small">${remOk(true)} all</span>`}</td>
+          <td class="small mono">${esc(used.join(", ") || "—")}</td></tr>`; }).join("") || `<tr><td colspan="4" class="empty">No job templates visible to this token.</td></tr>`}</tbody></table></div>`}
+      <p class="small muted" style="margin-top:10px">The platform only launches templates mapped in <a href="#/admin/remactions">Action mapping</a>, always with a <b>limit</b>; a template that ignores the limit is cancelled at once. AWX keeps its own job history and RBAC: the platform's runs are visible there as jobs launched by the token's user, with <span class="mono">mi_incident</span> and <span class="mono">mi_step</span> in the extra variables.</p></div>`;
+  }
+  if (g === "vault") {
+    const [v] = await Promise.all([api("/api/admin/vault"), remLoad()]);
+    REM.vault = v;
+    setTimeout(remVaultFields, 0);
+    const cr = REM.d.credentials;
+    return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Secrets</h2><span class="pill">${esc(v.provider)}</span><span class="spacer"></span>
+        <button data-rem="vault-test">Test vault</button><button data-rem="secret-new">New secret…</button><button class="primary" data-rem="ssh-new">Generate SSH key…</button></div>
+      <div class="out" id="rem-out"></div>
+      ${v.error ? `<div class="empty small" style="margin-top:8px">${esc(v.error)}</div>` : ""}
+      <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Name</th><th>Kind</th><th>User</th><th>Fields</th><th>Public key</th><th></th></tr></thead><tbody>
+      ${v.secrets.map(s => `<tr><td class="mono"><b>${esc(s.name)}</b>${s.error ? `<div class="small" style="color:var(--crit)">${esc(s.error)}</div>` : ""}</td><td>${esc(s.kind)}</td><td class="mono small">${esc(s.username || "")}</td>
+        <td class="small">${esc((s.fields || []).filter(f => f !== "username").join(", "))}</td>
+        <td class="small">${s.public_key ? `<span class="mono dim">${esc(s.fingerprint)}</span> <button class="ghost small" data-rem="copy-pub" data-v="${esc(s.public_key)}">Copy public key</button>` : "—"}</td>
+        <td class="nowrap"><button class="ghost small" data-rem="secret-edit" data-k="${esc(s.name)}">Replace…</button><button class="ghost small" data-rem="secret-del" data-k="${esc(s.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="6" class="empty">No secrets yet.</td></tr>`}
+      </tbody></table></div>
+      <p class="small muted">To let the platform (through AWX) sign in to a Linux host, add the <b>public key</b> to <span class="mono">~/.ssh/authorized_keys</span> of the user named in the secret on that host (lab containers pick up <span class="mono">lab-linux-ssh</span> by themselves).</p></div>
+    <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Machine credentials in AWX</h2><span class="spacer"></span><button class="primary" data-rem="cred-new">New credential…</button></div>
+      <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Name</th><th>OS</th><th>Source</th><th>AWX credential</th><th>Last sync</th><th></th></tr></thead><tbody>
+      ${cr.map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.os)}</td>
+        <td class="small">${c.source === "platform" ? `pushed from vault secret <span class="mono">${esc(c.vault_secret)}</span>` : `kept in AWX: <span class="mono">${esc(c.awx_name)}</span>`}${c.become ? " · sudo" : ""}</td>
+        <td class="small mono">${c.awx_id ? `id ${c.awx_id}` : "—"}</td>
+        <td class="small">${c.synced_at ? esc(tm(c.synced_at)) : "never"}${c.sync_error ? `<div style="color:var(--crit)">${esc(c.sync_error)}</div>` : ""}</td>
+        <td class="nowrap"><button class="small" data-rem="cred-sync" data-k="${esc(c.name)}">${c.source === "platform" ? "Push to AWX" : "Link"}</button><button class="ghost small" data-rem="cred-edit" data-k="${esc(c.name)}">Edit</button><button class="ghost small" data-rem="cred-del" data-k="${esc(c.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="6" class="empty">No credentials yet.</td></tr>`}
+      </tbody></table></div></div>`;
+  }
+  return "";
+}
+function remVaultFields() {
+  const p = $("#f-vault_provider");
+  if (!p) return;
+  const show = {local: [], hashicorp: ["vault_addr", "vault_namespace", "vault_auth", "vault_token", "vault_approle_mount", "vault_role_id", "vault_secret_id", "vault_kv_mount", "vault_prefix"],
+                azure: ["azure_kv_url", "azure_kv_tenant", "azure_kv_client_id", "azure_kv_client_secret"]};
+  const all = [...show.hashicorp, ...show.azure];
+  const apply = () => all.forEach(k => { const el = $(`#f-${k}`); if (!el) return; const on = show[p.value].includes(k) &&
+      !(p.value === "hashicorp" && ((k === "vault_token" && $("#f-vault_auth")?.value === "approle") || (["vault_role_id", "vault_secret_id", "vault_approle_mount"].includes(k) && $("#f-vault_auth")?.value !== "approle")));
+    el.closest(".fv").style.display = on ? "" : "none"; const lab = document.querySelector(`label[for="f-${k}"]`); if (lab) lab.style.display = on ? "" : "none"; });
+  p.addEventListener("change", apply); $("#f-vault_auth")?.addEventListener("change", apply); apply();
+}
+
+async function remHostsPage() {
+  const d = await remLoad();
+  const used = g => d.actions.filter(a => a.target_group === g).map(a => a.action);
+  return `<div class="card"><div class="row"><h2 style="margin:0">Hosts</h2><span class="pill">AWX ${esc(d.awx_mode)}</span><span class="spacer"></span>
+      <button data-rem="sync-hosts">Sync from AWX inventory</button><button class="primary" data-rem="host-new">Add host…</button></div>
+    <p class="small muted">Every host the platform may ever touch. <b>Lab</b> hosts are for demos and tests; <b>Real</b> hosts are production and are never touched unless Admin → Remediation → Guard rails <i>and</i> the target group allow it. Synced hosts arrive as <b>Real</b> (safe default) unless AWX marks them <span class="mono">mi_env: lab</span>. The <b>CI</b> links a host to the CMDB: a host runs a step only if it (or its CI) is in that MI's impact.</p>
+    <div class="out" id="rem-out"></div>
+    <div class="tablewrap"><table><thead><tr><th>Host</th><th>OS</th><th>Lab / Real</th><th>CMDB CI</th><th>Address</th><th>Health URL</th><th>In AWX</th><th></th></tr></thead><tbody>
+    ${d.hosts.map(h => `<tr><td><b class="mono">${esc(h.name)}</b>${h.notes ? `<div class="small dim">${esc(h.notes)}</div>` : ""}</td><td>${h.os === "windows" ? "Windows · WinRM" : "Linux · SSH"}</td><td>${envPill(h.env)}</td>
+      <td class="mono small">${esc(h.ci || "—")}</td><td class="mono small">${esc(h.address || "")}</td><td class="mono small" style="max-width:220px;overflow-wrap:anywhere">${esc(h.health_url || "")}</td>
+      <td>${remOk(h.in_awx)}${h.synced_at ? `<div class="small dim">${esc(tm(h.synced_at))}</div>` : ""}</td>
+      <td class="nowrap"><button class="ghost small" data-rem="host-edit" data-k="${esc(h.name)}">Edit</button><button class="ghost small" data-rem="host-del" data-k="${esc(h.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="empty">No hosts yet: sync from AWX or add one.</td></tr>`}
+    </tbody></table></div></div>
+  <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Target groups</h2><span class="spacer"></span><button class="primary" data-rem="group-new">Add group…</button></div>
+    <p class="small muted">An action is mapped to one group: the most it may ever touch. The MI's CMDB impact and the AWX inventory narrow it further for each MI.</p>
+    <div class="tablewrap"><table><thead><tr><th>Group</th><th>Hosts</th><th>Real hosts</th><th>Max batch</th><th>Used by</th><th></th></tr></thead><tbody>
+    ${d.groups.map(g => `<tr><td><b>${esc(g.name)}</b>${g.enabled ? "" : ` <span class="pill">disabled</span>`}<div class="small dim">${esc(g.description || "")}</div></td>
+      <td class="small">${g.hosts.map(h => { const x = d.hosts.find(y => y.name === h); return `<span class="mono">${esc(h)}</span>${x ? " " + envPill(x.env) : ` <span class="small" style="color:var(--warn)">unknown</span>`}`; }).join("<br>") || "—"}</td>
+      <td>${g.allow_real ? "allowed" : "no"}</td><td>${g.max_batch}</td><td class="mono small">${esc(used(g.name).join(", ") || "—")}</td>
+      <td class="nowrap"><button class="ghost small" data-rem="group-edit" data-k="${esc(g.name)}">Edit</button><button class="ghost small" data-rem="group-del" data-k="${esc(g.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="6" class="empty">No target groups yet.</td></tr>`}
+    </tbody></table></div></div>
+  <div class="card" style="margin-top:14px"><h2>Real lab hosts next to the emulation</h2>
+    <p class="small muted">Both can run at once. In <b>docker compose</b> the <span class="mono">lab</span> profile adds <span class="mono">lab-linux-1</span> and <span class="mono">lab-linux-2</span>: real containers with sshd and the <span class="mono">orders-api</span> service; the AWX emulator then runs the real playbooks on them over SSH with the <span class="mono">lab-linux-ssh</span> key, while the SAP and Windows hosts stay emulated. Your own Linux VM can be added the same way: put its public key from <a href="#/admin/vault">Vault</a> in <span class="mono">authorized_keys</span>, add it here as <b>Lab</b> with its CI, add it to the AWX inventory and a target group. With your real AWX, hosts come from your inventory.</p></div>`;
+}
+
+async function remActionsPage() {
+  const [d] = await Promise.all([remLoad(), remTemplates()]);
+  return `<div class="card"><div class="row"><h2 style="margin:0">Action mapping</h2><span class="spacer"></span>
+      ${d.actions.length ? "" : `<button data-rem="defaults">Load lab defaults</button>`}<button class="primary" data-rem="action-new">Map an action…</button></div>
+    <p class="small muted">A runbook step names an <b>action</b> (e.g. <span class="mono">linux.service.restart</span>). Mapped here, it runs as an AWX job template on its target group; unmapped, the built-in executor runs it (lab and SaaS API actions). <b>Allowed variables</b> are the only step parameters passed to AWX; anything else in the runbook is dropped. <b>Run once</b> is for application-level actions (an SAP job, not each host).</p>
+    <div class="out" id="rem-out"></div>
+    <div class="tablewrap"><table><thead><tr><th>Action</th><th>Job template</th><th>Verify / rollback</th><th>Target group</th><th>Credential</th><th>Options</th><th></th></tr></thead><tbody>
+    ${d.actions.map(a => `<tr><td><b class="mono">${esc(a.action)}</b>${a.enabled ? "" : ` <span class="pill">disabled</span>`}<div class="small dim">${esc(a.label || "")}</div></td>
+      <td class="small">${esc(a.template)}${REM.tpls.length && !REM.tpls.some(t => t.name === a.template) ? `<div style="color:var(--crit)">not found in AWX</div>` : ""}</td>
+      <td class="small">${esc(a.verify_template || "—")}<br><span class="dim">${esc(a.rollback_template || "no rollback")}</span></td>
+      <td class="small">${esc(a.target_group)}</td><td class="small mono">${esc(a.credential || "template's own")}</td>
+      <td class="small">${a.check_mode ? "dry run" : "no dry run"}${a.run_once ? " · run once" : ""}<div class="dim mono">${esc((a.allowed_vars || []).join(", "))}</div></td>
+      <td class="nowrap"><button class="ghost small" data-rem="action-preview" data-k="${esc(a.action)}">Preview…</button><button class="ghost small" data-rem="action-edit" data-k="${esc(a.action)}">Edit</button><button class="ghost small" data-rem="action-del" data-k="${esc(a.action)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="7" class="empty">Nothing mapped: every step runs through the built-in executor.</td></tr>`}
+    </tbody></table></div></div>`;
+}
+
+function remForm(title, intro, fields, onSave) {
+  const d = $("#drawer");
+  const inp = f => {
+    const id = `rf-${f.k}`, v = f.value ?? "";
+    if (f.type === "select") return `<select id="${id}">${f.options.map(o => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(val) === String(v) ? "selected" : ""}>${esc(lab)}</option>`; }).join("")}</select>`;
+    if (f.type === "checkbox") return `<label style="padding:0;color:var(--text)"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${esc(f.text || "")}</label>`;
+    if (f.type === "checks") return `<div id="${id}" class="small" style="max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px">${f.options.map(([val, lab]) => `<label style="display:block;padding:2px 0;color:var(--text)"><input type="checkbox" value="${esc(val)}" ${(v || []).includes(val) ? "checked" : ""}> ${lab}</label>`).join("") || '<span class="dim">none</span>'}</div>`;
+    if (f.type === "textarea") return `<textarea id="${id}" rows="${f.rows || 4}" class="mono" placeholder="${esc(f.ph || "")}" autocomplete="off">${esc(v)}</textarea>`;
+    return `<input id="${id}" type="${f.type || "text"}" value="${esc(v)}" placeholder="${esc(f.ph || "")}" autocomplete="${f.type === "password" ? "new-password" : "off"}" ${f.ro ? "readonly" : ""}>`;
+  };
+  d.innerHTML = `<div class="row"><h2 style="margin:0">${esc(title)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    ${intro ? `<p class="small muted">${intro}</p>` : ""}
+    <div class="form" style="margin-top:8px">${fields.map(f => `<label for="rf-${f.k}">${esc(f.label)}</label><div class="fv">${inp(f)}${f.help ? `<span class="src">${f.help}</span>` : ""}</div>`).join("")}</div>
+    <div id="rf-st" class="small" style="min-height:20px;margin-top:8px"></div>
+    <div class="row"><span class="spacer"></span><button class="primary" id="rf-save">Save</button></div>`;
+  d.classList.add("open");
+  $("#rf-save").onclick = async () => {
+    const vals = {};
+    for (const f of fields) {
+      const el = $(`#rf-${f.k}`);
+      vals[f.k] = f.type === "checkbox" ? el.checked : f.type === "checks" ? [...el.querySelectorAll("input:checked")].map(x => x.value) : el.value;
+    }
+    $("#rf-save").disabled = true;
+    try { await onSave(vals); closeDrawer(); render(true); }
+    catch (e) { $("#rf-st").innerHTML = `<span style="color:var(--crit)">${esc(e.message)}</span>`; $("#rf-save").disabled = false; }
+  };
+}
+const remPut = (kind, body) => api(`/api/admin/remediation/${kind}`, {method: "PUT", body: JSON.stringify(body)});
+
+async function remClick(e) {
+  const b = e.target.closest("[data-rem]");
+  if (!b) return;
+  e.preventDefault();
+  const k = b.dataset.k, out = $("#rem-out"), d = REM.d || await remLoad();
+  const show = html => { if (out) out.innerHTML = html; };
+  try {
+    switch (b.dataset.rem) {
+      case "awx-test": {
+        show(`<div class="muted small"><span class="spin"></span> Testing AWX…</div>`);
+        const r = await post("/api/admin/remediation/awx/test");
+        show(`<div class="row" style="margin-top:8px">${stPill(r.ok ? "ok" : "fail")}<span class="small">${esc(r.message)}${r.latency_ms ? ` · ${r.latency_ms} ms` : ""}</span></div>`); break; }
+      case "vault-test": {
+        const r = await post("/api/admin/vault/test");
+        show(`<div class="row" style="margin-top:8px">${stPill(r.ok ? "ok" : "fail")}<span class="small">${esc(r.message)}</span></div>`); break; }
+      case "sync-hosts": {
+        const r = await post("/api/admin/remediation/awx/sync-hosts");
+        toast(`Inventory '${esc(r.inventory)}': ${r.hosts} host(s)${r.left_inventory.length ? `; left the inventory: ${esc(r.left_inventory.join(", "))}` : ""}.`, "ok"); render(true); break; }
+      case "defaults": await post("/api/admin/remediation/defaults"); toast("Lab defaults loaded.", "ok"); render(true); break;
+      case "copy-pub": await navigator.clipboard.writeText(b.dataset.v); toast("Public key copied.", "ok"); break;
+      case "secret-new": case "secret-edit":
+        remForm(k ? `Replace secret ${k}` : "New secret", "Blank fields keep what is stored. Nothing here can be read back.", [
+          {k: "name", label: "Name", value: k || "", ro: !!k, ph: "e.g. prod-linux-ssh", help: "lower-case letters, digits, dashes"},
+          {k: "username", label: "User name", ph: "e.g. mi-automation or DOMAIN\\svc-mi"},
+          {k: "ssh_key", label: "SSH private key", type: "textarea", rows: 5, ph: "-----BEGIN OPENSSH PRIVATE KEY-----"},
+          {k: "passphrase", label: "Key passphrase", type: "password"},
+          {k: "password", label: "Password", type: "password", help: "WinRM, or SSH with password"},
+          {k: "become_password", label: "sudo password", type: "password", help: "only if sudo asks for one"},
+          {k: "token", label: "Token", type: "password", help: "e.g. the AWX OAuth2 token"}],
+          async v => { const {name, ...f} = v; await api(`/api/admin/vault/${encodeURIComponent(name)}`, {method: "PUT", body: JSON.stringify(f)}); toast(`Secret ${esc(name)} saved.`, "ok"); });
+        break;
+      case "ssh-new":
+        remForm("Generate an SSH key pair", "An ed25519 key is created on the server; the private key goes straight into the vault. Copy the public key to the hosts afterwards (it is shown in the Secrets list).", [
+          {k: "name", label: "Secret name", ph: "e.g. prod-linux-ssh"}, {k: "username", label: "User on the hosts", value: "mi-automation"}],
+          async v => { const r = await post(`/api/admin/vault/${encodeURIComponent(v.name)}/generate-ssh`, {username: v.username});
+            try { await navigator.clipboard.writeText(r.public_key); } catch {}
+            toast(`Key ${esc(v.name)} created (${esc(r.fingerprint)}); public key copied to the clipboard.`, "ok", 9000); });
+        break;
+      case "secret-del":
+        if (await confirmDlg(`Delete secret ${k}?`, "Credentials that use it can no longer be pushed to AWX. Credentials already in AWX keep working.", "Delete", true)) {
+          await api(`/api/admin/vault/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }
+        break;
+      case "cred-new": case "cred-edit": {
+        const c = d.credentials.find(x => x.name === k) || {os: "linux", source: "platform", become: true};
+        const secrets = (REM.vault?.secrets || []).map(s => [s.name, `${s.name} (${s.kind}${s.username ? ", " + s.username : ""})`]);
+        remForm(k ? `Credential ${k}` : "New machine credential", "How AWX signs in to the hosts. <b>Pushed from vault</b>: the platform reads the secret and creates/updates the AWX credential <span class=mono>MI - &lt;name&gt;</span>. <b>Kept in AWX</b>: name an existing AWX credential (e.g. one that uses AWX's HashiCorp Vault or Azure Key Vault lookup); no key passes through the platform.", [
+          {k: "name", label: "Name", value: c.name || "", ro: !!k}, {k: "os", label: "OS", type: "select", value: c.os, options: [["linux", "Linux (SSH)"], ["windows", "Windows (WinRM)"]]},
+          {k: "source", label: "Source", type: "select", value: c.source, options: [["platform", "Pushed from vault"], ["awx", "Kept in AWX"]]},
+          {k: "vault_secret", label: "Vault secret", type: "select", value: c.vault_secret, options: [["", "—"], ...secrets]},
+          {k: "awx_name", label: "AWX credential name", value: c.awx_name || ""},
+          {k: "become", label: "Privilege escalation", type: "checkbox", value: c.become, text: "sudo (Linux)"}],
+          async v => { await remPut("credentials", v); const r = await post(`/api/admin/remediation/credentials/${encodeURIComponent(v.name)}/sync`);
+            toast(r.ok ? `Credential ${esc(v.name)} saved and linked in AWX (id ${r.awx_id}).` : `Saved, but AWX sync failed: ${esc(r.error)}`, r.ok ? "ok" : "err", 9000); });
+        break; }
+      case "cred-sync": { const r = await post(`/api/admin/remediation/credentials/${encodeURIComponent(k)}/sync`);
+        toast(r.ok ? `In AWX as id ${r.awx_id}.` : `AWX sync failed: ${esc(r.error)}`, r.ok ? "ok" : "err", 9000); render(true); break; }
+      case "cred-del":
+        if (await confirmDlg(`Delete credential ${k}?`, "Mappings that use it stop working until you pick another. The credential stays in AWX.", "Delete", true)) {
+          await api(`/api/admin/remediation/credentials/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }
+        break;
+      case "host-new": case "host-edit": {
+        const h = d.hosts.find(x => x.name === k) || {os: "linux", env: "lab"};
+        remForm(k ? `Host ${k}` : "Add host", "The name must be the host's name in the AWX inventory.", [
+          {k: "name", label: "Host name", value: h.name || "", ro: !!k}, {k: "os", label: "OS", type: "select", value: h.os, options: [["linux", "Linux (SSH)"], ["windows", "Windows (WinRM)"]]},
+          {k: "env", label: "Lab or Real", type: "select", value: h.env, options: [["lab", "Lab — demo and test"], ["real", "Real — production"]]},
+          {k: "ci", label: "CMDB CI", value: h.ci || "", help: "the CI name in ServiceNow; the host runs a step only if it (or this CI) is in the MI's impact"},
+          {k: "address", label: "Address", value: h.address || "", help: "for reference: AWX connects using its inventory"},
+          {k: "health_url", label: "Health URL", value: h.health_url || "", help: "optional; read by verification checks"},
+          {k: "notes", label: "Notes", value: h.notes || ""}],
+          async v => { await remPut("hosts", v); toast(`Host ${esc(v.name)} saved.`, "ok"); });
+        break; }
+      case "host-del":
+        if (await confirmDlg(`Delete host ${k}?`, "It is no longer a target for any action (even if still in a group or in AWX).", "Delete", true)) {
+          await api(`/api/admin/remediation/hosts/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }
+        break;
+      case "group-new": case "group-edit": {
+        const g = d.groups.find(x => x.name === k) || {hosts: [], max_batch: 5, enabled: true};
+        remForm(k ? `Target group ${k}` : "Add target group", "", [
+          {k: "name", label: "Name", value: g.name || "", ro: !!k}, {k: "description", label: "Description", value: g.description || ""},
+          {k: "hosts", label: "Hosts", type: "checks", value: g.hosts, options: d.hosts.map(h => [h.name, `<span class="mono">${esc(h.name)}</span> ${envPill(h.env)} <span class="dim">${esc(h.ci || "")}</span>`])},
+          {k: "allow_real", label: "Real hosts", type: "checkbox", value: g.allow_real, text: "allow hosts marked Real (also needs the master switch in Guard rails)"},
+          {k: "max_batch", label: "Max hosts per batch", type: "number", value: g.max_batch},
+          {k: "enabled", label: "Enabled", type: "checkbox", value: g.enabled, text: "on"}],
+          async v => { await remPut("groups", v); toast(`Group ${esc(v.name)} saved.`, "ok"); });
+        break; }
+      case "group-del":
+        if (await confirmDlg(`Delete target group ${k}?`, "", "Delete", true)) { await api(`/api/admin/remediation/groups/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }
+        break;
+      case "action-new": case "action-edit": {
+        const a = d.actions.find(x => x.action === k) || {check_mode: true, enabled: true, extra_vars: {}, allowed_vars: []};
+        const T = [["", "—"], ...(REM.tpls || []).map(t => [t.name, t.name])];
+        remForm(k ? `Action ${k}` : "Map an action to AWX", "", [
+          {k: "action", label: "Runbook action", value: a.action || "", ro: !!k, ph: "e.g. linux.service.restart"}, {k: "label", label: "Label", value: a.label || ""},
+          {k: "template", label: "Job template", type: "select", value: a.template, options: T},
+          {k: "verify_template", label: "Verify with", type: "select", value: a.verify_template, options: T, help: "runs after each batch; a failure stops the step"},
+          {k: "rollback_template", label: "Roll back with", type: "select", value: a.rollback_template, options: T, help: "runs on a failed batch"},
+          {k: "target_group", label: "Target group", type: "select", value: a.target_group, options: d.groups.map(g => [g.name, g.name])},
+          {k: "credential", label: "Machine credential", type: "select", value: a.credential, options: [["", "the template's own"], ...d.credentials.map(c => [c.name, `${c.name} (${c.os})`])]},
+          {k: "allowed_vars", label: "Allowed variables", value: (a.allowed_vars || []).join(", "), ph: "service, jobname"},
+          {k: "extra_vars", label: "Fixed variables (JSON)", type: "textarea", rows: 2, value: JSON.stringify(a.extra_vars || {})},
+          {k: "check_mode", label: "Dry run", type: "checkbox", value: a.check_mode, text: "check mode before approval"},
+          {k: "run_once", label: "Run once", type: "checkbox", value: a.run_once, text: "application-level action: one host is enough"},
+          {k: "enabled", label: "Enabled", type: "checkbox", value: a.enabled, text: "on (off = the built-in executor runs it, if it can)"}],
+          async v => { await remPut("actions", v); toast(`${esc(v.action)} mapped to '${esc(v.template)}'.`, "ok"); });
+        break; }
+      case "action-del":
+        if (await confirmDlg(`Remove the mapping for ${k}?`, "Steps with this action go back to the built-in executor (host actions then can't run).", "Remove", true)) {
+          await api(`/api/admin/remediation/actions/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }
+        break;
+      case "action-preview": {
+        const n = await dlg({title: `Which hosts would ${k} touch?`, text: "The four checks against an MI's CMDB impact. Nothing runs.", input: "text", placeholder: "INC0010131", ok: "Check", required: true});
+        if (!n) break;
+        const p = await post(`/api/admin/remediation/actions/${encodeURIComponent(k)}/preview`, {incident: n.trim()});
+        const dr = $("#drawer");
+        dr.innerHTML = `<div class="row"><h2 style="margin:0">${esc(k)} on ${esc(n)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>${awxPlanHtml(p)}`;
+        dr.classList.add("open"); break; }
+    }
+  } catch (err) { toast(esc(err.message), "err", 9000); }
+}
+document.addEventListener("click", remClick);
+
+/* the AWX plan as the approver sees it (also used by Preview) */
+function awxPlanHtml(p) {
+  if (!p || !p.mapped) return `<div class="small dim">Runs through the built-in executor (not mapped to AWX).</div>`;
+  const dr = p.dry_run || {};
+  return `<div class="awxplan">
+    <div class="small"><b>AWX</b> · ${esc(p.template || "")} · target group <b>${esc(p.group || "")}</b>${p.run_once ? " · run once" : ""}</div>
+    <ul class="steps" style="margin:6px 0">${(p.checks || []).map(c => `<li><span>${remOk(c.ok)}</span><b style="font-weight:600">${esc(c.name)}</b><span>${esc(c.detail)}</span></li>`).join("")}</ul>
+    <table class="small"><thead><tr><th>Host</th><th></th><th>Result</th></tr></thead><tbody>${(p.hosts || []).map(h => `<tr><td class="mono">${esc(h.host)} ${envPill(h.env)}</td>
+      <td>${h.ok ? (p.targets || []).includes(h.host) ? `<b>target</b>` : `<span class="dim">passes (run once)</span>` : `<span style="color:var(--warn)">left out</span>`}</td>
+      <td>${h.ok ? (dr.hosts && dr.hosts[h.host] ? (dr.hosts[h.host].failed ? `<span style="color:var(--crit)">dry run failed${dr.hosts[h.host].unreachable ? " (unreachable)" : ""}</span>` : dr.hosts[h.host].changed ? "dry run: would change" : "dry run: no change") : "") : esc(h.why.join("; "))}</td></tr>`).join("")}</tbody></table>
+    ${(p.batches || []).length ? `<div class="small" style="margin-top:6px">Order: ${p.batches.map((b, i) => `${i === 0 && p.batches.length > 1 && b.length === 1 ? "canary" : "batch " + (i + 1)} <span class="mono">${esc(b.join(", "))}</span>`).join(" → ")}</div>` : ""}
+    ${dr.status ? `<div class="small" style="margin-top:4px">Dry run <b>${esc(dr.status)}</b> (AWX job ${dr.job_id}${dr.elapsed ? `, ${dr.elapsed}s` : ""})${(dr.log || []).length ? `<details><summary>output</summary><pre class="mono small" style="white-space:pre-wrap">${esc(dr.log.join("\n"))}</pre></details>` : ""}</div>` : dr.skipped ? `<div class="small dim">Dry run skipped: ${esc(dr.skipped)}</div>` : ""}
+    ${p.ok === false && p.reason ? `<div class="small" style="color:var(--crit);margin-top:4px">Blocked: ${esc(p.reason)}</div>` : ""}
+  </div>`;
+}
+
 async function impLogCard() {
   let L = []; try { L = await api("/api/admin/impersonation-log"); } catch {}
   return `<div class="card" style="margin-top:14px"><h2>Impersonation sessions</h2><p class="small muted">Every request, consent and session. Actions taken during a session carry the impersonator in the timeline, war room, approvals and the audit log.</p>
@@ -2181,6 +2451,7 @@ const ADM_NAV = [
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
+  ["Remediation", [["awx", "AWX"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["remguard", "Guard rails"]]],
   ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
@@ -2196,6 +2467,9 @@ const GROUPS = {
   agentbehaviour: ["Agent behaviour", [], "How autonomous the agents are. The <b>War-room Action agent</b> reads every war-room message (MI Cockpit and Teams) and proposes the next step to the MI owner — resolve, move to Monitoring, a remediation action, an update, bringing in a team. Proposals appear on the MI and in the full-screen chat; <b>nothing happens until the owner confirms</b>, except moving to Monitoring when you allow it below."],
   telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
   demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
+  awx: ["AWX / Ansible Automation Platform", [], "Remediation steps that touch servers run as <b>AWX job templates</b> on your controller: the platform launches a template with <b>limit</b> (only the hosts that passed its checks), <b>extra variables</b>, <b>job type</b> (check mode for the dry run) and a <b>machine credential</b>, and follows the job to the end. Linux over SSH, Windows over WinRM — AWX reaches the hosts directly. Mode <b>emulator</b> is a built-in AWX with lab hosts (SAP app server, two Linux hosts, a Windows host); real lab containers can join it (docs/16). The token's user needs <i>Execute</i> on the mapped templates and <i>Read</i> on the inventory."],
+  vault: ["Vault", [], "Where SSH keys, WinRM passwords and the AWX token live. <b>local</b> keeps them encrypted in the platform's database (demo, small installs); <b>hashicorp</b> reads HashiCorp Vault or OpenBao (KV v2, token or AppRole); <b>azure</b> reads Azure Key Vault (app registration). Values are <b>write-only</b> here: you can set or replace a secret, never read it back. A <b>machine credential</b> is either <i>pushed</i> from a vault secret into AWX (AWX stores it encrypted), or <i>kept in AWX</i>, when AWX looks up your vault itself through its credential plugins — then no key ever passes through the platform."],
+  remediation: ["Remediation guard rails", [], "How the platform runs an approved AWX step. Before approval: the <b>four checks</b> on every host (CMDB impact of the MI, target group, AWX inventory, mapped template) and a <b>dry run</b> in check mode, shown to the approver. After approval: a <b>canary</b> host first, verified, then <b>batches</b>, each verified; on a failure the <b>rollback</b> template runs on that batch and the step stops. Hosts marked <b>Real</b> are never touched unless the master switch below <i>and</i> the target group allow it."],
   general: ["General", [], ""],
 };
 const SRC = s => s.source === "cockpit" ? `saved in Cockpit${s.updated_by ? " by " + esc(s.updated_by) : ""} · <a data-reset="${esc(s.key)}">reset to .env</a>` : s.source === "env" ? "from .env" : "default";
@@ -2284,14 +2558,18 @@ VIEWS.admin = async () => {
         <h3 style="margin-top:18px">Automatic health checks</h3>
         <table><tr><th>Check</th><th>Status</th><th>Last check</th><th>Latency</th><th>Last 30 checks</th><th>Detail</th></tr>${cids.map(healthRow).join("") || '<tr><td colspan="6" class="dim">No automatic check for this integration.</td></tr>'}</table></div>
     </div>`;
-  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (tab === "hosts") {
+    body = await remHostsPage();
+  } else if (tab === "remactions") {
+    body = await remActionsPage();
+  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
-      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}`;
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;

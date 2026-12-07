@@ -126,7 +126,7 @@ emulator derives its data from the same alerts the scenarios raise, so every sou
 | **MI Commander** | Triages **from the context pack**, recommends declaring, picks investigating agents, merges findings |
 | **Summary agent** | Versioned summary of the facts at each stage |
 | **Comms agent** (new) | The war-room and executive updates, §4.2 |
-| **Runbook agent**, **Executor** | Matching runbook and diagnostics; only the Executor runs approved steps |
+| **Runbook agent**, **Executor** | Matching runbook and diagnostics; only the Executor runs approved steps — through **AWX** job templates for host actions (four checks, dry run before approval, canary and batches, verify, rollback: docs/16), or the built-in executor for lab and SaaS API actions |
 | **Scribe**, **RCA agent** | War-room tagging; post-incident report, fishbone and upload to the problem record |
 | **War-room Action agent** (new) | Reads every war-room message (Cockpit and Teams) and proposes the next step to the MI owner: *resolve* ("service restarted, ticket can be closed", "users confirm it works"), *Monitoring* ("rolled back, watching"), a *remediation action* ("can someone restart…"), an *update* ("send an update to leadership"), *bring in a team* ("we need a DBA"). Negations and questions ("not resolved yet", "should we close?") are ignored. One open proposal per kind; shown on the MI and in the full-screen chat; acknowledged in the war room. **Nothing happens until the owner (or a resolver / admin) confirms**, except moving to Monitoring when Admin → Agent behaviour allows it. |
 

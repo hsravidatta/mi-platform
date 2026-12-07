@@ -160,6 +160,50 @@ async def run_s1() -> None:
     await _chatter("Corporate Email", S1_CHATTER, S1_BRIDGE)
 
 
+S4_CHATTER = [
+    (4, "Diego Hernández", "Linux-Platform", "orders-api is down on lab-linux-1: systemd shows it inactive since a few minutes. lab-linux-2 is fine."),
+    (5, "Fatima Al-Sayed", "CRM-Salesforce", "Customer impact: order capture from the web shop fails for about half of the requests."),
+    (6, "Diego Hernández", "Linux-Platform", "No change on those hosts today. Happy for the platform to restart it through AWX once approved."),
+]
+
+
+async def run_s4() -> None:
+    """S4 Linux hosts: orders-api stops on lab-linux-1 (real container over SSH, or emulated); the runbook restarts it
+    through AWX after the four checks, a dry run and approval (canary first, verified, then the rest)."""
+    import httpx
+
+    from mi import remediation
+    from mi.clients.awx import Awx
+    sn, ops = ServiceNow(), OpsRamp()
+    events.emit(None, "presenter", "scenario", "Scenario S4 started: Orders API down on the lab Linux hosts (AWX remediation)",
+                actor_type="human")
+    try:                                          # fault injection through AWX itself, so it works on real hosts too
+        cli = await asyncio.to_thread(Awx)
+        t = await asyncio.to_thread(cli.template, "Linux - Stop service")
+        cred = await asyncio.to_thread(remediation._credential_id, "lab-linux-ssh")
+        await asyncio.to_thread(cli.launch, int(t["id"]), "lab-linux-1", {"service": "orders-api"}, "run",
+                                [cred] if cred else None)
+    except Exception as exc:
+        log.warning("S4: AWX fault injection failed (%s); using the emulator's lab control", exc)
+        from mi import runtime
+        base = str(runtime.get("awx_url") or "http://localhost:8900").rstrip("/")
+        await asyncio.to_thread(httpx.post, f"{base}/_lab/break", json={"host": "lab-linux-1", "service": "orders-api"},
+                                timeout=5)
+    await asyncio.sleep(settings.demo_seconds(30))
+    await asyncio.to_thread(ops.create_alert, {
+        "subject": "OrdersApiDown on lab-linux-1", "description": "Health check http://lab-linux-1:8080/health failing (HTTP 503)",
+        "currentState": "CRITICAL", "alertType": "Monitoring", "app": "Lab Orders API", "component": "orders-api",
+        "problemArea": "Availability", "source": "lab-monitor", "resource": {"name": "lab-linux-1", "type": "Server"},
+        "tags": {"rule": "OrdersApiDown", "lob": "Cloud", "service": "Lab Orders API"},
+        "alertTime": dt.datetime.now(dt.timezone.utc).isoformat()})
+    await asyncio.sleep(settings.demo_seconds(60))
+    await asyncio.to_thread(sn.create, "incident", {
+        "short_description": "Orders API unavailable – orders-api health check failing on lab-linux-1 (HTTP 503)",
+        "impact": "1", "urgency": "1", "cmdb_ci": "lab-orders-api", "business_service": "Lab Orders API",
+        "caller_id": "fatima.alsayed", "u_external_id": "demo-s4-p1"})
+    await _chatter("Lab Orders API", S4_CHATTER)
+
+
 async def run_both() -> None:
     await asyncio.gather(run_s3(), _delayed(run_s1, 45))
 
@@ -169,4 +213,4 @@ async def _delayed(fn, seconds: float) -> None:
     await fn()
 
 
-SCENARIOS = {"S3": run_s3, "S1": run_s1, "S1+S3": run_both}
+SCENARIOS = {"S3": run_s3, "S1": run_s1, "S4": run_s4, "S1+S3": run_both}

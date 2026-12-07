@@ -45,6 +45,8 @@ app.include_router(m365_router)
 app.include_router(admin_router)
 app.include_router(agents_router)
 app.include_router(profile_router)
+from mi.api.remediation_api import router as remediation_router  # noqa: E402
+app.include_router(remediation_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()

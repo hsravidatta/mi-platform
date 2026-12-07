@@ -1,0 +1,19 @@
+---
+# Restart a Windows service over WinRM (collection ansible.windows).
+- name: Restart {{ service | default('W3SVC') }}
+  hosts: all
+  gather_facts: false
+  vars:
+    service: W3SVC
+  tasks:
+    - name: Restart {{ service }}
+      ansible.windows.win_service:
+        name: "{{ service }}"
+        state: restarted
+
+    - name: Write an event log entry for the MI
+      ansible.windows.win_shell: >-
+        Write-EventLog -LogName Application -Source "MI Platform" -EventId 4100 -EntryType Information
+        -Message "{{ mi_incident | default('MI') }} {{ mi_step | default('') }}: restarted {{ service }}"
+      ignore_errors: true
+      check_mode: false
