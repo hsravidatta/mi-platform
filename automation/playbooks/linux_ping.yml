@@ -1,0 +1,19 @@
+---
+# Connection test from Admin → Hosts → Test: SSH login, Python, and sudo (privilege escalation) work.
+- name: Connection test
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: SSH and Python
+      ansible.builtin.ping:
+
+    - name: sudo works
+      ansible.builtin.command: id -un
+      become: true
+      register: who
+      changed_when: false
+      check_mode: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "connected as {{ ansible_user | default('?') }}; sudo gives {{ who.stdout }}"

@@ -12,7 +12,9 @@ runbook step (action linux.service.restart)
   │  mapped in Admin → Remediation → Action mapping?  no → built-in executor (lab and SaaS API actions), as before
   ▼  yes
 four checks on every host of the mapped target group            awx_plan activity, before anyone is asked
-  1 CMDB impact     host (or its CI) in the MI's impact (context pack, two hops)
+  1 CMDB impact     host (or its CI) in the MI's impact (context pack, two hops). Setting "CMDB impact check":
+                    real_only (default) — when the CMDB names none of the group's hosts for this MI (e.g. an
+                    incident without a CI), Lab hosts may run; Real hosts never. all — every host must be named
   2 Target group    in the group; a host marked Real also needs the group's "allow Real" AND the master switch
   3 AWX inventory   present in the one inventory the platform may use
   4 Job template    exists, and prompts for Limit + Variables (+ Job type, Credentials)
@@ -38,6 +40,8 @@ platform's jobs carry `mi_incident`, `mi_step` and `mi_action` in their extra va
 | **Vault & credentials** | provider: `local` (encrypted in the platform's database), `hashicorp` (HashiCorp Vault or OpenBao, KV v2, token or AppRole, namespace, mount, prefix), `azure` (Azure Key Vault, app registration). Secrets are **write-only**: set, replace, delete, generate an SSH key pair; the list shows names, kinds, user names and SSH public keys with fingerprints, never values. **Machine credentials**: *pushed from vault* (the platform creates/updates the AWX Machine credential `MI - <name>`; AWX stores it encrypted) or *kept in AWX* (an existing AWX credential, e.g. one using AWX's own HashiCorp Vault / Azure Key Vault lookup plugin: no key passes through the platform) |
 | **Hosts & target groups** | every host the platform may ever touch: OS, **Lab or Real**, CMDB CI, address, health URL, present in AWX. Synced hosts arrive as **Real** unless AWX marks them `mi_env: lab`; AWX owns address, CI and health URL until an admin edits the host. Target groups: hosts, allow Real, max batch, enabled |
 | **Action mapping** | runbook action → job template, verify template, rollback template, target group, credential, dry run on/off, run once (application-level actions such as an SAP job), **allowed variables** (the only step parameters passed to AWX), fixed variables. **Preview** shows which hosts an action would touch for a given MI (no job runs) |
+| **Hosts → Test…** (Lab hosts in AWX) | outside any MI: the **connection test** (*Linux - Ping*: SSH, Python, sudo; *Windows - Ping*), or a mapped action as a **dry run** or **for real** (then its verify template), with a `service` value. No CMDB or group check; Real hosts refused; every test is in the audit log and `mi_rem_run` (phase `test`) |
+| **Hosts → Add to AWX inventory** (emulator only) | puts a host from this page into the emulator's inventory as a real SSH/WinRM target (`POST /api/v2/inventories/{id}/hosts/`, as in AWX). With your own AWX the platform never writes its inventory |
 | **Guard rails** | dry run before approval, canary first, batch size, stop and roll back on the first failure, **allow Real hosts** (master switch, off by default) |
 
 Vault and remediation settings cannot be changed while impersonating. Every change is in the audit log.
@@ -74,6 +78,15 @@ The API writes the public key of the vault secret `lab-linux-ssh` (generated at 
 Admin → Vault into `authorized_keys`, add the host as **Lab** with its CI in Hosts, in the AWX inventory and in a
 target group. With your real AWX, point Admin → AWX at it and add the playbooks as a project (job templates as in
 the emulator, all with prompts on launch).
+
+## 3a. Your own Linux host with the emulator (quick test)
+1. On the host: user `mi-automation`, `/etc/sudoers.d/mi-automation` = `mi-automation ALL=(ALL) NOPASSWD: ALL`,
+   Python 3, and the public key of the vault secret `lab-linux-ssh` (Vault → *Copy public key*) in
+   `~mi-automation/.ssh/authorized_keys` (700 / 600).
+2. Hosts → *Add host…*: name, Linux, **Lab**, address (`ip` or `ip:port`); CI optional. Then *Add to AWX inventory*.
+3. Hosts → *Test…*: connection test → dry run of *Restart a Linux service* with `service` = e.g. `nginx` → for real.
+4. For MIs: add the host to the *Lab Linux* group. An incident without a CI (or whose CI names none of the group's
+   hosts) may then restart the service on it after approval; one naming other hosts targets only those.
 
 ## 4. Scenario S4: Orders API down on the Linux hosts
 

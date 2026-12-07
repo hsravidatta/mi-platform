@@ -457,10 +457,15 @@ New Relic, Elastic, Honeycomb, Azure Monitor …). Changes apply live (about 10 
 Headers carry vendor keys (stored encrypted), e.g. `Authorization=Api-Token …` or `DD-API-KEY=…`. The demo has a
 collector emulator at `http://mock-observability:8700/otlp` (page `:8700/otlp`).
 
+## 12a0. MI ownership
+Admin → Access → **MI ownership**: `owner_request_timeout_min` (default 10): how long the owner has to answer an
+ownership request before a MIM manager who asked may take over; the log of every change of owner.
+
 ## 12a. Remediation: AWX and vault
 Admin → Remediation → **AWX** (mode, URL, API path, token or vault secret name, inventory, organization, job timeout),
 **Vault & credentials** (provider and its settings; secrets; machine credentials), **Hosts & target groups**,
-**Action mapping**, **Guard rails** (dry run, canary, batch size, stop and roll back, allow Real hosts — off).
+**Action mapping**, **Guard rails** (dry run, canary, batch size, stop and roll back, allow Real hosts — off,
+CMDB impact check — `real_only`: Lab hosts may run when the CMDB names none of the group's hosts).
 Environment equivalents: `AWX_MODE`, `AWX_URL`, `AWX_API_PREFIX`, `AWX_TOKEN`, `AWX_TOKEN_VAULT`, `AWX_INVENTORY`,
 `AWX_ORGANIZATION`, `VAULT_PROVIDER`, `VAULT_ADDR`, `VAULT_AUTH`, `VAULT_TOKEN`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`,
 `VAULT_KV_MOUNT`, `VAULT_PREFIX`, `AZURE_KV_*`, `REM_*`. Lab hosts: `LAB_LINUX_REAL=1` with the compose profile `lab`.

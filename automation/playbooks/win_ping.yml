@@ -1,0 +1,8 @@
+---
+# Connection test over WinRM.
+- name: Connection test
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: WinRM and PowerShell
+      ansible.windows.win_ping:

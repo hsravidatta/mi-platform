@@ -257,6 +257,7 @@ details.team{border-top:1px solid var(--line);padding:4px 0}details.team summary
 .welcome li{line-height:1.45}.welcome li>b{display:block}
 .help h3{margin:16px 0 6px}.help dl{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;margin:0}.help dt{font-weight:600}.help dd{margin:0}
 kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--panel2)}
+[hidden]{display:none!important}
 .shp{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer}.shp:last-child{border-bottom:0}.shp:hover{background:var(--hover)}.shp input{margin-top:4px}
 /* ---------- responsive: tablet (≤ 900px) and phone (≤ 640px) ---------- */
 .stepper-wrap{overflow-x:auto}
@@ -1132,7 +1133,7 @@ VIEWS.mi = async () => {
       <div class="row"><span class="num">${esc(i.number)}</span>${prio(i.priority)}<span class="pill">${esc(i.mode === "mi" ? "Major incident" : i.mode)}</span>
       <span class="pill">${esc(STAGE_LABEL[i.stage] || i.stage)}</span>
       ${i.historical ? `<span class="pill">historical</span>` : `<span class="small muted">⏱ ${dur(i.elapsed_min)} ${i.resolved_at ? "total" : "elapsed"}</span>`}
-      ${i.mode === "mi" && !i.historical ? (i.stage === "RESOLVED" || i.stage === "REJECTED" ? (i.owner_name ? `<span class="pill">👤 ${esc(i.owner_name)}</span>` : "") : ownerCtl(i)) : ""}</div>
+      ${i.mode === "mi" && !i.historical ? (i.stage === "RESOLVED" || i.stage === "REJECTED" ? (i.owner_name ? `<span class="pill">👤 ${esc(i.owner_name)}</span>` : "") : ownerCtl(i, w.owner_requests || [])) : ""}</div>
       <h1 title="${esc(i.title)}">${esc(i.title)}</h1>
       <div class="chips" style="margin-top:6px">${(i.impacted_services || [i.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div></div>
     <div class="row">${!i.historical && i.stage !== "RESOLVED" ? `
@@ -1157,26 +1158,109 @@ VIEWS.mi = async () => {
     `<a href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}${c !== undefined && c !== "" ? `<span class="c">${esc(c)}</span>` : ""}</a>`).join("")}`).join("")}</nav>
   <div>${body(w)}</div></div>`;
 };
-function ownerCtl(i) {
-  const lead = canDo("declare") || ME.admin, mine = i.owner && i.owner === ME.name;
+function ownerCtl(i, reqs = []) {
+  const lead = canDo("declare") || ME.admin, mine = i.owner && i.owner === ME.name, can = canDo("warroom_post") || lead;
+  const btn = (own, label, title = "") => `<button class="ghost" data-own="${own}" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px" ${title ? `title="${esc(title)}"` : ""}>${label}</button>`;
+  const myReq = reqs.find(r => r.requester === ME.name), late = myReq && new Date(myReq.takeover_after) < new Date();
+  const asks = mine ? reqs : [];
   return `<span class="owner">${i.owner ? `<span class="pill" title="since ${esc(dt(i.owned_at))}">👤 ${mine ? "You" : esc(i.owner_name || i.owner)}</span>` : `<span class="pill dim">Unassigned</span>`}
-    ${!mine && canDo("warroom_post") ? `<button class="ghost" data-own="take" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px">Take ownership</button>` : ""}
-    ${lead ? `<button class="ghost" data-own="assign" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px">${i.owner ? "Reassign" : "Assign"}</button>` : ""}
-    ${i.owner && (mine || lead) ? `<button class="ghost" data-own="release" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px">Release</button>` : ""}</span>`;
+    ${!i.owner && can ? btn("take", "Take ownership") : ""}
+    ${mine ? btn("handover", "Hand over…", "Delegate this MI to someone else; they are told at once") : ""}
+    ${i.owner && !mine && can && !myReq ? btn("request", "Request ownership…", `Ask ${i.owner_name || i.owner}; they allow or decline`) : ""}
+    ${myReq ? `<span class="pill" title="${esc(myReq.note)}">⏳ asked ${esc(dt(myReq.created_at))}</span>${btn("cancelreq", "Cancel request")}${late && lead ? btn("takeover", "Take over…", "No answer in time: take it, with a reason") : ""}` : ""}
+    ${ME.admin && i.owner && !mine && !myReq ? btn("takeover", "Take over…", "Admin: take it now, with a reason") : ""}
+    ${lead ? btn("assign", i.owner ? "Reassign…" : "Assign…") : ""}
+    ${i.owner && (mine || lead) ? btn("release", "Release") : ""}
+    ${btn("history", "History", "Every change of owner on this MI")}
+    ${asks.map(r => `<span class="pill" style="border-color:var(--warn)">✋ ${esc(r.requester_name)} asks for it: “${esc(r.note)}”</span>
+      <button class="primary" data-own="allow" data-r="${r.id}" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px">Hand it over</button>
+      <button class="ghost" data-own="decline" data-r="${r.id}" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px">Decline</button>`).join("")}</span>`;
+}
+async function pickPerson(title, text, ok, exclude = []) {
+  const ppl = (await api("/api/people")).filter(p => !exclude.includes(p.login));
+  return dlg({title, text, input: "select", options: ppl.map(p => [p.login, `${p.name} · ${p.team || p.role}`]), ok});
 }
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-own]"); if (!b) return;
   e.preventDefault(); e.stopPropagation();
-  const n = b.dataset.n, action = b.dataset.own, body = {action};
-  if (action === "assign") {
-    const ppl = await api("/api/people");
-    const login = await dlg({title: `Assign ${n}`, text: "Who owns this major incident? It appears under their <b>My MIs</b>.", input: "select",
-                             options: ppl.map(p => [p.login, `${p.name} · ${p.team || p.role}`]), value: ME.name, ok: "Assign"});
-    if (!login) return; body.login = login;
-  }
-  try { const r = await post(`/api/mi/${encodeURIComponent(n)}/owner`, body); toast(r.owner ? `${esc(r.owner_name)} owns ${esc(n)}.` : `${esc(n)} is unassigned.`, "ok"); render(true); }
-  catch (x) { toast(esc(x.message), "err"); }
+  const n = b.dataset.n, action = b.dataset.own, enc = encodeURIComponent(n);
+  const ask = (title, text, ok, required = true) => dlg({title, text, input: "textarea", ok, required, placeholder: "Recorded in the MI's ownership history"});
+  try {
+    let r;
+    if (action === "take" || action === "release") {
+      let reason = "";
+      if (action === "release" && b.closest(".owner")?.querySelector(".pill")?.textContent.includes("You") === false) {
+        reason = await ask(`Release ${n}?`, "It is someone else's MI: say why (they are told).", "Release"); if (!reason) return; }
+      r = await post(`/api/mi/${enc}/owner`, {action, reason});
+      toast(r.owner ? `You own ${esc(n)}.` : `${esc(n)} is unassigned.`, "ok");
+    } else if (action === "assign") {
+      const login = await pickPerson(`Assign ${n}`, "Who owns this major incident? It appears under their <b>My MIs</b>.", "Next"); if (!login) return;
+      const reason = await ask(`Why?`, "Needed when it replaces the current owner (they are told). Optional otherwise.", "Assign", false);
+      if (reason === null) return;
+      r = await post(`/api/mi/${enc}/owner`, {action, login, reason});
+      toast(`${esc(r.owner_name)} owns ${esc(n)}.`, "ok");
+    } else if (action === "handover") {
+      const to = await pickPerson(`Hand over ${n}`, "Delegate this MI. It moves to them now; they are told, and it's in the ownership history.", "Next", [ME.name]); if (!to) return;
+      const note = await ask("Handover note", "What they need to know: state, next decision, who's engaged.", "Hand over", false);
+      if (note === null) return;
+      r = await post(`/api/mi/${enc}/owner/handover`, {to, note});
+      toast(`${esc(n)} handed over to ${esc(r.owner_name)}.`, "ok");
+    } else if (action === "request") {
+      const note = await ask(`Request ownership of ${n}`, "The owner gets this and allows or declines. If nobody answers in time, a MIM manager may take over.", "Send request");
+      if (!note) return;
+      r = await post(`/api/mi/${enc}/owner/request`, {note});
+      toast("Request sent to the owner.", "ok");
+    } else if (action === "cancelreq") {
+      const mine = (await api(`/api/owner-requests`)).outgoing.find(x => x.incident === n && x.status === "pending");
+      if (mine) await post(`/api/owner-requests/${mine.id}`, {decision: "cancel"});
+    } else if (action === "allow" || action === "decline") {
+      const answer = action === "decline" ? await ask("Decline", "Tell them why (optional).", "Decline", false) : "";
+      if (answer === null) return;
+      await post(`/api/owner-requests/${b.dataset.r}`, {decision: action === "allow" ? "approve" : "decline", answer});
+      toast(action === "allow" ? "Handed over." : "Declined.", "ok");
+    } else if (action === "takeover") {
+      const reason = await ask(`Take over ${n}`, "The current owner is told, and the reason is kept in the ownership history.", "Take over");
+      if (!reason) return;
+      await post(`/api/mi/${enc}/owner/takeover`, {reason});
+      toast(`You own ${esc(n)}.`, "ok");
+    } else if (action === "history") {
+      const h = await api(`/api/mi/${enc}/owner/history`), d = $("#drawer");
+      d.innerHTML = `<div class="row"><h2 style="margin:0">Ownership of ${esc(n)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>${ownTable(h, false)}`;
+      d.classList.add("open"); return;
+    }
+    render(true);
+  } catch (x) { toast(esc(x.message), "err", 8000); }
 }, true);
+const OWN_VIA = {take: "took it", handover: "handover", request: "on request", takeover: "take-over", assign: "assigned", release: "released", auto: "automatic"};
+function ownTable(h, withInc = true) {
+  return `<div class="tablewrap"><table><thead><tr><th>When</th>${withInc ? "<th>MI</th>" : ""}<th>From</th><th>To</th><th>How</th><th>By</th><th>Reason / note</th></tr></thead><tbody>
+    ${h.map(x => `<tr><td class="small">${esc(dt(x.at))}</td>${withInc ? `<td><a href="#/mi/${esc(x.incident)}">${esc(x.incident)}</a></td>` : ""}
+      <td>${esc(x.from_name || x.from_login || "—")}</td><td>${esc(x.to_name || x.to_login || "nobody")}</td><td><span class="pill">${esc(OWN_VIA[x.via] || x.via)}</span></td>
+      <td>${esc(x.by_name || x.by_login || "")}${x.impersonator ? ` <span class="pill" title="done while impersonating">by ${esc(x.impersonator)}</span>` : ""}</td><td class="small">${esc(x.reason || "")}</td></tr>`).join("")
+      || `<tr><td colspan="7" class="empty">No changes yet.</td></tr>`}</tbody></table></div>`;
+}
+/* the owner hears about requests wherever they are; the one who asked hears the answer */
+async function ownInbox() {
+  if (ME.impersonator || document.querySelector(".dlg-back")) return;
+  let r; try { r = await api("/api/owner-requests"); } catch { return; }
+  ownInbox.seen ||= new Set();
+  for (const q of r.incoming) {
+    if (ownInbox.seen.has("in" + q.id)) continue; ownInbox.seen.add("in" + q.id);
+    const ok = await confirmDlg(`${q.requester_name} asks for ${q.incident}`, `“${q.note}”. Hand the MI over to them? If you don't answer within ${r.timeout_min} min, a MIM manager may take it over.`, "Hand it over", false, "Decline");
+    try { await post(`/api/owner-requests/${q.id}`, {decision: ok ? "approve" : "decline"}); toast(ok ? `${esc(q.incident)} handed over.` : "Declined.", "ok"); if (ROUTE.r === "mi") render(true); } catch (e) { toast(esc(e.message), "err"); }
+  }
+  for (const q of r.outgoing) {
+    const key = "out" + q.id + q.status;
+    if (q.status === "pending" || ownInbox.seen.has(key)) continue;
+    const first = !ownInbox.started; ownInbox.seen.add(key);
+    if (first) continue;
+    if (q.status === "approved") toast(`${esc(q.incident)} is yours: the owner handed it over.`, "ok", 8000);
+    if (q.status === "declined") toast(`Your request for ${esc(q.incident)} was declined${q.answer ? `: ${esc(q.answer)}` : ""}.`, "err", 9000);
+    if (ROUTE.r === "mi") render(true);
+  }
+  ownInbox.started = true;
+}
+setTimeout(() => { ownInbox(); setInterval(ownInbox, 15000); }, 4000);
 /* Focus mode belongs to the MI page: it is left on when you move between MIs, and off anywhere else. */
 let FOCUS = (() => { try { return localStorage.getItem("mi.focus") === "1"; } catch { return false; } })();
 function applyFocus() {
@@ -1839,7 +1923,7 @@ async function remHostsPage() {
     ${d.hosts.map(h => `<tr><td><b class="mono">${esc(h.name)}</b>${h.notes ? `<div class="small dim">${esc(h.notes)}</div>` : ""}</td><td>${h.os === "windows" ? "Windows · WinRM" : "Linux · SSH"}</td><td>${envPill(h.env)}</td>
       <td class="mono small">${esc(h.ci || "—")}</td><td class="mono small">${esc(h.address || "")}</td><td class="mono small" style="max-width:220px;overflow-wrap:anywhere">${esc(h.health_url || "")}</td>
       <td>${remOk(h.in_awx)}${h.synced_at ? `<div class="small dim">${esc(tm(h.synced_at))}</div>` : ""}${!h.in_awx && d.awx_mode === "emulator" ? `<div><button class="small" data-rem="host-push" data-k="${esc(h.name)}">Add to AWX inventory</button></div>` : ""}</td>
-      <td class="nowrap"><button class="ghost small" data-rem="host-edit" data-k="${esc(h.name)}">Edit</button><button class="ghost small" data-rem="host-del" data-k="${esc(h.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="empty">No hosts yet: sync from AWX or add one.</td></tr>`}
+      <td class="nowrap">${h.env === "lab" && h.in_awx ? `<button class="small" data-rem="host-test" data-k="${esc(h.name)}">Test…</button>` : ""}<button class="ghost small" data-rem="host-edit" data-k="${esc(h.name)}">Edit</button><button class="ghost small" data-rem="host-del" data-k="${esc(h.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="empty">No hosts yet: sync from AWX or add one.</td></tr>`}
     </tbody></table></div></div>
   <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Target groups</h2><span class="spacer"></span><button class="primary" data-rem="group-new">Add group…</button></div>
     <p class="small muted">An action is mapped to one group: the most it may ever touch. The MI's CMDB impact and the AWX inventory narrow it further for each MI.</p>
@@ -1969,6 +2053,33 @@ async function remClick(e) {
           {k: "notes", label: "Notes", value: h.notes || ""}],
           async v => { await remPut("hosts", v); toast(`Host ${esc(v.name)} saved.`, "ok"); });
         break; }
+      case "host-test": {
+        const acts = d.actions.filter(a => a.enabled);
+        const dr = $("#drawer");
+        dr.innerHTML = `<div class="row"><h2 style="margin:0">Test on ${esc(k)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+          <p class="small muted">Runs through AWX on this <b>Lab</b> host only, outside any MI: no CMDB or target-group check. Start with the connection test, then a dry run, then for real. Recorded in the audit log.</p>
+          <div class="form" style="margin-top:8px">
+            <label for="ht-a">What</label><div class="fv"><select id="ht-a"><option value="ping">Connection test (SSH + sudo)</option>${acts.map(a => `<option value="${esc(a.action)}">${esc(a.label || a.action)} · ${esc(a.template)}</option>`).join("")}</select></div>
+            <label for="ht-s">Service</label><div class="fv"><input id="ht-s" placeholder="e.g. nginx" autocomplete="off"><span class="src">passed as <span class="mono">service</span> when the action allows it</span></div>
+            <label>Mode</label><div class="fv"><label style="padding:0;color:var(--text)"><input type="radio" name="ht-m" value="check" checked> Dry run (check mode)</label><label style="padding:0;color:var(--text)"><input type="radio" name="ht-m" value="run"> For real (then the verify template)</label></div>
+          </div>
+          <div class="row"><span class="spacer"></span><button class="primary" id="ht-go">Run</button></div><div id="ht-out" style="margin-top:10px"></div>`;
+        dr.classList.add("open");
+        const sync = () => { const ping = $("#ht-a").value === "ping"; $("#ht-s").disabled = ping; dr.querySelectorAll("input[name=ht-m]").forEach(x => x.disabled = ping); };
+        $("#ht-a").onchange = sync; sync();
+        $("#ht-go").onclick = async () => {
+          const o = $("#ht-out"), act = $("#ht-a").value, mode = act === "ping" ? "run" : dr.querySelector("input[name=ht-m]:checked").value;
+          $("#ht-go").disabled = true; o.innerHTML = `<div class="small muted"><span class="spin"></span> AWX is running it on ${esc(k)}…</div>`;
+          try {
+            const r = await post(`/api/admin/remediation/hosts/${encodeURIComponent(k)}/test`, {action: act, job_type: mode, vars: {service: $("#ht-s").value.trim()}});
+            const job = j => `<div class="small" style="margin-top:6px"><b>${esc(j.name)}</b> · AWX job ${j.r.job_id} · <b>${esc(j.r.status)}</b>${j.r.elapsed ? ` · ${j.r.elapsed}s` : ""}${j.r.explanation ? `<div style="color:var(--crit)">${esc(j.r.explanation)}</div>` : ""}
+              <pre class="mono small" style="white-space:pre-wrap;margin:4px 0;max-height:260px;overflow:auto">${esc((j.r.log || []).join("\n"))}</pre></div>`;
+            o.innerHTML = `<div class="row">${stPill(r.ok ? "ok" : "fail")}<span class="small">${r.ok ? "Worked" : "Failed"}: ${esc(r.template)} (${r.job_type === "check" ? "dry run" : "for real"})</span></div>`
+              + job({name: r.template, r: r.run}) + (r.verify ? job({name: "Verify", r: r.verify}) : "");
+          } catch (e) { o.innerHTML = `<div class="small" style="color:var(--crit)">${esc(e.message)}</div>`; }
+          $("#ht-go").disabled = false;
+        };
+        break; }
       case "host-push": {
         const r = await post(`/api/admin/remediation/hosts/${encodeURIComponent(k)}/push-awx`);
         toast(`${esc(k)} is in AWX inventory '${esc(r.inventory)}' (real host: AWX connects over ${d.hosts.find(x => x.name === k)?.os === "windows" ? "WinRM" : "SSH"}).`, "ok", 8000); render(true); break; }
@@ -2052,6 +2163,7 @@ async function impDrawer() {
     <p class="small muted">For demos of other personas and for support. ${r.consent === "consent" ? "The person must <b>accept</b> in the MI Cockpit (unless they pre-consented)." : r.consent === "notify" ? "The person is <b>notified</b>." : "The person is not asked."}
     Lasts up to ${r.minutes} min. ${r.decisions ? "Decisions (approve, resolve, post) are allowed and recorded as theirs, by you." : "View and chat only: decisions are off while impersonating."} Microsoft 365 and e-mail actions are off. Everything is in the audit trail.</p>
     <input type="search" id="imp-q" placeholder="Find a person" style="width:100%;margin:6px 0" autocomplete="off">
+    <div id="imp-none" class="empty small" hidden>No one matches. Search by name, team or role.</div>
     <div id="imp-list" style="max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:8px">${r.targets.map(t => `<label class="shp" data-q="${esc((t.name + " " + t.team + " " + t.role_label).toLowerCase())}"><input type="radio" name="imp-t" value="${esc(t.login)}">
       <span><b>${esc(t.name)}</b> <span class="small dim">${esc(t.team)}</span><br><span class="small muted">${esc(t.role_label)}${t.preconsented ? " · pre-consented" : ""}</span></span></label>`).join("") || `<div class="empty small">Nobody you may act as.</div>`}</div>
     <label class="small" for="imp-reason" style="display:block;margin-top:10px">Reason (kept in the audit trail)</label>
@@ -2059,7 +2171,20 @@ async function impDrawer() {
     <div id="imp-st" class="small" style="min-height:20px;margin-top:6px"></div>
     <div class="row"><span class="spacer"></span><button class="primary" id="imp-go">Request</button></div>`;
   d.classList.add("open");
-  $("#imp-q").oninput = e => { const q = e.target.value.trim().toLowerCase(); d.querySelectorAll("#imp-list .shp").forEach(l => l.hidden = !!q && !l.dataset.q.includes(q)); };
+  const impFilter = () => {
+    const q = $("#imp-q").value.trim().toLowerCase(), rows = [...d.querySelectorAll("#imp-list .shp")];
+    rows.forEach(l => l.hidden = !!q && !q.split(/\s+/).every(w => l.dataset.q.includes(w)));
+    const vis = rows.filter(l => !l.hidden);
+    $("#imp-none").hidden = !!vis.length || !rows.length;
+    return vis;
+  };
+  $("#imp-q").addEventListener("input", impFilter);
+  $("#imp-q").addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const vis = impFilter();
+    if (vis.length === 1) { vis[0].querySelector("input").checked = true; $("#imp-reason").focus(); }
+  });
   $("#imp-go").onclick = async () => {
     const t = d.querySelector("input[name=imp-t]:checked")?.value, st = $("#imp-st");
     if (!t) { st.textContent = "Pick a person."; return; }
@@ -2452,7 +2577,7 @@ async function intBanner() {
 const ADM_NAV = [
   ["Connections", [["integrations", "Integrations", "*"]]],
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
-  ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"]]],
+  ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
   ["Remediation", [["awx", "AWX"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["remguard", "Guard rails"]]],
   ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
@@ -2466,6 +2591,7 @@ const GROUPS = {
   appdynamics: ["AppDynamics", ["appdynamics"], "Health-rule violations on applications, tiers and business transactions (Controller REST, OAuth API client with a read-only role). Used by the Context, ERP and cloud agents."],
   email: ["E-mail", ["email"], "Outgoing e-mail for sharing RCA reports. <b>Recipients must be in the allowed domains</b> (empty = the e-mail domains of registered users); anything else is refused on the server, whoever sends it. <b>smtp</b> sends through your relay or Exchange Online SMTP AUTH from one service address with the sender as Reply-To; <b>graph</b> sends from each person's own Microsoft 365 mailbox (they consent to Mail.Send when connecting). The demo uses the mail emulator (mailbox on port 8025)."],
   litellm: ["AI models (LiteLLM)", ["litellm"], "Model calls only reword text; numbers, tags and decisions always come from code. Mode <b>rules</b> calls no model."],
+  ownership: ["MI ownership", [], "Who owns an MI and how it changes hands. Unowned: anyone who may own MIs <b>takes</b> it. Owned: the owner <b>hands it over</b> (at once, with a note), or someone <b>requests</b> it and the owner allows or declines. If the owner doesn't answer within the time below, a MIM manager who asked may <b>take over</b> with a reason; admins may at any time. MIM managers can still <b>reassign</b>, with a reason when it replaces an owner. Every change is listed below, on the MI's timeline and as a ServiceNow work note."],
   impersonation: ["Impersonation", [], "Lets admins <b>act as another user</b> — to demo several personas or to support someone — in a regulated way: off by default; you choose <b>who</b> may impersonate and <b>whom</b>; the person must <b>accept</b> (or is notified; people can pre-consent in their profile); sessions <b>expire</b>; decisions can be kept off; Microsoft 365 and e-mail actions are always off. Every action is recorded under the person <b>and</b> the impersonator (timeline, war room, approvals, audit), and every session is listed below."],
   agentbehaviour: ["Agent behaviour", [], "How autonomous the agents are. The <b>War-room Action agent</b> reads every war-room message (MI Cockpit and Teams) and proposes the next step to the MI owner — resolve, move to Monitoring, a remediation action, an update, bringing in a team. Proposals appear on the MI and in the full-screen chat; <b>nothing happens until the owner confirms</b>, except moving to Monitoring when you allow it below."],
   telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
@@ -2565,14 +2691,14 @@ VIEWS.admin = async () => {
     body = await remHostsPage();
   } else if (tab === "remactions") {
     body = await remActionsPage();
-  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard", "ownership"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation", ownership: "ownership"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
-      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}`;
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;

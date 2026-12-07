@@ -94,6 +94,8 @@ TEMPLATES = [
     _tpl(7, "Linux - Stop service", "linux_stop_service.yml", "Lab fault injection: stop a service"),
     _tpl(8, "Windows - Restart service", "win_restart_service.yml", "win_service restart over WinRM"),
     _tpl(9, "Windows - Check service", "win_check_service.yml", "Fails unless the Windows service is running"),
+    _tpl(10, "Linux - Ping", "linux_ping.yml", "Connection test: SSH, Python, sudo"),
+    _tpl(11, "Windows - Ping", "win_ping.yml", "Connection test: WinRM"),
 ]
 CRED_TYPES = [{"id": 1, "name": "Machine", "kind": "ssh", "managed": True},
               {"id": 2, "name": "Source Control", "kind": "scm", "managed": True}]
@@ -435,6 +437,8 @@ def _emulate(jid: int, host: dict, playbook: str, xv: dict, check: bool, first: 
         if not check:
             _set_svc(name, svc, "stopped")
         return "ok", state != "stopped", f"{svc} stopped"
+    if playbook in ("linux_ping.yml", "win_ping.yml"):
+        return "ok", False, "pong (emulated host)"
     if playbook in ("linux_check_service.yml", "win_check_service.yml"):
         return ("ok", False, f"{svc} is {state}") if state == "running" else ("failed", False, f"{svc} is {state}")
     return "failed", False, f"the emulator has no behaviour for {playbook}"

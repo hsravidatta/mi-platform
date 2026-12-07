@@ -231,6 +231,21 @@ working, the platform stops the workflow, withdraws pending approvals, records a
 MI directly; the RCA follows as usual. (Running workflows keep their old behaviour through a Temporal patch,
 `verify-fail-manual-v1`.)
 
+### 4.3a MI ownership: handover, request, take-over
+| How | Who | What happens |
+|---|---|---|
+| **Take** | anyone who may own MIs | only when nobody owns it |
+| **Hand over…** | the owner (admins too) | delegates at once with a note; the new owner is told |
+| **Request ownership…** | anyone who may own MIs | the owner gets an Allow / Decline prompt in the Cockpit (and on the MI) |
+| **Take over…** | a MIM manager whose request got no answer within *Owner's time to answer* (default 10 min); admins at any time | with a reason; the previous owner is told |
+| **Reassign…** | MIM managers, admins | a reason is required when it replaces an owner |
+| **Release** | the owner; MIM managers with a reason | |
+| automatic | — | declaring or resolving an unowned MI makes you its owner |
+
+Every change is a row in `mi_owner_change` (from, to, how, by, reason, request, impersonator), an `owner_changed`
+event on the timeline and a ServiceNow work note; requests are in `mi_owner_request`. The MI's **History** button and
+Admin → Access → **MI ownership** list them. Ownership changes count as decisions while impersonating.
+
 ### 4.4 Impersonation ("act as another user")
 For demos of several personas and for support. Admin → Access → **Impersonation**:
 

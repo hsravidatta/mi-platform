@@ -335,6 +335,8 @@ async def api_workspace(number: str, request: Request) -> dict:
     w["you"] = post_rights(u, w.get("incident"))
     from mi.agents import actions
     w["suggestions"] = await asyncio.to_thread(actions.open_for, number)
+    from mi import ownership
+    w["owner_requests"] = await asyncio.to_thread(ownership.open_for, number)
     return w
 
 
@@ -591,18 +593,11 @@ def warroom_join(number: str, request: Request) -> dict:
 def auto_own(number: str, u: dict, why: str) -> None:
     """An MI that nobody owns is given to the person acting on it (declaring, marking resolved), so it is never
     closed without an owner. An existing owner is never replaced."""
-    name = u.get("display", u["name"])
-    row = db.q1("UPDATE mi_incident SET owner=%s, owner_name=%s, owned_at=now() WHERE number=%s AND owner IS NULL "
-                "RETURNING sys_id", (u["name"], name, number))
-    if not row:
-        return
-    events.emit(number, name, "owner_changed", f"{name} owns this MI (automatically: {why})", actor_type="human")
+    from mi import ownership
     try:
-        if row["sys_id"]:
-            from mi.clients.servicenow import ServiceNow
-            ServiceNow().work_note("incident", row["sys_id"], f"MI owner in the MI Cockpit: {name} ({why})")
-    except Exception as exc:
-        log.info("owner work note failed: %s", exc)
+        ownership.change(number, u["name"], "auto", u, why, only_if_unowned=True)
+    except ownership.OwnershipError as exc:
+        log.info("auto-own %s: %s", number, exc)
 
 
 async def _wf_running(number: str) -> bool:
@@ -862,44 +857,105 @@ async def context_refresh(number: str, request: Request) -> dict:
 # ------------------------------------------------------------------ ownership + incident views
 @app.post("/api/mi/{number}/owner")
 def set_owner(number: str, request: Request, body: dict = Body(...)) -> dict:
-    """take: the caller owns it · release: nobody · assign: give it to someone (MIM managers / admins)."""
+    """take: an unowned MI · release: nobody · assign: a MIM manager gives it to someone (a reason when it replaces an
+    owner). Someone else's MI: ask for it (/owner/request), or its owner hands it over (/owner/handover)."""
+    from mi import ownership
     u = need_user(request)
+    not_while_impersonating(u, "approve")
     action = body.get("action")
-    row = db.q1("SELECT owner FROM mi_incident WHERE number=%s", (number,))
+    row = db.q1("SELECT owner, owner_name FROM mi_incident WHERE number=%s", (number,))
     if not row:
         raise HTTPException(404, "no such incident")
     lead = access.can(u["role"], "declare") or access.is_admin(u)
-    if action == "take":
-        if not (access.can(u["role"], "warroom_post") or lead):
-            raise HTTPException(403, "your role can't own incidents")
-        login, name = u["name"], u.get("display", u["name"])
-    elif action == "release":
-        if row["owner"] != u["name"] and not lead:
-            raise HTTPException(403, "only the owner or a MIM manager can release it")
-        login, name = None, None
-    elif action == "assign":
-        if not lead:
-            raise HTTPException(403, "only MIM managers and admins can assign incidents")
-        login = str(body.get("login") or "")
-        p = access._person(login=login)
-        if not p or p.get("enabled") is False:
-            raise HTTPException(400, "unknown or disabled user")
-        name = p.get("name") or login
-    else:
-        raise HTTPException(400, "action must be take, release or assign")
-    db.q("UPDATE mi_incident SET owner=%s, owner_name=%s, owned_at=CASE WHEN %s::text IS NULL THEN NULL ELSE now() END "
-         "WHERE number=%s", (login, name, login, number))
-    events.emit(number, u.get("display", u["name"]), "owner_changed",
-                f"{name} owns this MI (set by {u.get('display', u['name'])})" if login else f"Ownership released by {u.get('display', u['name'])}",
-                actor_type="human")
+    reason = str(body.get("reason") or "").strip()
     try:
-        inc = db.q1("SELECT sys_id FROM mi_incident WHERE number=%s", (number,))
-        if inc and inc["sys_id"]:
-            from mi.clients.servicenow import ServiceNow
-            ServiceNow().work_note("incident", inc["sys_id"], f"MI owner in the MI Cockpit: {name or 'none'}")
-    except Exception as exc:
-        log.info("owner work note failed: %s", exc)
-    return {"ok": True, "owner": login, "owner_name": name}
+        if action == "take":
+            if not (access.can(u["role"], "warroom_post") or lead):
+                raise HTTPException(403, "your role can't own incidents")
+            if row["owner"] and row["owner"] != u["name"]:
+                raise HTTPException(409, f"{row['owner_name'] or row['owner']} owns this MI: ask them for it, or they hand it over")
+            out = ownership.change(number, u["name"], "take", u, reason)
+        elif action == "release":
+            if row["owner"] != u["name"] and not lead:
+                raise HTTPException(403, "only the owner or a MIM manager can release it")
+            if row["owner"] and row["owner"] != u["name"] and not reason:
+                raise HTTPException(400, "a reason is required to release someone else's MI")
+            out = ownership.change(number, None, "release", u, reason)
+        elif action == "assign":
+            if not lead:
+                raise HTTPException(403, "only MIM managers and admins can assign incidents")
+            if row["owner"] and row["owner"] not in (u["name"], body.get("login")) and not reason:
+                raise HTTPException(400, f"{row['owner_name'] or row['owner']} owns this MI: give a reason to reassign it")
+            out = ownership.change(number, str(body.get("login") or ""), "assign", u, reason)
+        else:
+            raise HTTPException(400, "action must be take, release or assign")
+    except ownership.OwnershipError as exc:
+        raise HTTPException(exc.code, str(exc)) from exc
+    return {"ok": True, "owner": out["owner"], "owner_name": out["owner_name"]}
+
+
+def _own(fn, *a):
+    from mi import ownership
+    try:
+        return fn(*a)
+    except ownership.OwnershipError as exc:
+        raise HTTPException(exc.code, str(exc)) from exc
+
+
+@app.post("/api/mi/{number}/owner/handover")
+def owner_handover(number: str, request: Request, body: dict = Body(...)) -> dict:
+    """The owner delegates the MI to someone (immediately; they are told). Logged with the note."""
+    from mi import ownership
+    u = need_user(request)
+    not_while_impersonating(u, "approve")
+    return _own(ownership.handover, number, u, str(body.get("to") or ""), str(body.get("note") or ""))
+
+
+@app.post("/api/mi/{number}/owner/request")
+def owner_request(number: str, request: Request, body: dict = Body(...)) -> dict:
+    from mi import ownership
+    u = need_user(request)
+    not_while_impersonating(u, "approve")
+    return _own(ownership.request, number, u, str(body.get("note") or ""))
+
+
+@app.post("/api/owner-requests/{rid}")
+def owner_request_decide(rid: int, request: Request, body: dict = Body(...)) -> dict:
+    """{decision: approve | decline (the owner) | cancel (the one who asked), answer}"""
+    from mi import ownership
+    u = need_user(request)
+    not_while_impersonating(u, "approve")
+    return _own(ownership.decide, rid, u, str(body.get("decision") or ""), str(body.get("answer") or ""))
+
+
+@app.post("/api/mi/{number}/owner/takeover")
+def owner_takeover(number: str, request: Request, body: dict = Body(...)) -> dict:
+    from mi import ownership
+    u = need_user(request)
+    not_while_impersonating(u, "approve")
+    return _own(ownership.takeover, number, u, str(body.get("reason") or ""))
+
+
+@app.get("/api/owner-requests")
+def owner_inbox(request: Request) -> dict:
+    from mi import ownership
+    return ownership.inbox(need_user(request)["name"])
+
+
+@app.get("/api/mi/{number}/owner/history")
+def owner_history(number: str, request: Request) -> list[dict]:
+    from mi import ownership
+    need_user(request)
+    return ownership.history(number)
+
+
+@app.get("/api/admin/ownership-log")
+def owner_log(request: Request) -> list[dict]:
+    from mi import ownership
+    u = need_user(request)
+    if not access.is_admin(u):
+        raise HTTPException(403, "admins only")
+    return ownership.history(None)
 
 
 @app.get("/api/people")

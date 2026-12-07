@@ -420,11 +420,16 @@ def evaluate(number: str, step: dict, cli=None) -> dict:
         out["reason"] = "target group missing or disabled"
         return out
     allow_real = bool(g["allow_real"]) and bool(_set("rem_allow_real", False))
+    cmdb_lab_exempt = _set("rem_cmdb_check", "real_only") == "real_only"
     impact = _impact(number)
     inv_name = _set("awx_inventory", "MI Lab")
     inv = cli.inventory(inv_name)
     in_awx = {h["name"] for h in cli.hosts(inv["id"])} if inv else set()
     rows = {r["name"]: r for r in db.q("SELECT * FROM mi_rem_host WHERE name = ANY(%s)", (list(g["hosts"]),))}
+    # Lab hosts skip the CMDB check only when the CMDB names none of the group's hosts for this MI (e.g. an incident
+    # without a CI): when it does, it says which hosts are affected, and only those are targeted.
+    named = {n for n, r in rows.items() if {n, r["ci"]} & impact}
+    cmdb_lab_exempt = cmdb_lab_exempt and not named
     for name in g["hosts"]:
         h = rows.get(name)
         why = []
@@ -434,7 +439,7 @@ def evaluate(number: str, step: dict, cli=None) -> dict:
             if h["env"] == "real" and not allow_real:
                 why.append("marked Real; Real hosts are not allowed" +
                            (" in this group" if _set("rem_allow_real", False) else " (master switch off)"))
-            if not ({name, h["ci"]} & impact):
+            if not ({name, h["ci"]} & impact) and not (h["env"] == "lab" and cmdb_lab_exempt):
                 why.append(f"not in the MI's CMDB impact (CI {h['ci'] or name})")
         if name not in in_awx:
             why.append(f"not in AWX inventory '{inv_name}'")
@@ -446,7 +451,8 @@ def evaluate(number: str, step: dict, cli=None) -> dict:
     n = len(g["hosts"])
     out["checks"] += [
         {"name": "CMDB impact", "ok": any(not any("CMDB" in w for w in x["why"]) for x in out["hosts"]),
-         "detail": f"{sum(1 for x in out['hosts'] if not any('CMDB' in w for w in x['why']))} of {n} host(s) in the MI's impact"},
+         "detail": (f"the CMDB names none of the {n} host(s) for this MI: Lab hosts may run, Real hosts may not"
+                    if cmdb_lab_exempt else f"{len(named)} of {n} host(s) in the MI's impact")},
         {"name": "Target group", "ok": n > 0, "detail": f"'{g['name']}': {n} host(s); Real hosts {'allowed' if allow_real else 'not allowed'}"},
         {"name": "AWX inventory", "ok": bool(inv) and any(x["host"] in in_awx for x in out["hosts"]),
          "detail": f"'{inv_name}': " + (f"{sum(1 for x in out['hosts'] if x['host'] in in_awx)} of {n} present" if inv else "not found")},
@@ -515,7 +521,7 @@ def _summ(e: dict) -> str | None:
                  "runner_on_failed": "FAILED", "runner_on_unreachable": "UNREACHABLE",
                  "runner_on_skipped": "skipping"}[ev]
         msg = ((d.get("res") or {}).get("msg") or (d.get("res") or {}).get("stdout") or "")
-        return f"{state}: [{host}]" + (f" {str(msg)[:160]}" if msg and state != "ok" else "")
+        return f"{state}: [{host}]" + (f" {str(msg)[:160]}" if msg else "")
     if ev == "playbook_on_stats":
         return "PLAY RECAP"
     return None
@@ -619,6 +625,54 @@ def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callabl
         else:
             done += b
     return {"ok": True, "hosts_done": done, "jobs": [{k: j[k] for k in ("job_id", "status")} for j in jobs]}
+
+
+PING = "Connection test (SSH/WinRM + sudo)"
+
+
+def test_host(name: str, action_key: str, variables: dict, job_type: str, by: str) -> dict:
+    """Admin → Hosts → Test: run a mapped action (or the connection test) on ONE Lab host, outside any MI.
+    No CMDB or target-group check (that's what MIs are for); Real hosts are refused. Logged in the audit log."""
+    h = db.q1("SELECT * FROM mi_rem_host WHERE name=%s", (name,))
+    if not h:
+        raise ValueError(f"no host '{name}'")
+    if h["env"] != "lab":
+        raise ValueError("tests run on Lab hosts only: Real hosts are touched only by an approved MI step")
+    if not h["in_awx"]:
+        raise ValueError("the host is not in the AWX inventory (Add to AWX inventory, or Sync hosts)")
+    if job_type not in ("check", "run"):
+        raise ValueError("job type: check or run")
+    cli = _awx()
+    if action_key == "ping":
+        tname = "Windows - Ping" if h["os"] == "windows" else "Linux - Ping"
+        cred = next((c["name"] for c in credentials() if c["os"] == h["os"] and c["awx_id"]), "")
+        a = {"credential": cred, "verify_template": "", "allowed_vars": [], "extra_vars": {}}
+    else:
+        a = action(action_key)
+        if not a:
+            raise ValueError(f"action {action_key} is not mapped")
+        tname = a["template"]
+    t = cli.template(tname)
+    if not t:
+        raise ValueError(f"job template '{tname}' not found in AWX")
+    allowed = set(a.get("allowed_vars") or [])
+    xv = {**(a.get("extra_vars") or {}), **{k: v for k, v in (variables or {}).items() if k in allowed and v not in ("", None)},
+          "mi_incident": "TEST", "mi_step": f"test by {by}"}
+    step = {"id": "TEST", "action": action_key}
+    res = _run_job(None, step, None, "test", int(t["id"]), [name], xv, _credential_id(a.get("credential", "")), job_type,
+                   template_name=tname)
+    out = {"template": tname, "job_type": job_type, "run": res}
+    if res["status"] == "successful" and job_type == "run" and a.get("verify_template"):
+        vt = cli.template(a["verify_template"])
+        if vt:
+            out["verify"] = _run_job(None, step, None, "test", int(vt["id"]), [name], xv,
+                                     _credential_id(a.get("credential", "")), "run", template_name=a["verify_template"])
+    ok = res["status"] == "successful" and (out.get("verify") or {}).get("status", "successful") == "successful"
+    from mi import runtime
+    runtime.audit(by, "remediation", f"host {name}", f"test: {tname} ({'dry run' if job_type == 'check' else 'for real'}) "
+                  f"{json.dumps({k: v for k, v in xv.items() if not k.startswith('mi_')})} → {'ok' if ok else 'FAILED'} "
+                  f"(AWX job {res['job_id']})")
+    return {**out, "ok": ok}
 
 
 def runs(number: str) -> list[dict]:

@@ -176,6 +176,10 @@ DEFS: list[Def] = [
     Def("imp_allow_decisions", "impersonation", "Allow decisions while impersonating", "bool", None, "IMP_ALLOW_DECISIONS",
         "approve, reject, declare, resolve, post updates as the person (recorded as 'X as Y'); off = view and chat only",
         default=False),
+    # MI ownership
+    Def("owner_request_timeout_min", "ownership", "Owner's time to answer a request (minutes)", "int", None,
+        "OWNER_REQUEST_TIMEOUT_MIN", "after this a MIM manager who asked may take over, with a reason; admins may at any time",
+        default=10),
     # Vault (secrets for remediation)
     Def("vault_provider", "vault", "Where secrets are kept", "select", None, "VAULT_PROVIDER",
         "local = encrypted in the platform's database · hashicorp = HashiCorp Vault / OpenBao (KV v2) · "
@@ -225,6 +229,9 @@ DEFS: list[Def] = [
         "hosts per AWX job; a target group can lower it", default=5),
     Def("rem_stop_on_failure", "remediation", "Stop and roll back on the first failed batch", "bool", None,
         "REM_STOP_ON_FAILURE", "runs the mapped rollback template on the failed batch", default=True),
+    Def("rem_cmdb_check", "remediation", "CMDB impact check", "select", None, "REM_CMDB_CHECK",
+        "real_only = Lab hosts may run without being in the MI's CMDB impact (dev / test machines) · all = every host "
+        "must be in the impact", ["real_only", "all"], default="real_only"),
     Def("rem_allow_real", "remediation", "Allow hosts marked Real", "bool", None, "REM_ALLOW_REAL",
         "master switch: off = only Lab hosts are ever touched, whatever the target groups say", default=False),
     # War-room Action agent
@@ -441,6 +448,8 @@ def init() -> None:
     db.q(_actions.SQL)
     from mi import impersonation as _imp
     db.q(_imp.SQL)
+    from mi import ownership as _own
+    db.q(_own.SQL)
     from mi import remediation as _rem, vault as _vault
     db.q(_vault.SQL)
     db.q(_rem.SQL)

@@ -157,6 +157,20 @@ async def host_push(name: str, request: Request) -> dict:
         raise HTTPException(502, str(exc)[:300]) from exc
 
 
+@router.post("/api/admin/remediation/hosts/{name}/test")
+async def host_test(name: str, request: Request, body: dict = Body(...)) -> dict:
+    """{action: 'ping' | mapped action, vars: {service: …}, job_type: check | run} on one Lab host, outside any MI."""
+    u = admin(request)
+    _guard(u)
+    try:
+        return await asyncio.to_thread(remediation.test_host, name, body.get("action", "ping"), body.get("vars") or {},
+                                       body.get("job_type", "check"), actor(u))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300]) from exc
+
+
 @router.post("/api/admin/remediation/credentials/{name}/sync")
 async def cred_sync(name: str, request: Request) -> dict:
     u = admin(request)
