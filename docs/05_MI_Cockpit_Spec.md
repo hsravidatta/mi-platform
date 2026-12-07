@@ -58,6 +58,12 @@ or key opens help for the current page.
   *Mark resolved*, which resolves it directly and drafts the RCA. *Mark resolved* shows for anyone who may resolve on
   every declared MI that is not closed — it is the primary button when the MI waits for people or has stopped; if
   agents are still working, the dialog says they will be stopped (docs/14 §4.3).
+- **Mark resolved** is also there for the MI's **owner**, whatever their role (an MI can be handed over to an
+  engineer), besides MIM managers and admins.
+- **@mentions.** In the war-room composer and the war-room / exec update editors, `@` lists people — war-room
+  members first, then everyone with a Cockpit login, and `@mi` (the agent) — filtered as you type; ↑ ↓ and
+  Enter / Tab insert the handle (the Cockpit login, e.g. `@arjun.mehta`). Mentions are highlighted in messages
+  (yours in yellow) and the person mentioned gets a notification in the Cockpit with a link to the war room.
 - **Agent proposals.** The War-room Action agent's proposals (resolve, Monitoring, action, update, bring in a team)
   sit above the stepper and in the full-screen chat with **Do it** / **Dismiss**; *resolve* opens the resolve dialog
   prefilled with the war-room message.

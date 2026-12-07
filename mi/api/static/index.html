@@ -325,6 +325,11 @@ body.chatmode>header{display:none}body.chatmode main{max-width:none;padding:0;he
 body.imping>header{top:var(--impbar,0)}
 .awxd{margin:8px 0;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:var(--bg2,transparent)}
 .awxd summary{cursor:pointer}.awxplan table{width:100%;margin-top:4px}.awxplan .steps li{grid-template-columns:24px 140px 1fr}
+.mpop{position:fixed;z-index:400;width:370px;max-height:280px;overflow:auto;background:var(--panel);border:1px solid var(--line2);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:4px}
+.mpop .mopt{display:flex;flex-direction:row;gap:10px;align-items:center;text-align:left;padding:6px 8px;border-radius:8px;cursor:pointer}.mpop .mopt.on,.mpop .mopt:hover{background:var(--hover)}
+.mpop .av{width:28px;height:28px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;font-size:11px;font-weight:600;flex:none}
+.mpop .who{flex:1;min-width:0;line-height:1.25}.mpop .pill{font-size:10.5px}
+.mention{color:var(--accent);font-weight:600}.mention.me{background:rgba(250,204,21,.18);border-radius:4px;padding:0 2px}
 </style>
 </head>
 <body>
@@ -555,15 +560,23 @@ function parse() {
   return {r: h[0]};
 }
 async function render(soft = false) {
+  if (soft && MENTION.pop) return;                     // don't pull the page from under an open @mention list
   ROUTE = parse();
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === (["mi", "chat"].includes(ROUTE.r) ? "mis" : ROUTE.r)));
   const v = $("#view");
-  const a0 = document.activeElement;
-  const keep = soft ? {y: scrollY, msgs: $(".msgs")?.scrollTop, draft: $("#wr-text")?.value, focus: a0?.id,
-    caret: a0 && /^(INPUT|TEXTAREA)$/.test(a0.tagName) && a0.id ? [a0.selectionStart, a0.selectionEnd] : null,
-    boxes: [...v.querySelectorAll("input[type=search][id]")].map(x => [x.id, x.value])} : null;
+  // what the person is doing is read at the moment the page is swapped (after the fetch), so nothing typed while
+  // the data was loading is lost
+  const snap = () => {
+    const a0 = document.activeElement;
+    return {y: scrollY, msgs: $(".msgs")?.scrollTop, focus: a0?.id,
+      caret: a0 && /^(INPUT|TEXTAREA)$/.test(a0.tagName) && a0.id ? [a0.selectionStart, a0.selectionEnd] : null,
+      texts: [...v.querySelectorAll("textarea[id]:not([readonly])")].map(x => [x.id, x.value, x.defaultValue]),
+      boxes: [...v.querySelectorAll("input[type=search][id]")].map(x => [x.id, x.value])};
+  };
+  let keep = null;
   try {
     const html = await (VIEWS[ROUTE.r] || VIEWS.dash)();
+    if (soft) { if (MENTION.pop) return; keep = snap(); }
     if (ROUTE.r === "admin") v.setAttribute("data-nobrand", ""); else v.removeAttribute("data-nobrand");
     if (html !== undefined) { delete v.dataset.misbound; delete v.dataset.misview; v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html); }
     AFTER[ROUTE.r]?.();
@@ -572,7 +585,7 @@ async function render(soft = false) {
   } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
   if (keep) {
     scrollTo(0, keep.y);
-    if (keep.draft && $("#wr-text")) $("#wr-text").value = keep.draft;
+    for (const [id, val, orig] of keep.texts) { const x = document.getElementById(id); if (x && !x.readOnly && val !== orig) x.value = val; }
     if (keep.msgs != null && $("#msgs")) $("#msgs").scrollTop = keep.msgs;
     for (const [id, val] of keep.boxes) { const x = document.getElementById(id); if (x && x.value !== val) { x.value = val; x.dispatchEvent(new Event("input")); } }
     const f = keep.focus && document.getElementById(keep.focus);
@@ -658,9 +671,9 @@ async function commsPane(i) {
         <span class="small muted">${p.reason ? esc(p.reason) + " · " : ""}drafted ${tm(p.created_at)}${p.due_at ? ` · due ${new Date(p.due_at) < new Date() ? "now" : tm(p.due_at)}` : ""}${p.edited ? " · edited" : ""}</span></div>
       <div class="cm-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px">
         <div><label class="small"><input type="checkbox" id="cm-ch-wr" checked ${d.can_approve ? "" : "disabled"}> <b>War-room channel</b> · technical</label>
-          <textarea id="cm-wr" style="width:100%;min-height:260px;font-size:13px;margin-top:6px" ${d.can_approve ? "" : "readonly"}>${esc(p.warroom_text)}</textarea></div>
+          <textarea id="cm-wr" data-mention style="width:100%;min-height:260px;font-size:13px;margin-top:6px" ${d.can_approve ? "" : "readonly"}>${esc(p.warroom_text)}</textarea></div>
         <div><label class="small"><input type="checkbox" id="cm-ch-ex" ${d.exec_channel ? "checked" : "disabled"} ${d.can_approve ? "" : "disabled"}> <b>Exec channel</b> · business (also the ServiceNow work note)</label>
-          <textarea id="cm-ex" style="width:100%;min-height:260px;font-size:13px;margin-top:6px" ${d.can_approve ? "" : "readonly"}>${esc(p.exec_text)}</textarea></div></div>
+          <textarea id="cm-ex" data-mention style="width:100%;min-height:260px;font-size:13px;margin-top:6px" ${d.can_approve ? "" : "readonly"}>${esc(p.exec_text)}</textarea></div></div>
       ${d.can_approve ? `<div class="row" style="margin-top:10px"><button class="ok" id="cm-post">Approve &amp; post</button><button class="ghost" id="cm-save">Save draft</button>
         <button class="ghost" id="cm-regen" title="Write it again from the latest facts (discards your edits)">Regenerate</button><span class="spacer"></span><button class="bad" id="cm-discard">Discard</button></div>`
         : `<div class="small muted" style="margin-top:8px">${i.owner ? `${esc(i.owner_name || i.owner)} (MI owner) approves this update.` : "A MIM manager approves this update (and becomes the MI owner)."}</div>`}
@@ -1137,7 +1150,7 @@ VIEWS.mi = async () => {
       <h1 title="${esc(i.title)}">${esc(i.title)}</h1>
       <div class="chips" style="margin-top:6px">${(i.impacted_services || [i.service]).filter(Boolean).map(s => `<span class="pill">${esc(s)}</span>`).join("")}</div></div>
     <div class="row">${!i.historical && i.stage !== "RESOLVED" ? `
-      ${canDo("resolve") && i.mode === "mi" && i.declared_at && !["RESOLVED", "REJECTED"].includes(i.stage) ? `<button class="${i.awaiting_manual || i.workflow_stopped ? "primary" : "ghost"}" id="btn-resolve" title="Service is restored: resolve in ${esc(alias("ServiceNow"))} and draft the RCA">Mark resolved</button>` : ""}
+      ${canResolve(i) ? `<button class="${i.awaiting_manual || i.workflow_stopped ? "primary" : "ghost"}" id="btn-resolve" title="Service is restored: resolve in ${esc(alias("ServiceNow"))} and draft the RCA">Mark resolved</button>` : ""}
       ${i.resolve_error && canDo("resolve") ? `<button class="primary" id="btn-retry">Retry resolve</button>` : ""}
       ${i.mode === "mi" && i.declared_at && (i.owner === ME.name || canDo("declare") || ME.admin) ? `<button id="btn-update">Post update now</button>` : ""}
       ${canDo("pause") && !i.workflow_stopped ? `<button id="btn-pause" class="ghost">${i.paused ? "Resume agents" : "Pause agents"}</button>` : ""}` : ""}
@@ -1145,7 +1158,7 @@ VIEWS.mi = async () => {
       ${w.report ? `<a href="/reports/${esc(i.number)}" target="_blank"><button>Open RCA report</button></a>` : ""}</div></div></div>
   ${i.workflow_stopped ? `<div class="now human" style="margin-top:10px"><div class="ic">⚠</div><div style="flex:1"><div class="h">The MI workflow stopped (${esc((i.workflow_status || "").toLowerCase())}) before resolving</div>
     ${i.workflow_failure ? `<div class="d">Failed step: <b class="mono">${esc(i.workflow_failure.step || "—")}</b> · ${esc(i.workflow_failure.message || "")}</div>` : ""}
-    <div class="d">Agents are no longer driving this MI. ${canDo("declare") || ME.admin ? "<b>Resume workflow</b> runs the failed step again and keeps everything already done (declaration, approvals, war room, findings). Or " : ""}${canDo("resolve") ? "use <b>Mark resolved</b> if service is already restored." : "A MIM manager can resume or resolve it."} Details: Temporal UI, workflow mi-${esc(i.number)}.</div></div>
+    <div class="d">Agents are no longer driving this MI. ${canDo("declare") || ME.admin ? "<b>Resume workflow</b> runs the failed step again and keeps everything already done (declaration, approvals, war room, findings). Or " : ""}${canResolve(i) ? "use <b>Mark resolved</b> if service is already restored." : "A MIM manager can resume or resolve it."} Details: Temporal UI, workflow mi-${esc(i.number)}.</div></div>
     ${canDo("declare") || ME.admin ? `<button class="primary" id="btn-wfresume">Resume workflow</button>` : ""}</div>` : ""}
   ${commsDue && tab !== "updates" ? `<div class="now ${i.owner === ME.name || (!i.owner && (canDo("declare") || ME.admin)) ? "human" : ""}" style="margin-top:10px"><div class="ic">✉</div><div style="flex:1">
     <div class="h">${i.comms_pending.kind === "initial" ? "Initial notification" : i.comms_pending.kind === "final" ? "Final update" : "Update"} ready for approval${i.comms_pending.due_at ? ` · due ${new Date(i.comms_pending.due_at) < new Date() ? "now" : tm(i.comms_pending.due_at)}` : ""}</div>
@@ -1158,6 +1171,14 @@ VIEWS.mi = async () => {
     `<a href="#/mi/${esc(i.number)}/${k}" class="${k === tab ? "on" : ""}">${l}${c !== undefined && c !== "" ? `<span class="c">${esc(c)}</span>` : ""}</a>`).join("")}`).join("")}</nav>
   <div>${body(w)}</div></div>`;
 };
+/* Mark resolved: a MIM manager (role 'resolve'), an admin, or the MI's owner — whatever the owner's role, since an
+   MI can be handed over to anyone who may own MIs. Any declared, open MI (the stage says it was declared even if
+   declared_at is missing, e.g. accepted in ServiceNow). */
+function canResolve(i) {
+  const declared = i.declared_at || ["DECLARED", "INVESTIGATING", "MITIGATING", "MONITORING"].includes(i.stage);
+  return i.mode === "mi" && !i.historical && declared && !["RESOLVED", "REJECTED"].includes(i.stage)
+    && (canDo("resolve") || ME.admin || (i.owner && i.owner === ME.name));
+}
 function ownerCtl(i, reqs = []) {
   const lead = canDo("declare") || ME.admin, mine = i.owner && i.owner === ME.name, can = canDo("warroom_post") || lead;
   const btn = (own, label, title = "") => `<button class="ghost" data-own="${own}" data-n="${esc(i.number)}" style="padding:3px 9px;font-size:12.5px" ${title ? `title="${esc(title)}"` : ""}>${label}</button>`;
@@ -1488,7 +1509,7 @@ function composerHtml(i) {
   const can = you ? you.can_post : canDo("warroom_post") && i.stage !== "RESOLVED";
   if (!can) return `<div class="small dim" style="margin-top:8px">Read-only: ${esc(you?.reason || (i.stage === "RESOLVED" ? "the war room is closed (MI resolved)" : "your role can't post"))}.
     ${you && !you.can_post && you.admin && !["RESOLVED", "REJECTED"].includes(i.stage) ? ` <a href="#/admin/users">Admin → Users</a>` : ""}</div>`;
-  return can ? `<div class="composer"><textarea id="wr-text" placeholder="What are you seeing, doing or deciding? Ask the agent with @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
+  return can ? `<div class="composer"><textarea id="wr-text" data-mention placeholder="What are you seeing, doing or deciding? @ to mention someone · @mi status · cause · approvals · next · summary" aria-label="Message"></textarea><button class="primary" id="wr-send">Send</button></div>
       <div class="small dim" style="margin-top:4px">Enter to send · Shift+Enter for a new line · the Scribe tags decisions, actions, customer impact and hypotheses for the RCA and exec updates.</div>` : `<div class="small dim" style="margin-top:8px">${i.stage === "RESOLVED" ? "War room closed (read-only)." : "Read-only for your role."}</div>`;
 }
 function msgsHtml(w) {
@@ -1596,7 +1617,14 @@ function msgHtml(m) {
   const agent = m.source === "agent", me = !agent && m.author === CACHE.myName;
   const tags = (m.tags || []).filter(t => ["decision", "action", "customer_impact", "hypothesis", "observation", "question"].includes(t));
   return `<div class="msg ${agent ? "agent" : ""} ${me ? "me" : ""}" data-id="${m.id}"><div class="meta"><b>${esc(m.author)}</b> ${esc(m.team && !agent ? "· " + m.team : "")} · ${tm(m.ts)}${m.source === "teams" ? " · via Teams" : ""}${m.impersonator ? ` · <span class="pill" title="Posted while ${esc(m.impersonator)} was acting as ${esc(m.author)}">by ${esc(m.impersonator)}</span>` : ""}
-    ${tags.map(t => `<span class="tag ${t}">${t.replace("_", " ")}</span>`).join("")}</div><div class="bub">${esc(m.text)}</div></div>`;
+    ${tags.map(t => `<span class="tag ${t}">${t.replace("_", " ")}</span>`).join("")}</div><div class="bub">${mentionHi(esc(m.text))}</div></div>`;
+}
+function mentionHi(html) {
+  return html.replace(/(^|[\s(>])@([A-Za-z0-9._-]+)/g, (all, pre, h) => {
+    const p = (MENTION.list || []).find(x => x.handle.toLowerCase() === h.toLowerCase().replace(/[.]+$/, ""));
+    const meH = ME.name && h.toLowerCase().replace(/[.]+$/, "") === ME.name.toLowerCase();
+    return `${pre}<span class="mention ${meH ? "me" : ""}" title="${esc(p ? p.name + (p.team ? " · " + p.team : "") : "")}">@${h}</span>`;
+  });
 }
 function wrInit() {
   const box = $("#msgs"); if (box) box.scrollTop = box.scrollHeight;
@@ -1852,6 +1880,74 @@ async function impInbox() {
     try { await post(`/api/impersonate/consent/${q.id}`, {allow: ok}); toast(ok ? `${esc(q.requester_display)} may act as you.` : "Denied.", ok ? "ok" : "err"); } catch (e) { toast(esc(e.message), "err"); }
   }
 }
+/* ---------------------------------------------------------------- @mentions
+   Any textarea with data-mention: typing @ lists people (war room first), filtered as you type; ↑ ↓ to move,
+   Enter or Tab to insert the handle, Esc to close. Handles are Cockpit logins (e.g. @arjun.mehta); @mi is the agent. */
+const MENTION = {list: [], inc: null, at: 0, pop: null, ta: null, start: 0, items: [], sel: 0};
+async function mentionLoad(inc) {
+  if (MENTION.inc === inc && Date.now() - MENTION.at < 60000) return MENTION.list;
+  try { MENTION.list = await api(`/api/mi/${encodeURIComponent(inc)}/mentions`); MENTION.inc = inc; MENTION.at = Date.now(); } catch { MENTION.list = []; }
+  return MENTION.list;
+}
+function mentionInc() { return ["mi", "chat"].includes(ROUTE.r) ? ROUTE.id : null; }
+function mentionClose() { MENTION.pop?.remove(); MENTION.pop = null; MENTION.ta = null; }
+function mentionPick(p) {
+  const ta = MENTION.ta; if (!ta || !p) return;
+  const end = ta.selectionStart, ins = `@${p.handle} `;
+  ta.value = ta.value.slice(0, MENTION.start) + ins + ta.value.slice(end);
+  const pos = MENTION.start + ins.length; ta.setSelectionRange(pos, pos); ta.focus();
+  ta.dispatchEvent(new Event("input", {bubbles: true}));
+  mentionClose();
+}
+function mentionDraw() {
+  const ta = MENTION.ta; if (!ta) return;
+  let pop = MENTION.pop;
+  if (!pop) { pop = MENTION.pop = document.createElement("div"); pop.className = "mpop"; pop.setAttribute("role", "listbox"); document.body.appendChild(pop);
+    pop.addEventListener("mousedown", e => { const it = e.target.closest("[data-i]"); if (it) { e.preventDefault(); mentionPick(MENTION.items[+it.dataset.i]); } }); }
+  pop.innerHTML = MENTION.items.length ? MENTION.items.map((p, k) => `<div class="mopt ${k === MENTION.sel ? "on" : ""}" data-i="${k}" role="option" aria-selected="${k === MENTION.sel}">
+      <span class="av">${p.agent ? "🤖" : esc((p.name || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase())}</span>
+      <span class="who"><b>${esc(p.name)}</b> <span class="mono dim">@${esc(p.handle)}</span><br><span class="small dim">${esc([p.team, p.role].filter(Boolean).join(" · "))}</span></span>
+      ${p.agent ? "" : p.in_room ? `<span class="pill">${p.joined ? "in war room" : "invited"}</span>` : ""}</div>`).join("")
+    : `<div class="small dim" style="padding:8px 10px">No one matches</div>`;
+  const r = ta.getBoundingClientRect(), h = Math.min(pop.scrollHeight, 280);
+  pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 380))}px`;
+  pop.style.top = `${r.top > h + 12 ? r.top - h - 6 : r.bottom + 6}px`;
+  pop.querySelector(".on")?.scrollIntoView({block: "nearest"});
+}
+document.addEventListener("input", async e => {
+  const ta = e.target;
+  if (!ta.matches?.("textarea[data-mention]")) return;
+  const upto = ta.value.slice(0, ta.selectionStart), m = upto.match(/(^|[\s(])@([A-Za-z0-9._-]*)$/);
+  if (!m) { if (MENTION.ta === ta) mentionClose(); return; }
+  const inc = mentionInc(); if (!inc) return;
+  const list = await mentionLoad(inc), q = m[2].toLowerCase();
+  MENTION.ta = ta; MENTION.start = upto.length - m[2].length - 1;
+  MENTION.items = list.filter(p => !q || p.handle.toLowerCase().split(/[._-]/).some(w => w.startsWith(q)) || p.handle.toLowerCase().startsWith(q)
+    || p.name.toLowerCase().split(/\s+/).some(w => w.startsWith(q)) || (q.length >= 3 && (p.name.toLowerCase().includes(q) || (p.team || "").toLowerCase().includes(q)))).slice(0, 8);
+  MENTION.sel = 0; mentionDraw();
+});
+document.addEventListener("keydown", e => {
+  if (!MENTION.pop || e.target !== MENTION.ta) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation();
+    const n = MENTION.items.length; if (n) MENTION.sel = (MENTION.sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n; mentionDraw(); }
+  else if ((e.key === "Enter" || e.key === "Tab") && MENTION.items.length) { e.preventDefault(); e.stopImmediatePropagation(); mentionPick(MENTION.items[MENTION.sel]); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); mentionClose(); }
+}, true);
+document.addEventListener("focusout", e => { if (e.target === MENTION.ta) setTimeout(() => { if (document.activeElement !== MENTION.ta) mentionClose(); }, 150); });
+addEventListener("scroll", () => MENTION.pop && mentionDraw(), true);
+addEventListener("hashchange", mentionClose);
+/* someone @mentioned me: a notification wherever I am, with a link to the MI's war room */
+async function mentionInbox() {
+  if (ME.impersonator) return;
+  try {
+    const r = await api(`/api/me/mentions?after=${mentionInbox.last || 0}`);
+    if (mentionInbox.last) for (const m of r.items.slice().reverse())
+      toast(`<b>${esc(m.author)}</b> mentioned you in <a href="#/mi/${esc(m.incident)}/warroom">${esc(m.incident)}</a>: ${esc(m.text.slice(0, 140))}`, "ok", 12000);
+    mentionInbox.last = r.last;
+  } catch {}
+}
+setTimeout(() => { mentionInbox(); setInterval(mentionInbox, 15000); }, 3000);
+
 /* ---------------------------------------------------------------- Admin → Remediation (AWX, vault, hosts, mappings)
    Clicks are delegated (data-rem="…"), forms open in the drawer; every change goes to the audit log on the server. */
 const REM = {};

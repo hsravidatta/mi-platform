@@ -631,7 +631,11 @@ async def manual_resolve(number: str, request: Request, body: dict = Body(defaul
     """A MIM manager confirms the service is restored. While the workflow waits for people, it is signalled; while
     agents are still working (approvals, verification, monitoring) the MIM manager's word wins: the workflow is
     stopped, pending approvals are withdrawn, and the MI is resolved here the same way (ServiceNow, RCA, comms)."""
-    u = need(request, "resolve")
+    u = need_user(request)
+    inc_owner = (await asyncio.to_thread(db.q1, "SELECT owner FROM mi_incident WHERE number=%s", (number,)) or {}).get("owner")
+    if not (access.can(u["role"], "resolve") or inc_owner == u["name"] or access.is_admin(u)):
+        raise HTTPException(403, f"{u.get('role_label', u['role'])} cannot resolve: the MI owner or a MIM manager marks it resolved")
+    not_while_impersonating(u, "resolve")
     note, by = (body.get("note") or "")[:500], f"{u['name']} ({u['auth']})"
     await asyncio.to_thread(auto_own, number, u, "marked it resolved")
     if await _wf_running(number):
@@ -956,6 +960,43 @@ def owner_log(request: Request) -> list[dict]:
     if not access.is_admin(u):
         raise HTTPException(403, "admins only")
     return ownership.history(None)
+
+
+@app.get("/api/mi/{number}/mentions")
+def mentionable(number: str, request: Request) -> list[dict]:
+    """Who can be @mentioned in this MI's war room and updates: people in the war room first, then everyone with a
+    Cockpit login, then the MI agent. Handle = the Cockpit login (roster people without a login get name.surname)."""
+    import re as _re
+    need_user(request)
+    room = {r["name"]: r for r in db.q("SELECT name, team, status FROM mi_warroom_member WHERE incident=%s", (number,))}
+    out, seen = [], set()
+    for r in db.q("SELECT login, name, role, team FROM mi_user WHERE enabled ORDER BY name"):
+        m = room.get(r["name"])
+        out.append({"handle": r["login"], "name": r["name"] or r["login"], "team": r["team"] or (m or {}).get("team", ""),
+                    "role": access.roles().get(r["role"], {}).get("label", r["role"]), "in_room": bool(m),
+                    "joined": (m or {}).get("status") == "joined", "login": True})
+        seen.add(r["name"])
+    for name, m in room.items():
+        if name not in seen:
+            out.append({"handle": _re.sub(r"[^a-z0-9.]+", "", name.lower().replace(" ", ".")), "name": name, "team": m["team"] or "",
+                        "role": "war room (no Cockpit login)", "in_room": True, "joined": m["status"] == "joined", "login": False})
+    out.sort(key=lambda x: (not x["in_room"], not x["joined"], x["name"].lower()))
+    return [{"handle": "mi", "name": "MI agent", "team": "", "role": "ask: status · cause · approvals · next · summary",
+             "in_room": True, "joined": True, "login": False, "agent": True}] + out
+
+
+@app.get("/api/me/mentions")
+def my_mentions(request: Request, after: int = 0) -> dict:
+    """War-room messages that @mention me (newest first). after=0 returns only the newest id, as a starting point."""
+    u = need_user(request)
+    pat = r"(^|[^A-Za-z0-9._-])@" + __import__("re").escape(u["name"]) + r"($|[^A-Za-z0-9._-])"
+    if not after:
+        r = db.q1("SELECT coalesce(max(id),0) AS id FROM mi_warroom_msg")
+        return {"last": r["id"], "items": []}
+    rows = db.q("SELECT id, incident, author, text, ts FROM mi_warroom_msg WHERE id > %s AND text ~ %s AND author <> %s "
+                "AND ts > now() - interval '1 day' ORDER BY id DESC LIMIT 20", (after, pat, u.get("display", u["name"])))
+    last = max([after] + [r["id"] for r in rows])
+    return {"last": last, "items": [{**r, "ts": r["ts"].isoformat()} for r in rows]}
 
 
 @app.get("/api/people")

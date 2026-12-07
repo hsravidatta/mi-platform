@@ -633,6 +633,7 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 | FR-68 | Lab hosts (emulated and real SSH containers) side by side with the emulation; scenario S4 on Linux hosts | Should | ✅ |
 | FR-69 | MI ownership changes hands by handover, request with the owner's consent, take-over after no answer (MIM manager) or any time (admin), reassign with a reason; every change logged | Must | ✅ |
 | FR-70 | Test a Lab host from Admin (connection, dry run, for real) outside an MI; Lab hosts exempt from the CMDB check when the CMDB names none | Should | ✅ |
+| FR-71 | @mentions with a people picker in war-room chat and update editors; notification to the person mentioned | Should | ✅ |
 | FR-61 | Remediation through the customer's AWX (Linux SSH, Windows WinRM), keys from a vault, targets limited by CMDB + Admin target groups + AWX inventory + mapped job templates | Must | ✅ (docs/16) |
 | FR-57 | Horizontal scale-out across hosts (Temporal cluster, Postgres HA, NATS cluster, Kubernetes) | Could | ○ (file 15 §scale-out) |
 
