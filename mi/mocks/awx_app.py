@@ -74,7 +74,7 @@ def _hosts() -> list[dict]:
                                 "ansible_winrm_transport": "ntlm", "mi_emulated": True, "mi_env": "lab", "mi_ci": "win-app-01",
                                 "mi_health_url": f"{SELF}/_lab/health/win-app-01/W3SVC"}),
         _host(6, "mail-gw-01", {"ansible_host": "10.20.4.5", "mi_emulated": True, "mi_env": "real", "mi_ci": "mail-gw-01"}),
-    ]
+    ] + [_host(h["id"], h["name"], h["variables"]) for h in S["extra_hosts"]]   # added through the API (your own hosts)
 
 
 def _tpl(i: int, name: str, playbook: str, desc: str) -> dict:
@@ -97,7 +97,8 @@ TEMPLATES = [
 ]
 CRED_TYPES = [{"id": 1, "name": "Machine", "kind": "ssh", "managed": True},
               {"id": 2, "name": "Source Control", "kind": "scm", "managed": True}]
-S: dict[str, Any] = {"credentials": {}, "jobs": {}, "events": {}, "services": {}, "fail_next": [], "next_job": 1, "next_cred": 1}
+S: dict[str, Any] = {"credentials": {}, "jobs": {}, "events": {}, "services": {}, "fail_next": [], "next_job": 1, "next_cred": 1,
+                    "extra_hosts": []}
 
 
 def _load() -> None:
@@ -107,6 +108,7 @@ def _load() -> None:
         S["services"] = d.get("services", {})
         S["next_cred"] = d.get("next_cred", 1)
         S["next_job"] = d.get("next_job", 1)
+        S["extra_hosts"] = d.get("extra_hosts", [])
     except Exception:
         pass
 
@@ -114,7 +116,8 @@ def _load() -> None:
 def _save() -> None:
     try:
         STATE_FILE.write_text(json.dumps({"credentials": S["credentials"], "services": S["services"],
-                                          "next_cred": S["next_cred"], "next_job": S["next_job"]}))
+                                          "next_cred": S["next_cred"], "next_job": S["next_job"],
+                                          "extra_hosts": S["extra_hosts"]}))
     except Exception:
         pass
 
@@ -183,6 +186,42 @@ def inventories(request: Request) -> dict:
 def inv_hosts(iid: int, request: Request) -> dict:
     _auth(request)
     return _page(_hosts() if iid == 1 else [], request)
+
+
+@r.post("/inventories/{iid}/hosts/")
+async def inv_add_host(iid: int, request: Request) -> dict:
+    """Add a host, as in AWX. A host without mi_emulated is real: ansible-runner connects to it over SSH / WinRM."""
+    _auth(request)
+    if iid != 1:
+        raise HTTPException(404, {"detail": "Not found."})
+    b = await request.json()
+    name = str(b.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, {"name": ["This field is required."]})
+    if any(h["name"] == name for h in _hosts()):
+        raise HTTPException(400, {"__all__": ["Host with this Name and Inventory already exists."]})
+    v = b.get("variables") or {}
+    if isinstance(v, str):
+        v = json.loads(v or "{}")
+    v.setdefault("mi_emulated", False)
+    with LOCK:
+        hid = max([h["id"] for h in _hosts()] + [100]) + 1
+        S["extra_hosts"].append({"id": hid, "name": name, "variables": v})
+        _save()
+    return _host(hid, name, v)
+
+
+@r.delete("/hosts/{hid}/")
+def host_delete(hid: int, request: Request):
+    _auth(request)
+    if not any(h["id"] == hid for h in S["extra_hosts"]):
+        raise HTTPException(403 if any(h["id"] == hid for h in _hosts()) else 404,
+                            {"detail": "The built-in lab hosts can't be deleted." if hid < 100 else "Not found."})
+    with LOCK:
+        S["extra_hosts"] = [h for h in S["extra_hosts"] if h["id"] != hid]
+        _save()
+    from fastapi.responses import Response
+    return Response(status_code=204)
 
 
 @r.get("/job_templates/")

@@ -145,6 +145,18 @@ _crud("credentials", remediation.save_credential, remediation.delete_credential)
 _crud("actions", remediation.save_action, remediation.delete_action)
 
 
+@router.post("/api/admin/remediation/hosts/{name}/push-awx")
+async def host_push(name: str, request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    try:
+        return await asyncio.to_thread(remediation.push_host, name, actor(u))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300]) from exc
+
+
 @router.post("/api/admin/remediation/credentials/{name}/sync")
 async def cred_sync(name: str, request: Request) -> dict:
     u = admin(request)

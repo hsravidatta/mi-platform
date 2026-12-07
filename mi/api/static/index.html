@@ -1838,7 +1838,7 @@ async function remHostsPage() {
     <div class="tablewrap"><table><thead><tr><th>Host</th><th>OS</th><th>Lab / Real</th><th>CMDB CI</th><th>Address</th><th>Health URL</th><th>In AWX</th><th></th></tr></thead><tbody>
     ${d.hosts.map(h => `<tr><td><b class="mono">${esc(h.name)}</b>${h.notes ? `<div class="small dim">${esc(h.notes)}</div>` : ""}</td><td>${h.os === "windows" ? "Windows · WinRM" : "Linux · SSH"}</td><td>${envPill(h.env)}</td>
       <td class="mono small">${esc(h.ci || "—")}</td><td class="mono small">${esc(h.address || "")}</td><td class="mono small" style="max-width:220px;overflow-wrap:anywhere">${esc(h.health_url || "")}</td>
-      <td>${remOk(h.in_awx)}${h.synced_at ? `<div class="small dim">${esc(tm(h.synced_at))}</div>` : ""}</td>
+      <td>${remOk(h.in_awx)}${h.synced_at ? `<div class="small dim">${esc(tm(h.synced_at))}</div>` : ""}${!h.in_awx && d.awx_mode === "emulator" ? `<div><button class="small" data-rem="host-push" data-k="${esc(h.name)}">Add to AWX inventory</button></div>` : ""}</td>
       <td class="nowrap"><button class="ghost small" data-rem="host-edit" data-k="${esc(h.name)}">Edit</button><button class="ghost small" data-rem="host-del" data-k="${esc(h.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="empty">No hosts yet: sync from AWX or add one.</td></tr>`}
     </tbody></table></div></div>
   <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Target groups</h2><span class="spacer"></span><button class="primary" data-rem="group-new">Add group…</button></div>
@@ -1964,11 +1964,14 @@ async function remClick(e) {
           {k: "name", label: "Host name", value: h.name || "", ro: !!k}, {k: "os", label: "OS", type: "select", value: h.os, options: [["linux", "Linux (SSH)"], ["windows", "Windows (WinRM)"]]},
           {k: "env", label: "Lab or Real", type: "select", value: h.env, options: [["lab", "Lab — demo and test"], ["real", "Real — production"]]},
           {k: "ci", label: "CMDB CI", value: h.ci || "", help: "the CI name in ServiceNow; the host runs a step only if it (or this CI) is in the MI's impact"},
-          {k: "address", label: "Address", value: h.address || "", help: "for reference: AWX connects using its inventory"},
+          {k: "address", label: "Address", value: h.address || "", help: "IP or DNS name, optionally :port (e.g. 10.1.2.3:2222). Your own AWX connects using its inventory; the built-in emulator uses this when you press <i>Add to AWX inventory</i>"},
           {k: "health_url", label: "Health URL", value: h.health_url || "", help: "optional; read by verification checks"},
           {k: "notes", label: "Notes", value: h.notes || ""}],
           async v => { await remPut("hosts", v); toast(`Host ${esc(v.name)} saved.`, "ok"); });
         break; }
+      case "host-push": {
+        const r = await post(`/api/admin/remediation/hosts/${encodeURIComponent(k)}/push-awx`);
+        toast(`${esc(k)} is in AWX inventory '${esc(r.inventory)}' (real host: AWX connects over ${d.hosts.find(x => x.name === k)?.os === "windows" ? "WinRM" : "SSH"}).`, "ok", 8000); render(true); break; }
       case "host-del":
         if (await confirmDlg(`Delete host ${k}?`, "It is no longer a target for any action (even if still in a group or in AWX).", "Delete", true)) {
           await api(`/api/admin/remediation/hosts/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }

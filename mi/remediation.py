@@ -286,6 +286,33 @@ def sync_hosts(by: str = "system") -> dict:
     return {"inventory": inv_name, "hosts": len(seen), "left_inventory": [r["name"] for r in gone]}
 
 
+def push_host(name: str, by: str, port: int | None = None) -> dict:
+    """Add a host from Admin → Hosts to the AWX inventory. Only with the built-in AWX emulator: with your own AWX the
+    inventory is yours (often from SCM or a dynamic source), so the platform reads it and never writes to it."""
+    from mi.clients.awx import mode
+    if mode() != "emulator":
+        raise ValueError("with your own AWX, add the host to its inventory there (or its inventory source), then Sync hosts")
+    h = db.q1("SELECT * FROM mi_rem_host WHERE name=%s", (name,))
+    if not h:
+        raise ValueError(f"no host '{name}' in Admin → Hosts")
+    addr, _, p = (h["address"] or name).partition(":")
+    win = h["os"] == "windows"
+    v = {"ansible_host": addr, "ansible_port": int(p or port or (5986 if win else 22)), "mi_emulated": False,
+         "mi_env": h["env"], "mi_ci": h["ci"] or name}
+    if win:
+        v.update(ansible_connection="winrm", ansible_winrm_transport="ntlm", ansible_winrm_server_cert_validation="ignore")
+    if h["health_url"]:
+        v["mi_health_url"] = h["health_url"]
+    cli = _awx()
+    inv = cli.inventory(_set("awx_inventory", "MI Lab"))
+    if not inv:
+        raise ValueError("AWX inventory not found")
+    cli.add_host(int(inv["id"]), name, v)
+    from mi import runtime
+    runtime.audit(by, "remediation", f"host {name}", f"added to the AWX emulator's inventory ({addr}:{v['ansible_port']}, real)")
+    return sync_hosts(by)
+
+
 def sync_credential(name: str, by: str) -> dict:
     c = db.q1("SELECT * FROM mi_rem_credential WHERE name=%s", (name,))
     if not c:

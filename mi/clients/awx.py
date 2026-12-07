@@ -93,6 +93,13 @@ class Awx:
     def hosts(self, inventory_id: int) -> list[dict]:
         return self._all(f"inventories/{inventory_id}/hosts/")
 
+    def add_host(self, inventory_id: int, name: str, variables: dict) -> dict:
+        import json as _json
+        return self._req("POST", f"inventories/{inventory_id}/hosts/", json={"name": name, "variables": _json.dumps(variables)})
+
+    def delete_host(self, host_id: int) -> None:
+        self._req("DELETE", f"hosts/{host_id}/")
+
     def job_templates(self) -> list[dict]:
         return self._all("job_templates/")
 
