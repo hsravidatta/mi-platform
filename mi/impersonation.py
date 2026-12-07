@@ -116,17 +116,9 @@ def request(u: dict, target: str, reason: str, ip: str = "", ua: str = "") -> di
 
 def _notify(row: dict) -> None:
     """Tell the person in the Cockpit (and by e-mail when e-mail is set up)."""
-    try:
-        import json
-
-        import redis
-
-        from mi.config import settings
-        redis.Redis.from_url(settings.redis_url).publish("mi:events", json.dumps(
-            {"event": "impersonation", "target": row["target"], "id": row["id"], "requester": row["requester_display"],
-             "mode": row["consent_mode"], "reason": row["reason"]}))
-    except Exception:
-        pass
+    from mi import notify
+    notify.push(row["target"], "impersonation", {"id": row["id"], "requester": row["requester_display"],
+                                                 "mode": row["consent_mode"], "reason": row["reason"]})
     try:
         from mi import mailer
         p = db.q1("SELECT upn FROM mi_user WHERE login=%s", (row["target"],))
@@ -161,6 +153,8 @@ def decide(login: str, rid: int, allow: bool) -> dict:
         raise ValueError("this request is no longer pending")
     from mi import runtime
     runtime.audit(login, "impersonation", row["requester"], f"{'allowed' if allow else 'denied'} acting as them (request {rid})")
+    from mi import notify
+    notify.push(row["requester"], "impersonation_answer", {"id": rid, "status": row["status"]})
     return _pub(row)
 
 

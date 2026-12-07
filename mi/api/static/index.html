@@ -466,11 +466,13 @@ function feedTrackers(e) {
 /* ---------------------------------------------------------------- live stream */
 function live() {
   const es = new EventSource("/stream");
-  es.onopen = () => { $("#livedot").className = "dot up"; $("#livetxt").textContent = "live"; };
+  // (re)connected: catch up on anything personal that was pushed while the stream was down
+  es.onopen = () => { $("#livedot").className = "dot up"; $("#livetxt").textContent = "live"; catchUp(); };
   es.onerror = () => { $("#livedot").className = "dot down"; $("#livetxt").textContent = "reconnecting…"; };
   es.onmessage = m => {
     let e; try { e = JSON.parse(m.data); } catch { return; }
     if (e.type === "warroom") return onWarroom(e);
+    if (e.type === "notify") return onNotify(e);
     ticker(e); feedTrackers(e);
     if (e.kind === "approval_requested") toast(`✋ <b>Approval needed</b> · ${esc(e.incident)}<br>${esc(e.summary)}<br><a href="#/mi/${esc(e.incident)}">Open MI</a>`, "", 8000);
     if (e.kind === "mi_proposed") toast(`📣 <b>${esc(e.incident)}</b> proposed as a Major Incident. <a href="#/mi/${esc(e.incident)}">Review</a>`, "", 8000);
@@ -1281,7 +1283,7 @@ async function ownInbox() {
   }
   ownInbox.started = true;
 }
-setTimeout(() => { ownInbox(); setInterval(ownInbox, 15000); }, 4000);
+
 /* Focus mode belongs to the MI page: it is left on when you move between MIs, and off anywhere else. */
 let FOCUS = (() => { try { return localStorage.getItem("mi.focus") === "1"; } catch { return false; } })();
 function applyFocus() {
@@ -1857,7 +1859,7 @@ async function impInit() {
   try { IMP = await api("/api/impersonate"); } catch { IMP = null; }
   $("#pm-imp") && ($("#pm-imp").hidden = !(IMP?.allowed));
   impBanner();
-  if (IMP?.enabled && !ME.impersonator) { clearInterval(impInit._t); impInit._t = setInterval(impInbox, 15000); impInbox(); }
+  if (IMP?.enabled && !ME.impersonator) impInbox();     // later requests arrive pushed (onNotify)
 }
 function impBanner() {
   const a = ME.impersonator; document.body.classList.toggle("imping", !!a);
@@ -1880,6 +1882,56 @@ async function impInbox() {
     try { await post(`/api/impersonate/consent/${q.id}`, {allow: ok}); toast(ok ? `${esc(q.requester_display)} may act as you.` : "Denied.", ok ? "ok" : "err"); } catch (e) { toast(esc(e.message), "err"); }
   }
 }
+/* ---------------------------------------------------------------- personal notifications (pushed over /stream)
+   The server sends each one only to the person it is for. Nothing here polls: on (re)connect, catchUp() fetches
+   whatever arrived while the stream was down. */
+const NQ = [];                                          // popups wait for each other
+async function nextPopup(fn) { NQ.push(fn); if (NQ.length > 1) return;
+  while (NQ.length) { while (document.querySelector(".dlg-back")) await new Promise(r => setTimeout(r, 400)); try { await NQ[0](); } catch {} NQ.shift(); } }
+async function onNotify(e) {
+  if (ME.impersonator) return;
+  const here = ["mi", "chat"].includes(ROUTE.r) && ROUTE.id === e.incident;
+  if (e.kind === "mention") {
+    if (here && (ROUTE.tab === "warroom" || ROUTE.r === "chat")) return;          // the message is on screen already
+    toast(`<b>${esc(e.author)}</b> mentioned you in <a href="#/mi/${esc(e.incident)}/warroom">${esc(e.incident)}</a>: ${esc(String(e.text).slice(0, 140))}`, "ok", 12000);
+    if (e.msg_id) mentionInbox.last = Math.max(mentionInbox.last || 0, e.msg_id);
+  } else if (e.kind === "proposal") {
+    nextPopup(() => proposalPopup(e));
+  } else if (e.kind === "ownership") {
+    ownNotify(e);
+  } else if (e.kind === "impersonation") {
+    impInbox();
+  } else if (e.kind === "impersonation_answer") {
+    dispatchEvent(new Event("imp-answer"));
+  }
+}
+function ownNotify(e) {
+  if (e.what === "request") nextPopup(() => ownInbox());
+  else if (e.what === "declined") { (ownInbox.seen ||= new Set()).add("out" + e.id + "declined"); toast(`Your request for ${esc(e.incident)} was declined${e.text ? `: ${esc(e.text)}` : ""}.`, "err", 9000); }
+  else toast(`${esc(e.incident)}: ${esc(e.text || "owner changed")}`, "ok", 8000);
+  if (["mi", "chat"].includes(ROUTE.r) && ROUTE.id === e.incident) render(true);
+}
+async function proposalPopup(e) {
+  const POP = {resolve: "Mark resolved…", monitoring: "Move to Monitoring", comms: "Draft update", invite: "Invite", action: "Acknowledge"};
+  const ok = await confirmDlg(`${e.incident}: ${e.title}`,
+    `<b>${esc(e.author)}</b> in the war room: “${esc(e.text)}”<br><span class="small dim">War-room Action agent · nothing happens until you confirm</span>`,
+    POP[e.proposal] || "Do it", false, "Not now");
+  if (!ok) return;
+  if (e.proposal === "resolve") {
+    const note = await dlg({title: `Mark ${e.incident} resolved`, text: `What fixed it? This becomes the resolution note in ${alias("ServiceNow")} and the root cause in the RCA.`,
+      input: "textarea", value: e.note || e.text, ok: "Mark resolved", required: true});
+    if (note === null) return;
+    const r = await post(`/api/mi/${encodeURIComponent(e.incident)}/resolve`, {note});
+    await post(`/api/suggestions/${e.sid}`, {decision: "accept"}).catch(() => {});
+    toast(`${esc(e.incident)}: resolution sent (${esc(r.via)}).`, "ok");
+  } else {
+    await post(`/api/suggestions/${e.sid}`, {decision: "accept"});
+    toast(`${esc(e.incident)}: done.`, "ok");
+  }
+  if (["mi", "chat"].includes(ROUTE.r) && ROUTE.id === e.incident) render(true);
+}
+function catchUp() { ownInbox(); mentionInbox(); if (IMP?.enabled) impInbox(); }
+
 /* ---------------------------------------------------------------- @mentions
    Any textarea with data-mention: typing @ lists people (war room first), filtered as you type; ↑ ↓ to move,
    Enter or Tab to insert the handle, Esc to close. Handles are Cockpit logins (e.g. @arjun.mehta); @mi is the agent. */
@@ -1946,7 +1998,7 @@ async function mentionInbox() {
     mentionInbox.last = r.last;
   } catch {}
 }
-setTimeout(() => { mentionInbox(); setInterval(mentionInbox, 15000); }, 3000);
+
 
 /* ---------------------------------------------------------------- Admin → Remediation (AWX, vault, hosts, mappings)
    Clicks are delegated (data-rem="…"), forms open in the drawer; every change goes to the audit log on the server. */
@@ -2289,7 +2341,8 @@ async function impDrawer() {
       let q = await post("/api/impersonate/request", {target: t, reason: $("#imp-reason").value});
       for (let i = 0; q.status === "pending" && i < 200; i++) {
         st.innerHTML = `<span class="spin"></span> Waiting for ${esc(q.target_display)} to accept… (up to 10 min)`;
-        await new Promise(res => setTimeout(res, 3000)); q = await api(`/api/impersonate/request/${q.id}`);
+        await new Promise(res => { const t = setTimeout(res, 20000); addEventListener("imp-answer", () => { clearTimeout(t); res(); }, {once: true}); });
+        q = await api(`/api/impersonate/request/${q.id}`);
       }
       if (q.status !== "approved") { st.textContent = `Not started: ${q.status}.`; $("#imp-go").disabled = false; return; }
       const s = await post(`/api/impersonate/start/${q.id}`);

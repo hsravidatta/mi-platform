@@ -52,3 +52,30 @@ def test_impersonation_off_by_default(monkeypatch):
     c = impersonation.cfg()
     assert c["enabled"] is False and c["decisions"] is False and c["consent"] == "consent" and c["minutes"] == 30
     assert impersonation.may_impersonate({"name": "admin", "role": "elt_viewer", "admin": True}) is False
+
+
+@pytest.mark.parametrize("text", [
+    "@mi pls close this incident as it is resolved with manual step",
+    "we can close this incident now",
+    "issue resolved by restarting the pool",
+    "it is fixed now",
+    "mark it as resolved please",
+])
+def test_classify_resolve_phrasings(text):
+    out = actions.classify(text)
+    assert [x["kind"] for x in out] == ["resolve"]
+    assert not out[0]["payload"]["note"].lower().startswith(("@mi", "pls"))
+
+
+@pytest.mark.parametrize("text", ["still not fixed, do not close this incident", "should we close this incident?"])
+def test_classify_resolve_negatives(text):
+    assert actions.classify(text) == []
+
+
+def test_notify_delivery():
+    from mi import notify
+    u = {"name": "priya.nair", "role": "mim_manager"}
+    assert notify.wanted({"type": "notify", "to": ["priya.nair"]}, u)
+    assert not notify.wanted({"type": "notify", "to": ["arjun.mehta"]}, u)
+    assert not notify.wanted({"type": "notify", "to": ["priya.nair"]}, {**u, "impersonator": {"name": "x"}})
+    assert notify.wanted({"kind": "declared"}, u)                       # ordinary events: everyone

@@ -44,7 +44,10 @@ CREATE INDEX IF NOT EXISTS mi_suggestion_open ON mi_suggestion (incident, status
 NEG = re.compile(r"\b(not|n't|no longer|still not|isn't|aren't|hasn't|haven't|don't|cannot|can't|unable|failed to|"
                  r"didn't|before we|should we|shall we|if we|once we|after we|\?)", re.I)
 RESOLVE = re.compile(r"\b(ticket|incident|mi|it|this)\b.{0,25}\b(can|could|may|shall|should)\s+be\s+(closed|resolved)\b|"
-                     r"\b(close|resolve)\s+(the\s+)?(ticket|incident|mi)\b|\bissue\s+(is\s+)?(resolved|fixed)\b|"
+                     r"\b(close|resolve|closing|resolving)\s+(the\s+|this\s+|our\s+)?(ticket|incident|mi|major\s+incident|issue)\b|"
+                     r"\bmark\s+(it|this|the\s+(ticket|incident|mi))\s+(as\s+)?(resolved|closed)\b|"
+                     r"\b(it|this|issue|problem|incident|ticket|mi|outage)\s+(is|has\s+been|was|got|is\s+now)\s+(now\s+)?(resolved|fixed|closed)\b|"
+                     r"\bresolved\s+(with|by|via|after|through)\b|"
                      r"\bservice\s+(is\s+)?(restored|back|recovered|up)\b|\b(users?|business)\s+confirm(ed|s)?\b|"
                      r"\ball\s+(good|green|clear)\b|\bworking\s+(fine|normally|again)\b", re.I)
 FIXED = re.compile(r"\b(restarted|bounced|rebooted|recycled|rolled\s*back|reverted|failed\s*over|cleared|purged|"
@@ -80,7 +83,7 @@ def classify(text: str) -> list[dict]:
     if RESOLVE.search(t) and not neg:
         out.append({"kind": "resolve", "title": "Mark the MI resolved?",
                     "detail": "The war room says the service is restored / the ticket can be closed.",
-                    "payload": {"note": t[:400]}})
+                    "payload": {"note": re.sub(r"^(@(mi|agent|commander)\b[:,]?\s*)?((pls|please|kindly)\s+)?", "", t, flags=re.I)[:400]}})
     if FIXED.search(t) and not neg and not ASK.search(t):
         out.append({"kind": "monitoring", "title": "Fix applied: move to Monitoring?",
                     "detail": "A fix was reported as done; watch recovery before resolving.",
@@ -114,8 +117,12 @@ def on_message(incident: str, msg: dict) -> list[dict]:
         return []
     made = []
     for s in classify(msg.get("text") or ""):
-        if db.q1("SELECT 1 AS x FROM mi_suggestion WHERE incident=%s AND kind=%s AND status='open'", (incident, s["kind"])):
-            continue                                   # one open proposal per kind
+        old = db.q1("SELECT * FROM mi_suggestion WHERE incident=%s AND kind=%s AND status='open'", (incident, s["kind"]))
+        if old:                                        # one open proposal per kind: it now carries the newest message
+            row = db.q1("UPDATE mi_suggestion SET detail=%s, author=%s, msg_id=%s, payload=%s, ts=now() WHERE id=%s RETURNING *",
+                        (s["detail"], msg.get("author", ""), msg.get("id"), db.j(s["payload"]), old["id"]))
+            _push(incident, inc, row, msg)
+            continue
         if s["kind"] == "monitoring" and inc.get("stage") == "MONITORING":
             continue
         row = db.q1("INSERT INTO mi_suggestion (incident, kind, title, detail, author, msg_id, payload) "
@@ -125,6 +132,7 @@ def on_message(incident: str, msg: dict) -> list[dict]:
             _apply(row, "auto", {})
             continue
         made.append(row)
+        _push(incident, inc, row, msg)
         events.emit(incident, AGENT, "suggestion", f"{s['title']} — from {msg.get('author')}: {(msg.get('text') or '')[:140]}",
                     payload={"id": row["id"], "kind": s["kind"]})
     if made and _cfg("warroom_action_ack", True):
@@ -134,6 +142,18 @@ def on_message(incident: str, msg: dict) -> list[dict]:
         warroom.post(incident, NAME, "agent", f"Noted from {msg.get('author')}: {what}. {who} can confirm in the MI "
                      "Cockpit (nothing happens until then).", team="AI agent", classify_it=False)
     return made
+
+
+def _push(incident: str, inc: dict, row: dict, msg: dict) -> None:
+    """The owner (or, with no owner, every MIM manager) gets the proposal as a popup, at once."""
+    from mi import notify
+    data = {"incident": incident, "sid": row["id"], "proposal": row["kind"], "title": row["title"],
+            "author": msg.get("author", ""), "text": (msg.get("text") or "")[:400],
+            "note": (row.get("payload") or {}).get("note", "") if isinstance(row.get("payload"), dict) else ""}
+    if inc.get("owner"):
+        notify.push(inc["owner"], "proposal", data)
+    else:
+        notify.push(None, "proposal", data, cap="resolve")
 
 
 def open_for(incident: str) -> list[dict]:

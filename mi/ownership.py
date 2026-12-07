@@ -14,7 +14,6 @@ event on the timeline and a work note on the ServiceNow incident.
 """
 from __future__ import annotations
 
-import json
 import logging
 
 from mi import access, db, events
@@ -85,15 +84,9 @@ def _inc(number: str) -> dict:
 
 
 def _notify(login: str | None, payload: dict) -> None:
-    if not login:
-        return
-    try:
-        import redis
-
-        from mi.config import settings
-        redis.Redis.from_url(settings.redis_url).publish("mi:events", json.dumps({"event": "ownership", "to": login, **payload}))
-    except Exception:
-        pass
+    if login:
+        from mi import notify
+        notify.push(login, "ownership", payload)
 
 
 def change(number: str, to_login: str | None, via: str, by: dict, reason: str = "", request_id: int | None = None,
@@ -143,7 +136,7 @@ def change(number: str, to_login: str | None, via: str, by: dict, reason: str = 
     except Exception as exc:
         log.info("owner work note failed: %s", exc)
     for who in {to_login, inc["owner"]} - {by_login, None}:
-        _notify(who, {"incident": number, "kind": "changed", "text": summary})
+        _notify(who, {"incident": number, "what": "changed", "text": summary})
     return {"owner": to_login, "owner_name": to_name, "from": inc["owner"]}
 
 
@@ -182,7 +175,7 @@ def request(number: str, u: dict, note: str) -> dict:
     events.emit(number, u.get("display", u["name"]), "owner_request",
                 f"{u.get('display', u['name'])} asks {inc['owner_name'] or inc['owner']} for ownership — {note.strip()[:200]}",
                 actor_type="human", payload={"request": r["id"]})
-    _notify(inc["owner"], {"incident": number, "kind": "request", "id": r["id"], "text": note})
+    _notify(inc["owner"], {"incident": number, "what": "request", "id": r["id"], "text": note})
     return _out(r)
 
 
@@ -209,7 +202,7 @@ def decide(rid: int, u: dict, decision: str, answer: str = "") -> dict:
         events.emit(r["incident"], u.get("display", u["name"]), "owner_request",
                     f"{u.get('display', u['name'])} declined {r['requester_name']}'s ownership request" + (f" — {answer}" if answer else ""),
                     actor_type="human", payload={"request": rid})
-        _notify(r["requester"], {"incident": r["incident"], "kind": "declined", "id": rid, "text": answer})
+        _notify(r["requester"], {"incident": r["incident"], "what": "declined", "id": rid, "text": answer})
     else:
         raise OwnershipError("decision: approve, decline or cancel")
     return _out(_req(rid))

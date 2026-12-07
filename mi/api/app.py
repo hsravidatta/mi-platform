@@ -1149,7 +1149,8 @@ def report_page(number: str, request: Request):
 # ------------------------------------------------------------------ live stream (SSE)
 @app.get("/stream")
 async def stream(request: Request):
-    need_user(request)
+    u = need_user(request)
+    from mi import notify
 
     async def gen():
         r = aioredis.from_url(settings.redis_url, decode_responses=True)
@@ -1159,7 +1160,17 @@ async def stream(request: Request):
             yield "retry: 2000\n\n"
             while not await request.is_disconnected():
                 msg = await ps.get_message(ignore_subscribe_messages=True, timeout=15)
-                yield f"data: {msg['data']}\n\n" if msg else ": keep-alive\n\n"
+                if not msg:
+                    yield ": keep-alive\n\n"
+                    continue
+                data = msg["data"]
+                if '"type": "notify"' in data:      # personal: only to the people it is for
+                    try:
+                        if not notify.wanted(json.loads(data), u):
+                            continue
+                    except ValueError:
+                        continue
+                yield f"data: {data}\n\n"
         finally:
             await ps.unsubscribe(events.CHANNEL)
             await r.aclose()

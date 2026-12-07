@@ -103,17 +103,34 @@ def post(incident: str, author: str, source: str, text: str, team: str | None = 
             events.emit(incident, scribe.AGENT, "warroom_capture",
                         f"Captured {', '.join(t.replace('_', ' ') for t in captured)} from {author}: {text[:160]}",
                         payload={"msg_id": row["id"], "tags": tags, "author": author, "team": team})
+        _mentions(incident, row)
+        proposed = []
         try:                                       # War-room Action agent: proposals for the MI owner
             from mi.agents import actions
-            actions.on_message(incident, row)
+            proposed = actions.on_message(incident, row) or []
+            if not proposed:
+                from mi.agents.actions import classify
+                proposed = classify(text)          # refreshed an open proposal: still an instruction, not a question
         except Exception as exc:
             import logging
             logging.getLogger("mi.warroom").warning("action agent failed: %s", exc)
         m = re.search(r"@(mi|agent|commander)\b[:,]?\s*(.*)", text, re.I)
-        if m:
+        if m and not proposed:                     # "@mi close this incident" is handled as an action, above
             post(incident, "MI Commander", "agent", scribe.answer(incident, m.group(2) or "status"), team="AI agent",
                  classify_it=False)
     return row
+
+
+def _mentions(incident: str, row: dict) -> None:
+    """@login in a message: the person gets a notification at once (pushed, not polled)."""
+    handles = {h.lower().rstrip(".") for h in re.findall(r"(?:^|[\s(])@([A-Za-z0-9._-]+)", row.get("text") or "")} - {"mi", "agent", "commander"}
+    if not handles:
+        return
+    from mi import notify
+    for u in db.q("SELECT login, name FROM mi_user WHERE enabled AND lower(login) = ANY(%s)", (list(handles),)):
+        if u["name"] != row.get("author"):
+            notify.push(u["login"], "mention", {"incident": incident, "author": row.get("author"), "text": (row.get("text") or "")[:300],
+                                                "msg_id": row.get("id")})
 
 
 def messages(incident: str, after: int = 0) -> list[dict]:

@@ -64,6 +64,12 @@ or key opens help for the current page.
   members first, then everyone with a Cockpit login, and `@mi` (the agent) — filtered as you type; ↑ ↓ and
   Enter / Tab insert the handle (the Cockpit login, e.g. `@arjun.mehta`). Mentions are highlighted in messages
   (yours in yellow) and the person mentioned gets a notification in the Cockpit with a link to the war room.
+- **Live, pushed notifications.** Personal notifications arrive over the Cockpit's live stream (SSE) the moment
+  they happen, and only to the person they are for (the server filters; impersonated sessions get none): a
+  **popup** for War-room Action agent proposals to the MI owner (with no owner: to MIM managers) — e.g.
+  "@mi close this incident, resolved with a manual step" → *Mark resolved…* with the message as the note —,
+  ownership requests and answers, @mentions, impersonation requests and answers. On reconnect the page catches up
+  once; nothing polls for them.
 - **Agent proposals.** The War-room Action agent's proposals (resolve, Monitoring, action, update, bring in a team)
   sit above the stepper and in the full-screen chat with **Do it** / **Dismiss**; *resolve* opens the resolve dialog
   prefilled with the war-room message.
