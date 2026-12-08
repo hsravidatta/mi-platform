@@ -49,7 +49,7 @@ FISHBONE = ["Change & release", "Technology & capacity", "Process & runbooks", "
 
 
 def _references(q: str) -> list[dict]:
-    """Knowledge consulted (RAG agent, Confluence, SharePoint), for the report's references."""
+    """Knowledge consulted (from the RAG agent), for the report's references."""
     from mi import runtime
     if runtime.get("kn_in_rca") is False:
         return []

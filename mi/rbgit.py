@@ -157,7 +157,8 @@ def status() -> dict:
     except Exception:
         st = {}
     files = sorted(p.name for p in runbook_dir().glob("*.md")) if runbook_dir().is_dir() else []
-    return {"mode": mode(), "url": _masked(remote_url()), "branch": branch(), "path": str(_get("rbgit_path", "runbooks")),
+    unreadable = [x for x in knowledge.problems() if x["path"].startswith("git:")]
+    return {"unreadable": unreadable, "mode": mode(), "url": _masked(remote_url()), "branch": branch(), "path": str(_get("rbgit_path", "runbooks")),
             "push": str(_get("rbgit_push", "direct")), "files": files, **st}
 
 
@@ -260,14 +261,15 @@ def push(rid: str, by: str, how: str | None = None) -> dict:
     return {"branch": target, "sha": sha, "compare": compare, "how": how}
 
 
-def load_runbooks() -> list[dict]:
-    """Runbooks in the working copy, for knowledge.docs()."""
+def load_runbooks(bad: list | None = None) -> list[dict]:
+    """Runbooks in the working copy, for knowledge.docs(); unreadable files go to `bad` instead of failing them all."""
     out = []
+    bad = bad if bad is not None else []
     d = runbook_dir()
     if not d.is_dir():
         return out
     for p in sorted(d.rglob("*.md")):
-        meta = knowledge.parse(p.read_text(encoding="utf-8"))
+        meta = knowledge._read(p.read_text(encoding="utf-8", errors="replace"), f"git:{p.relative_to(work_dir())}", bad)
         if meta and meta.get("type") == "runbook":
             meta.update(path=f"git:{p.relative_to(work_dir())}", source="git")
             out.append(meta)

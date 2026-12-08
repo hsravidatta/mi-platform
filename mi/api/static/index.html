@@ -722,10 +722,10 @@ async function ctxPane(i) {
     ${sec("Splunk errors on the impacted hosts", (c.logs || []).length ? `<pre class="small" style="white-space:pre-wrap;margin:0">${(c.logs || []).map(l => esc(l.raw || "")).join("\n")}</pre>` : "", "No error lines in the last hour.")}
     ${sec("Similar past major incidents and knowledge", [...((c.similar || {}).incidents || []).map(x => `<div class="small"><b class="mono">${esc(x.number)}</b> ${esc(x.short_description || "")}${x.close_notes ? ` · <span class="muted">${esc(x.close_notes)}</span>` : ""}</div>`),
       ...(c.kb || []).map(k => `<div class="small">📘 ${esc(k.title || k.id || "")}</div>`)].join(""), "Nothing similar found.")}
-    ${c.knowledge ? sec("Knowledge from the RAG agent, Confluence and SharePoint", [
+    ${c.knowledge ? sec("Knowledge from the RAG agent", [
       c.knowledge.answer ? `<div class="small" style="margin-bottom:6px"><b>Answer:</b> ${esc(c.knowledge.answer)}</div>` : "",
-      ...(c.knowledge.results || []).map(h => `<div class="small">${{rag: "🔎", confluence: "📄", sharepoint: "📁"}[h.source] || "📘"} <a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a> <span class="pill">${esc(h.source === "rag" ? "RAG · " + (h.origin || "") : h.source)}</span><br><span class="muted">${esc((h.excerpt || "").slice(0, 220))}</span></div>`),
-      Object.entries(c.knowledge.sources || {}).filter(([, v]) => !v.ok).map(([k, v]) => `<div class="small" style="color:var(--warn)">${esc(k)}: ${esc(v.error || "")}</div>`).join("")].join(""), "No knowledge found (or every source is off: Admin → Knowledge sources).") : ""}`;
+      ...(c.knowledge.results || []).map(h => `<div class="small">${"🔎"} <a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a> <span class="pill">${esc(h.source === "rag" ? "RAG · " + (h.origin || "") : h.source)}</span><br><span class="muted">${esc((h.excerpt || "").slice(0, 220))}</span></div>`),
+      Object.entries(c.knowledge.sources || {}).filter(([, v]) => !v.ok).map(([k, v]) => `<div class="small" style="color:var(--warn)">${esc(k)}: ${esc(v.error || "")}</div>`).join("")].join(""), "No knowledge found (or the RAG agent is off: Admin → Knowledge).") : ""}`;
   $("#ctx-refresh")?.addEventListener("click", async e => { e.target.disabled = true; e.target.textContent = "Refreshing…"; try { await post(`/api/mi/${i.number}/context/refresh`); ctxPane(i); } catch (x) { toast(esc(x.message), "err"); } });
 }
 
@@ -2097,14 +2097,17 @@ async function remActionsPage() {
 }
 
 async function gitExtra() {
-  const st = await api("/api/admin/rbgit");
-  const rbs = await api("/api/admin/runbooks"), drafts = rbs.filter(r => r.source === "cockpit");
+  let st, rbs;
+  try { [st, rbs] = await Promise.all([api("/api/admin/rbgit"), api("/api/admin/runbooks").catch(() => [])]); }
+  catch (e) { return `<div class="card" style="margin-top:14px"><h2>Repository</h2><div class="empty">Could not read the repository status: ${esc(e.message)}</div></div>`; }
+  const drafts = rbs.filter(r => r.source === "cockpit");
   return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Repository</h2><span class="pill">${esc(st.mode)}</span><span class="spacer"></span>
       ${st.mode !== "off" ? `<button class="primary" data-rem="git-pull">Pull now</button>` : ""}</div>
     <p class="small muted">${st.mode === "off" ? "Off: the agents use <span class=mono>knowledge/runbooks</span> from the platform's own repository." :
       `<span class="mono">${esc(st.url)}</span> · branch <b>${esc(st.branch)}</b> · folder <span class="mono">${esc(st.path)}/</span> · upload: ${esc(st.push)}`}</p>
     ${st.sha ? `<div class="small">Last pull <b class="mono">${esc(st.sha.slice(0, 8))}</b> — ${esc(st.last_commit || "")} · ${esc(tm(st.last_pull))} by ${esc(st.last_pull_by || "")}</div>` : ""}
     <div class="out" id="rem-out"></div>
+    ${unreadableHtml(st.unreadable)}
     ${st.files?.length ? `<div class="small" style="margin-top:8px">Runbooks in the repository: ${st.files.map(f => `<span class="mono pill">${esc(f)}</span>`).join(" ")}</div>` : ""}
     ${drafts.length && st.mode !== "off" ? `<h3 style="margin-top:14px">Cockpit drafts not in the repository</h3>${drafts.map(r => `<div class="row small" style="margin:4px 0"><b class="mono">${esc(r.id)}</b> ${esc(r.title || "")}<span class="spacer"></span>
         <button class="small" data-rem="git-push" data-k="${esc(r.id)}" data-how="direct">Commit to ${esc(st.branch)}</button><button class="ghost small" data-rem="git-push" data-k="${esc(r.id)}" data-how="branch">Push for review</button></div>`).join("")}` : ""}
@@ -2112,15 +2115,18 @@ async function gitExtra() {
 }
 function knExtra() {
   return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Test and try</h2><span class="spacer"></span>
-      <button data-rem="kn-test" data-k="rag">Test RAG agent</button><button data-rem="kn-test" data-k="confluence">Test Confluence</button><button data-rem="kn-test" data-k="sharepoint">Test SharePoint</button></div>
+      <button data-rem="kn-test" data-k="rag">Test RAG agent</button></div>
     <div class="out" id="rem-out"></div>
     <div class="row" style="margin-top:12px"><input id="kn-q" placeholder="Ask like an agent would, e.g. how do we restart nginx during an incident?" style="flex:1" autocomplete="off"><button class="primary" data-rem="kn-search">Search</button></div>
     <div id="kn-res" style="margin-top:10px"></div></div>`;
 }
+const unreadableHtml = bad => bad?.length ? `<div class="now human" style="margin:10px 0"><div><b>${bad.length} file(s) could not be read and are skipped</b> (the agents don't see them until fixed):
+  ${bad.map(x => `<div class="small"><span class="mono">${esc(x.path)}</span> — ${esc(x.error)}</div>`).join("")}</div></div>` : "";
 async function rbPage() {
-  const [list, git] = await Promise.all([api("/api/admin/runbooks"), api("/api/admin/rbgit").catch(() => ({mode: "off"})), remLoad()]);
+  const [list, git, bad] = await Promise.all([api("/api/admin/runbooks"), api("/api/admin/rbgit").catch(() => ({mode: "off"})),
+    api("/api/admin/runbook-problems").catch(() => []), remLoad().catch(() => null)]);
   REM.rbs = list; REM.git = git;
-  return `<div class="card"><div class="row"><h2 style="margin:0">Runbooks</h2><span class="spacer"></span><button class="primary" data-rem="rb-new">New service runbook…</button></div>
+  return `${unreadableHtml(bad)}<div class="card"><div class="row"><h2 style="margin:0">Runbooks</h2><span class="spacer"></span><button class="primary" data-rem="rb-new">New service runbook…</button></div>
     <p class="small muted">What the Runbook agent can match and run. <b>New service runbook</b> turns “service X on hosts Y” into a complete runbook: the symptoms a ticket will contain, a read-only check through AWX (is X running?), the restart through AWX (approval first) and its verification. It is live at once — no restart, no file to edit. Runbooks from the repository (<span class="mono">knowledge/runbooks</span>) are listed too, read-only.</p>
     <div class="tablewrap"><table><thead><tr><th>Runbook</th><th>Matches tickets that say</th><th>Checks</th><th>Fix</th><th></th></tr></thead><tbody>
     ${list.map(r => `<tr><td><b class="mono">${esc(r.id)}</b> ${r.source === "cockpit" ? `<span class="pill">Cockpit draft</span>` : r.source === "git" ? `<span class="pill">Git</span>` : `<span class="pill dim">file</span>`}<div class="small">${esc(r.title || "")}</div>${r.cis.length ? `<div class="small dim">CI ${esc(r.cis.join(", "))}</div>` : ""}</td>
@@ -2281,11 +2287,11 @@ async function remClick(e) {
         show(`<div class="row" style="margin-top:8px">${stPill(r.ok ? "ok" : "fail")}<span class="small">${esc(r.message)}${r.sample?.length ? ` · e.g. ${esc(r.sample.join(" · "))}` : ""}</span></div>`); break; }
       case "kn-search": {
         const q = $("#kn-q").value.trim(), o = $("#kn-res"); if (!q) break;
-        o.innerHTML = `<div class="small muted"><span class="spin"></span> Asking every source that is on…</div>`;
+        o.innerHTML = `<div class="small muted"><span class="spin"></span> Asking the RAG agent…</div>`;
         const r = await post("/api/admin/knowledge/search", {q});
         o.innerHTML = `${r.answer ? `<div class="box small"><b>RAG agent's answer:</b> ${esc(r.answer)}</div>` : ""}
-          <div class="small dim" style="margin:6px 0">${Object.entries(r.sources).map(([s, v]) => `${esc(s)}: ${v.ok ? `${v.count} in ${v.ms} ms` : `<span style="color:var(--crit)">${esc(v.error)}</span>`}`).join(" · ") || "every source is off"}</div>
-          ${r.results.map(h => `<div class="small" style="margin:8px 0">${{rag: "🔎", confluence: "📄", sharepoint: "📁"}[h.source] || "📘"} <a href="${esc(h.url)}" target="_blank" rel="noopener"><b>${esc(h.title)}</b></a> <span class="pill">${esc(h.source === "rag" ? "RAG · " + (h.origin || "") : h.source)}</span><br><span class="muted">${esc((h.excerpt || "").slice(0, 300))}</span></div>`).join("") || `<div class="empty small">Nothing found.</div>`}`;
+          <div class="small dim" style="margin:6px 0">${Object.entries(r.sources).map(([s, v]) => `${esc(s)}: ${v.ok ? `${v.count} in ${v.ms} ms` : `<span style="color:var(--crit)">${esc(v.error)}</span>`}`).join(" · ") || "the RAG agent is off"}</div>
+          ${r.results.map(h => `<div class="small" style="margin:8px 0">${"🔎"} <a href="${esc(h.url)}" target="_blank" rel="noopener"><b>${esc(h.title)}</b></a> <span class="pill">${esc(h.source === "rag" ? "RAG · " + (h.origin || "") : h.source)}</span><br><span class="muted">${esc((h.excerpt || "").slice(0, 300))}</span></div>`).join("") || `<div class="empty small">Nothing found.</div>`}`;
         break; }
       case "host-trace": {
         const hh = d.hosts.find(x => x.name === k);
@@ -2839,7 +2845,7 @@ async function intBanner() {
 
 /* ---------------------------------------------------------------- admin */
 const ADM_NAV = [
-  ["Connections", [["integrations", "Integrations", "*"], ["knowledge", "Knowledge sources"], ["rbgit", "Runbooks in Git"]]],
+  ["Connections", [["integrations", "Integrations", "*"], ["knowledge", "Knowledge (RAG agent)"], ["rbgit", "Runbooks in Git"]]],
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
@@ -2861,7 +2867,7 @@ const GROUPS = {
   telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
   demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
   rbgit: ["Runbooks in Git", [], "For <b>lab / dev / test</b>: the agents read runbooks from a <b>separate Git repository</b> (one .md file per runbook) instead of <span class=mono>knowledge/runbooks</span> in the platform's repository. <b>Pull now</b>, a pull at start-up and a push webhook keep it current; runbooks drafted in the Cockpit (Admin → Remediation → Runbooks) are committed to the branch or pushed to a review branch. <b>emulator</b> = a local repository seeded with the sample runbooks (real git, no server). In production the job templates and playbooks live in your AWX; this decides which one to propose, when and on which hosts."],
-  knowledge: ["Knowledge sources", [], "Where the agents look things up. The platform indexes nothing itself: it asks your <b>RAG agent</b> (A2A skill <i>retrieve</i>, or REST) — which ingests Confluence, SharePoint and the rest — and can also search <b>Confluence</b> and <b>SharePoint</b> directly. Every answer keeps its source and link. Used by the Context agent (knowledge on each MI), <b>@mi</b> in the war room (questions like “how do we restart nginx during an incident?”) and the RCA (knowledge consulted). <b>emulator</b> = built-in demo sources over sample Northwind documents."],
+  knowledge: ["Knowledge (RAG agent)", [], "Where the agents look things up. The platform indexes nothing itself: it asks your <b>RAG agent</b> (A2A skill <i>retrieve</i>, or REST), which indexes your documentation (Confluence, SharePoint, wikis…) and applies its permissions. Every answer keeps its source and link. Used by the Context agent (knowledge on each MI), <b>@mi</b> in the war room (questions like “how do we restart nginx during an incident?”) and the RCA (knowledge consulted). <b>emulator</b> = a built-in demo agent over sample Northwind documents."],
   awx: ["AWX / Ansible Automation Platform", [], "Remediation steps that touch servers run as <b>AWX job templates</b> on your controller: the platform launches a template with <b>limit</b> (only the hosts that passed its checks), <b>extra variables</b>, <b>job type</b> (check mode for the dry run) and a <b>machine credential</b>, and follows the job to the end. Linux over SSH, Windows over WinRM — AWX reaches the hosts directly. Mode <b>emulator</b> is a built-in AWX with lab hosts (SAP app server, two Linux hosts, a Windows host); real lab containers can join it (docs/16). The token's user needs <i>Execute</i> on the mapped templates and <i>Read</i> on the inventory."],
   vault: ["Vault", [], "Where SSH keys, WinRM passwords and the AWX token live. <b>local</b> keeps them encrypted in the platform's database (demo, small installs); <b>hashicorp</b> reads HashiCorp Vault or OpenBao (KV v2, token or AppRole); <b>azure</b> reads Azure Key Vault (app registration). Values are <b>write-only</b> here: you can set or replace a secret, never read it back. A <b>machine credential</b> is either <i>pushed</i> from a vault secret into AWX (AWX stores it encrypted), or <i>kept in AWX</i>, when AWX looks up your vault itself through its credential plugins — then no key ever passes through the platform."],
   remediation: ["Remediation guard rails", [], "How the platform runs an approved AWX step. Before approval: the <b>four checks</b> on every host (CMDB impact of the MI, target group, AWX inventory, mapped template) and a <b>dry run</b> in check mode, shown to the approver. After approval: a <b>canary</b> host first, verified, then <b>batches</b>, each verified; on a failure the <b>rollback</b> template runs on that batch and the step stops. Hosts marked <b>Real</b> are never touched unless the master switch below <i>and</i> the target group allow it."],

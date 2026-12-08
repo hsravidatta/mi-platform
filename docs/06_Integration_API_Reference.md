@@ -221,17 +221,16 @@ It reads `GET /api/now/table/change_request?sysparm_query=number=<CHG>` for chan
 found in an AWX job's extra vars or output, in war-room messages, or linked by hand — and
 `change_request` on the impacted CIs (72 h) for the Context agent. Needs `itil` (read) on the integration user.
 
-### 3.z Knowledge sources (no RAG pipeline in the platform; it calls yours)
-- **RAG agent (A2A)**: `GET /.well-known/agent-card.json`; `POST /` JSON-RPC `message/send` with a data part
-  `{skill: "retrieve", query, top_k, sources?}` → result parts: text (answer) + data
-  `{answer, passages: [{doc_id, title, source, url, text, score}], index}`. **REST**: `POST /v1/retrieve {query, top_k}`
-  → same body. Header `X-API-Key` when set. Emulator `mi/mocks/rag_app.py` (port 8960): BM25 over the knowledge
-  folder plus the synthetic Confluence and SharePoint documents.
-- **Confluence Cloud**: `GET /wiki/rest/api/search?cql=type=page AND text ~ "<q>" AND space in ("ITOPS")&limit=n`,
-  Basic auth (e-mail + API token); page body `GET /wiki/api/v2/pages/{id}?body-format=storage`. Emulator port 8970.
-- **SharePoint (Microsoft Graph)**: app-only token (`client_credentials`, Entra app with `Sites.Read.All`), then
-  `POST /v1.0/search/query {requests: [{entityTypes: ["driveItem","listItem"], query: {queryString: "<q> path:<site>"},
-  region: "<NAM|EUR|APC|IND…>", size}]}` — region is required with application permissions. Emulator: the Graph mock.
+### 3.z Knowledge: the RAG agent (no RAG pipeline in the platform; it calls yours)
+- **A2A**: `GET /.well-known/agent-card.json`; `POST /` JSON-RPC `message/send` with a data part
+  `{skill: "retrieve", query, top_k}` → result parts: text (answer) + data
+  `{answer, passages: [{doc_id, title, source, url, text, score}], index}` (`source` = where the agent indexed the
+  passage from, e.g. confluence, sharepoint). **REST**: `POST /v1/retrieve {query, top_k}` → same body. Header
+  `X-API-Key` when set.
+- The platform does **not** call Confluence or SharePoint: your RAG agent ingests them (and any other documentation)
+  and enforces who may see what.
+- Emulator `mi/mocks/rag_app.py` (port 8960): BM25 over the knowledge folder plus sample Confluence and SharePoint
+  pages (`mi/mocks/corpus.py`); their links are illustrative.
 
 ### 3.w Runbooks in Git
 Git over HTTPS (`http.extraHeader` Basic with user + token, token from the vault if set) or SSH (deploy key from the

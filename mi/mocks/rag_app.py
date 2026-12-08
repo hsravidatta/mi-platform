@@ -1,11 +1,11 @@
 """RAG agent emulator: a retrieval agent the MI platform asks for knowledge. The platform does no indexing itself.
 
-Two ways to call it (pick one in Admin → Knowledge sources → RAG agent):
+Two ways to call it (pick one in Admin → Knowledge (RAG agent)):
   A2A    GET /.well-known/agent-card.json · POST / JSON-RPC message/send, data part {"skill": "retrieve", "query", "top_k", "sources"}
   REST   POST /v1/retrieve {"query", "top_k", "sources"}
 Both return {"answer", "passages": [{"doc_id", "title", "source", "url", "text", "score"}], "index": {...}}.
 
-Index: the platform's knowledge docs plus the emulated Confluence space and SharePoint site (mi/mocks/corpus.py), split
+Index: the platform's knowledge docs plus sample Confluence (space ITOPS) and SharePoint pages (mi/mocks/corpus.py), split
 into passages, scored with BM25. The answer is extractive (the best sentences, with citations): a real RAG agent
 would generate it with an LLM.
 Run: uvicorn mi.mocks.rag_app:app --port 8960
@@ -24,13 +24,12 @@ from mi.mocks import corpus
 
 app = FastAPI(title="RAG agent emulator")
 KEY = os.environ.get("RAG_EMU_KEY", "")
-CONF = os.environ.get("CONFLUENCE_EMU_PUBLIC_URL", "http://localhost:8970")
 IDX: dict = {}
 
 
 def _build() -> None:
     passages = []
-    for d in corpus.all_docs(CONF):
+    for d in corpus.all_docs():
         parts = [p.strip() for p in re.split(r"\n\s*\n|\n(?=#)|\n(?=[A-Z][A-Za-z /-]{2,40}:)", d["text"]) if len(p.strip()) > 40]
         for k, p in enumerate(parts or [d["text"]]):
             passages.append({"doc_id": d["id"], "title": d["title"], "source": d["source"], "url": d["url"], "text": p,

@@ -23,7 +23,46 @@ CREATE TABLE IF NOT EXISTS mi_runbook (
 );
 """
 VER_KEY = "mi:knowledge:ver"
-_CACHE: dict = {"ver": None, "docs": None, "checked": 0.0}
+_CACHE: dict = {"ver": None, "docs": None, "checked": 0.0, "problems": []}
+_STEP_KEYS = ("diagnostics", "remediation", "verify")
+
+
+def normalize(meta: dict) -> dict:
+    """Accept the short forms people write: `symptoms: nginx down` (a string) and steps given as plain action names
+    (`diagnostics: [host.service.status]`, `remediation: linux.service.restart`)."""
+    if meta.get("type") != "runbook":
+        return meta
+    sy = meta.get("symptoms")
+    meta["symptoms"] = [sy] if isinstance(sy, str) else [str(x) for x in sy or [] if x is not None]
+    for k in _STEP_KEYS:
+        v = meta.get(k)
+        items = [v] if isinstance(v, (str, dict)) else list(v or [])
+        out = []
+        for n, x in enumerate(items, 1):
+            if isinstance(x, str):
+                x = {"action": x}
+            if isinstance(x, dict) and x.get("action"):
+                if k == "remediation":
+                    x.setdefault("id", f"R{n}")
+                    x.setdefault("tier", 2)
+                out.append(x)
+        meta[k] = out
+    return meta
+
+
+def problems() -> list[dict]:
+    """Files that could not be read the last time the knowledge was loaded: {path, error}."""
+    docs()
+    return list(_CACHE.get("problems") or [])
+
+
+def _read(text: str, where: str, bad: list) -> dict | None:
+    try:
+        meta = parse(text)
+        return normalize(meta) if meta else None
+    except Exception as exc:                          # one bad file must not hide every other runbook
+        bad.append({"path": where, "error": " ".join(str(exc).split())[:300]})
+        return None
 
 
 def parse(text: str) -> dict | None:
@@ -69,7 +108,8 @@ def docs() -> list[dict]:
     ver = _version()
     if _CACHE["docs"] is not None and _CACHE["ver"] == ver:
         return _CACHE["docs"]
-    out = []
+    out: list[dict] = []
+    bad: list[dict] = []
     git_on = False
     try:
         from mi import rbgit
@@ -77,7 +117,7 @@ def docs() -> list[dict]:
     except Exception:
         pass
     for p in sorted(KNOWLEDGE_DIR.rglob("*.md")):
-        meta = parse(p.read_text(encoding="utf-8"))
+        meta = _read(p.read_text(encoding="utf-8", errors="replace"), str(p.relative_to(KNOWLEDGE_DIR)), bad)
         if meta:
             if git_on and meta.get("type") == "runbook":
                 continue                               # runbooks come from the Git repository instead
@@ -85,17 +125,17 @@ def docs() -> list[dict]:
             out.append(meta)
     if git_on:
         from mi import rbgit
-        out += rbgit.load_runbooks()
+        out += rbgit.load_runbooks(bad)
     try:
         from mi import db
         for r in db.q("SELECT id, markdown FROM mi_runbook WHERE enabled ORDER BY id"):
-            meta = parse(r["markdown"])
+            meta = _read(r["markdown"], f"cockpit:{r['id']}", bad)
             if meta:
                 meta.update(path=f"cockpit:{r['id']}", source="cockpit")
                 out = [d for d in out if d.get("id") != meta.get("id")] + [meta]
     except Exception:
         pass
-    _CACHE.update(ver=ver, docs=out)
+    _CACHE.update(ver=ver, docs=out, problems=bad)
     return out
 
 

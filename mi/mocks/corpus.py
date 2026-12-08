@@ -1,12 +1,12 @@
-"""Synthetic enterprise documents for the knowledge emulators (Northwind Traders, fictitious).
+"""Synthetic enterprise documents for the RAG agent emulator (Northwind Traders, fictitious).
 
-Three sources, as a real estate would have them:
+What a real RAG agent would have ingested from three places:
   knowledge   the platform's own Markdown under knowledge/ (service guides, known errors, PIRs, runbooks)
   confluence  space ITOPS: process guides, platform handbooks, service guides
   sharepoint  site "IT Operations": policy and template documents
 
-The Confluence and SharePoint emulators serve their part; the RAG agent emulator indexes all three, as a real RAG
-pipeline would after ingesting them.
+The platform does not connect to Confluence or SharePoint: the RAG agent emulator indexes all three, as your RAG
+pipeline would. Links to Confluence / SharePoint pages are illustrative (the hosts are not emulated).
 """
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def knowledge_docs() -> list[dict]:
     return out
 
 
-def all_docs(confluence_base: str = "http://localhost:8970", sharepoint_base: str = "https://northwind.sharepoint.com") -> list[dict]:
+def all_docs(confluence_base: str = "https://northwind.atlassian.net", sharepoint_base: str = "https://northwind.sharepoint.com") -> list[dict]:
     docs = knowledge_docs()
     docs += [{**d, "source": "confluence", "url": f"{confluence_base}/wiki/spaces/ITOPS/pages/{d['id']}"} for d in CONFLUENCE]
     docs += [{**d, "source": "sharepoint", "url": f"{sharepoint_base}/sites/ITOperations/Shared%20Documents/{d['title'].replace(' ', '%20')}"}

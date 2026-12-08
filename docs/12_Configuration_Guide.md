@@ -459,15 +459,13 @@ Details: docs/16.
 None to set: change control is your ServiceNow process. The platform reads `change_request` only (Context agent,
 changes linked to an MI); the integration user needs `itil` read access.
 
-## 12b. Knowledge sources (Admin → Connections → Knowledge sources)
+## 12b. Knowledge (Admin → Connections → Knowledge (RAG agent))
 | Setting | Meaning |
 |---|---|
-| `rag_mode` · `rag_url` · `rag_protocol` (a2a/rest) · `rag_api_key` · `rag_top_k` | your RAG agent |
-| `confluence_mode` · `confluence_url` · `confluence_email` · `confluence_token` · `confluence_spaces` | Confluence Cloud |
-| `sharepoint_mode` · `sharepoint_site` · `sharepoint_region` | SharePoint via Graph; uses the Entra app of Integrations |
+| `rag_mode` (live · emulator · off) · `rag_url` · `rag_protocol` (a2a/rest) · `rag_api_key` · `rag_top_k` | your RAG agent |
 | `kn_in_context` · `kn_in_qa` · `kn_in_rca` | where knowledge is used: context pack, `@mi` questions, RCA |
-Each mode is `emulator`, `live` or `off`. *Test* per source and a search box show what the agents would get.
-Env: `RAG_URL`, `CONFLUENCE_URL`.
+*Test RAG agent* and a search box show what the agents would get. Env: `RAG_URL`. Confluence, SharePoint and other
+documentation are indexed by your RAG agent; the platform has no connection to them.
 
 ## 12c. Runbooks in Git (Admin → Connections → Runbooks in Git)
 `rbgit_mode` (off · **emulator** · live), `rbgit_url`, `rbgit_branch` (main), `rbgit_path` (runbooks),

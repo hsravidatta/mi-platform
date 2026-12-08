@@ -39,7 +39,7 @@ _ASK = ("how ", "what ", "where ", "who ", "when ", "which ", "why ", "can ", "s
 
 
 def _knowledge_answer(question: str) -> str | None:
-    """A question that isn't about this MI's status: ask the knowledge sources (RAG agent, Confluence, SharePoint)."""
+    """A question that isn't about this MI's status: ask the RAG agent."""
     from mi import runtime
     q = (question or "").strip()
     if runtime.get("kn_in_qa") is False or len(q) < 8 or not (q.endswith("?") or q.lower().startswith(_ASK) or q.lower().startswith(("kb ", "find ", "search "))):

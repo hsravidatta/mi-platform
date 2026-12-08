@@ -205,7 +205,7 @@ async def kn_test(src: str, request: Request) -> dict:
     admin(request)
     from mi import knowledge_sources
     if src not in knowledge_sources.SOURCES:
-        raise HTTPException(404, "rag, confluence or sharepoint")
+        raise HTTPException(404, "the only knowledge source is the RAG agent (rag)")
     return await asyncio.to_thread(knowledge_sources.test, src)
 
 
@@ -271,6 +271,14 @@ async def rb_list(request: Request) -> list[dict]:
     admin(request)
     from mi import runbooks
     return await asyncio.to_thread(runbooks.listing)
+
+
+@router.get("/api/admin/runbook-problems")
+async def rb_problems(request: Request) -> list[dict]:
+    """Runbook / knowledge files that could not be read (bad YAML front matter): skipped, listed here."""
+    admin(request)
+    from mi import knowledge
+    return await asyncio.to_thread(knowledge.problems)
 
 
 @router.get("/api/admin/runbooks/{rid}")

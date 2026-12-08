@@ -144,7 +144,7 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
                            "Salesforce orders not yet in SAP"),
     "sfdc.lab.status": (0, lambda a: SF().get("/lab/status"), "Salesforce/CPI health"),
     "kb.ask": (0, lambda a: __import__("mi.knowledge_sources", fromlist=["x"]).search(str(a.get("q") or ""), a.get("top_k")),
-               "Knowledge from the RAG agent, Confluence and SharePoint (cited passages)"),
+               "Knowledge from the RAG agent (cited passages)"),
     "host.service.status": (0, lambda a: __import__("mi.remediation", fromlist=["x"]).service_status(
         list(a.get("hosts") or []), str(a.get("service") or "")),
         "Is a service running on these hosts? (read-only AWX 'Check service' job)"),

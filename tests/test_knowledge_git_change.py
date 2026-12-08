@@ -1,11 +1,11 @@
-"""Knowledge sources (RAG agent, Confluence, SharePoint), runbooks in Git, linked changes and AWX results in the RCA."""
+"""Knowledge (RAG agent), runbooks in Git, linked changes and AWX results in the RCA."""
 import base64
 import hashlib
 import hmac
 
 from fastapi.testclient import TestClient
 
-from mi.mocks import confluence_app, graph_app, rag_app
+from mi.mocks import rag_app
 
 BASIC = {"Authorization": "Basic " + base64.b64encode(b"ops@northwind.example:tok").decode()}
 
@@ -20,9 +20,10 @@ def test_rag_retrieve_ranks_and_answers():
     assert scores == sorted(scores, reverse=True)
 
 
-def test_rag_source_filter():
+def test_rag_index_covers_confluence_and_sharepoint_documents():
     r = rag_app.retrieve("change management emergency approval", 5, ["sharepoint"])
     assert r["passages"] and {p["source"] for p in r["passages"]} == {"sharepoint"}
+    assert all(p["url"].startswith("https://northwind.") for p in rag_app.retrieve("restart nginx", 5, ["confluence"])["passages"])
 
 
 def test_rag_a2a_message_send():
@@ -37,49 +38,53 @@ def test_rag_a2a_message_send():
     assert c.post("/v1/retrieve", json={"query": "restart nginx", "top_k": 1}).json()["passages"]
 
 
-# ------------------------------------------------------------------ Confluence emulator
-def test_confluence_cql_search_needs_basic_auth():
-    c = TestClient(confluence_app.app)
-    q = {"cql": 'type=page AND text ~ "restart service" AND space in ("ITOPS")'}
-    assert c.get("/wiki/rest/api/search", params=q).status_code == 401
-    r = c.get("/wiki/rest/api/search", params=q, headers=BASIC).json()
-    assert r["size"] >= 1 and r["results"][0]["content"]["type"] == "page"
-    other = c.get("/wiki/rest/api/search", params={"cql": 'text ~ "restart" AND space in ("HR")'}, headers=BASIC).json()
-    assert other["size"] == 0
-    pid = r["results"][0]["content"]["id"]
-    assert "<p>" in c.get(f"/wiki/api/v2/pages/{pid}", headers=BASIC).json()["body"]["storage"]["value"]
-
-
-# ------------------------------------------------------------------ SharePoint (Microsoft Search over Graph)
-def test_graph_search_app_only_requires_region():
-    c = TestClient(graph_app.app)
-    tok = c.post("/oauth2/v2.0/token", data={"grant_type": "client_credentials"}).json()["access_token"]
-    h = {"Authorization": f"Bearer {tok}"}
-    req = {"entityTypes": ["driveItem"], "query": {"queryString": "change management emergency"}, "size": 5}
-    assert c.post("/v1.0/search/query", json={"requests": [req]}, headers=h).status_code == 400
-    r = c.post("/v1.0/search/query", json={"requests": [dict(req, region="IND")]}, headers=h).json()
-    hits = r["value"][0]["hitsContainers"][0]["hits"]
-    assert hits and hits[0]["rank"] == 1 and hits[0]["resource"]["webUrl"].startswith("http")
-
-
-# ------------------------------------------------------------------ merging the three sources
-def test_knowledge_search_merges_dedupes_and_reports(monkeypatch):
+# ------------------------------------------------------------------ the RAG agent is the only source
+def test_knowledge_search_rag_only(monkeypatch):
     from mi import knowledge_sources as ks
-    hit = lambda src, n: {"title": f"{src}{n}", "url": f"u/{src}/{n}", "source": src, "text": "t"}  # noqa: E731
+    hit = lambda n, origin: {"title": f"t{n}", "url": f"u/{n}", "source": "rag", "origin": origin, "excerpt": "e"}  # noqa: E731
     monkeypatch.setattr(ks, "mode", lambda s: "emulator")
-    monkeypatch.setitem(ks.FN, "rag", lambda q, k: {"answer": "A", "hits": [hit("rag", 1), hit("confluence", 1)]})
-    monkeypatch.setitem(ks.FN, "confluence", lambda q, k: {"hits": [hit("confluence", 1), hit("confluence", 2)]})
+    monkeypatch.setattr(ks, "rag", lambda q, k: {"answer": "A", "hits": [hit(1, "confluence"), hit(1, "confluence"), hit(2, "sharepoint")]})
+    out = ks.search("q", 5)
+    assert ks.SOURCES == ("rag",) and out["answer"] == "A"
+    assert [h["url"] for h in out["results"]] == ["u/1", "u/2"]                 # passages of one document: once
+    assert out["sources"]["rag"]["ok"] and out["sources"]["rag"]["count"] == 3
 
     def boom(q, k):
         raise RuntimeError("down")
-    monkeypatch.setitem(ks.FN, "sharepoint", boom)
-    out = ks.search("q", 2)
-    urls = [h["url"] for h in out["results"]]
-    assert out["answer"] == "A"
-    assert len(urls) == len(set(urls)) == 3
-    assert urls[0] == "u/rag/1"
-    assert out["sources"]["sharepoint"]["ok"] is False and "down" in out["sources"]["sharepoint"]["error"]
-    assert out["sources"]["rag"]["ok"] and out["sources"]["rag"]["count"] == 2
+    monkeypatch.setattr(ks, "rag", boom)
+    out = ks.search("q", 5)
+    assert out["results"] == [] and out["sources"]["rag"]["ok"] is False and "down" in out["sources"]["rag"]["error"]
+    monkeypatch.setattr(ks, "mode", lambda s: "off")
+    assert ks.search("q", 5)["sources"] == {}
+
+
+def test_no_direct_confluence_or_sharepoint():
+    import importlib.util
+
+    from mi import runtime
+    assert importlib.util.find_spec("mi.mocks.confluence_app") is None
+    assert not [d for d in runtime.DEFS if d.key.startswith(("confluence_", "sharepoint_"))]
+
+
+# ------------------------------------------------------------------ runbooks that can't be read don't hide the others
+def test_bad_and_short_form_runbooks(tmp_path, monkeypatch):
+    from mi import knowledge
+    (tmp_path / "runbooks").mkdir()
+    (tmp_path / "runbooks" / "bad.md").write_text("---\nid: RB-BAD-1\ntype: runbook\ntitle: a: b: c\n---\nx\n")
+    (tmp_path / "runbooks" / "short.md").write_text("---\nid: RB-SHORT-1\ntype: runbook\ntitle: s\nsymptoms: nginx down\n"
+                                                   "diagnostics: [host.service.status]\nremediation: linux.service.restart\n---\nx\n")
+    monkeypatch.setattr(knowledge, "KNOWLEDGE_DIR", tmp_path)
+    monkeypatch.setattr(knowledge, "_version", lambda: "t")
+    monkeypatch.setitem(knowledge._CACHE, "docs", None)
+    import mi.rbgit as rbgit
+    monkeypatch.setattr(rbgit, "mode", lambda: "off")
+    ids = [d["id"] for d in knowledge.docs()]
+    assert ids == ["RB-SHORT-1"]
+    d = knowledge.docs()[0]
+    assert d["symptoms"] == ["nginx down"] and d["diagnostics"] == [{"action": "host.service.status"}]
+    assert d["remediation"] == [{"action": "linux.service.restart", "id": "R1", "tier": 2}]
+    assert [p["path"] for p in knowledge.problems()] == ["runbooks/bad.md"]
+    monkeypatch.setitem(knowledge._CACHE, "docs", None)
 
 
 # ------------------------------------------------------------------ Git webhook

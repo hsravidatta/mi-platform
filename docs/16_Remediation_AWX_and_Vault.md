@@ -163,12 +163,13 @@ own `knowledge/runbooks`). Runbooks are pulled at start-up, with **Pull now**, a
 for review** (`mi/<id>-<time>` branch, compare link for GitHub/GitLab); once the branch is merged and pulled, the
 draft is dropped. Runbooks pages show where each runbook comes from (Git / Cockpit draft / file).
 
-## 8. Knowledge from the RAG agent, Confluence and SharePoint
-The platform does not build an index; it asks your **RAG agent** (A2A or REST) and, if you want, **Confluence** and
-**SharePoint** directly, in parallel, and merges the results by rank (duplicates dropped, each one cited). Used by:
-the Context agent (*Knowledge* in the MI's Context tab), the war room (`@mi how do we …?` answered with sources) and
-the RCA (*Knowledge consulted*). In the demo all three are emulators over synthetic Northwind pages
-(`mi/mocks/corpus.py`); switch a source to *live* with its URL and credentials.
+## 8. Knowledge from the RAG agent
+The platform does not build an index and does not connect to documentation systems: it asks your **RAG agent**
+(A2A or REST), which ingests Confluence, SharePoint and anything else, applies document permissions and returns cited
+passages. Used by: the Context agent (*Knowledge* in the MI's Context tab), the war room (`@mi how do we …?` answered
+with sources) and the RCA (*Knowledge consulted*). In the demo the RAG agent is an emulator over synthetic Northwind
+pages (`mi/mocks/corpus.py`); switch it to *live* with its URL and key. (Direct Confluence and SharePoint search was
+tried and removed: it duplicated the RAG agent's results and bypassed its document permissions.)
 
 ## 9. AWX results and change records
 Every job (check, dry run, canary, batch, verify, rollback) is kept with template, hosts, status, time, per-host
@@ -186,9 +187,10 @@ makes the AWX emulator carry a change number the way your AWX would.
 | Method | Path | |
 |---|---|---|
 | GET | `/api/admin/rbgit` · POST `/api/admin/rbgit/pull` · POST `/api/admin/runbooks/{id}/push` | Git status, pull, commit/push |
+| GET | `/api/admin/runbook-problems` | runbook files that could not be read (skipped, shown on Runbooks and Runbooks in Git) |
 | GET/POST | `/api/mi/{number}/changes` · DELETE `/api/mi/{number}/changes/{chg}` | changes linked to the MI (read from ServiceNow) |
 | POST | `/api/hooks/git` | push webhook |
-| POST | `/api/admin/knowledge/test/{rag\|confluence\|sharepoint}` · `/api/admin/knowledge/search` | test, search |
+| POST | `/api/admin/knowledge/test/rag` · `/api/admin/knowledge/search` | test, search |
 
 ### Decisions (production)
 1. Canary, batches and verification stay sequenced by the platform (not an AWX workflow template).

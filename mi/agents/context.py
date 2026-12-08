@@ -132,7 +132,7 @@ def build(number: str) -> dict:
     kb = keep("Knowledge", _t("kb.search", {"q": symptoms}, number), "results")
     from mi import runtime as _rt
     ext = {}
-    if _rt.get("kn_in_context") is not False:            # RAG agent / Confluence / SharePoint, with citations
+    if _rt.get("kn_in_context") is not False:            # the RAG agent, with citations
         ext = _t("kb.ask", {"q": symptoms, "top_k": 4}, number)
         if isinstance(ext, dict) and ext.get("_error"):
             errors.append(f"Knowledge sources: {ext['_error']}")

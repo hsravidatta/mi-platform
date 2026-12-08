@@ -197,7 +197,7 @@ DEFS: list[Def] = [
         default="mi-platform@northwind.example"),
     Def("rbgit_webhook_secret", "rbgit", "Webhook secret", "secret", None, "RBGIT_WEBHOOK_SECRET",
         "GitHub/GitLab push webhook to <cockpit>/api/hooks/git with this secret: runbooks are pulled on every push"),
-    # Knowledge sources (RAG agent, Confluence, SharePoint)
+    # Knowledge: your RAG agent (it indexes Confluence, SharePoint, wikis…)
     Def("rag_mode", "knowledge", "RAG agent", "select", None, "RAG_MODE",
         "live = your RAG agent · emulator = built-in demo agent over the sample documents · off", ["live", "emulator", "off"], default="emulator"),
     Def("rag_url", "knowledge", "RAG agent URL", "url", None, "RAG_URL", "base URL of the agent (its agent card is at /.well-known/agent-card.json)",
@@ -205,22 +205,7 @@ DEFS: list[Def] = [
     Def("rag_protocol", "knowledge", "Protocol", "select", None, "RAG_PROTOCOL",
         "a2a = JSON-RPC message/send with skill 'retrieve' (like the LOB agents) · rest = POST /v1/retrieve", ["a2a", "rest"], default="a2a"),
     Def("rag_api_key", "knowledge", "RAG agent API key", "secret", None, "RAG_API_KEY", "sent as X-API-Key"),
-    Def("rag_top_k", "knowledge", "Results per source", "int", None, "RAG_TOP_K", "", default=5),
-    Def("confluence_mode", "knowledge", "Confluence", "select", None, "CONFLUENCE_MODE", "direct search of Confluence spaces",
-        ["live", "emulator", "off"], default="emulator"),
-    Def("confluence_url", "knowledge", "Confluence URL", "url", None, "CONFLUENCE_URL", "https://<site>.atlassian.net", default="http://localhost:8970"),
-    Def("confluence_email", "knowledge", "Confluence user e-mail", "str", None, "CONFLUENCE_EMAIL", "the account the API token belongs to",
-        default="mi-platform@northwind.example"),
-    Def("confluence_token", "knowledge", "Confluence API token", "secret", None, "CONFLUENCE_TOKEN", "id.atlassian.com → Security → API tokens"),
-    Def("confluence_spaces", "knowledge", "Spaces", "str", None, "CONFLUENCE_SPACES", "comma-separated space keys; empty = all the account can read",
-        default="ITOPS"),
-    Def("sharepoint_mode", "knowledge", "SharePoint", "select", None, "SHAREPOINT_MODE",
-        "direct Microsoft Search over SharePoint (uses the Entra app in Admin → Sign-in, application permission Sites.Read.All)",
-        ["live", "emulator", "off"], default="emulator"),
-    Def("sharepoint_site", "knowledge", "SharePoint site", "url", None, "SHAREPOINT_SITE",
-        "limit to one site, e.g. https://northwind.sharepoint.com/sites/ITOperations; empty = every site the app can read"),
-    Def("sharepoint_region", "knowledge", "Search region", "str", None, "SHAREPOINT_REGION",
-        "required by Microsoft Search with application permissions: NAM, EUR, APC, IND, …", default="IND"),
+    Def("rag_top_k", "knowledge", "Results per question", "int", None, "RAG_TOP_K", "", default=5),
     Def("kn_in_context", "knowledge", "Context agent adds knowledge to each MI", "bool", None, "KN_IN_CONTEXT", "", default=True),
     Def("kn_in_qa", "knowledge", "@mi answers questions from knowledge", "bool", None, "KN_IN_QA",
         "war-room questions that aren't about the MI's own status", default=True),
@@ -432,7 +417,7 @@ def brand(text: str, al: dict[str, str] | None = None) -> str:
             text = re.sub(r"\bTeams\b", a, text)
     return text
 INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-observability,mock-graph," \
-                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,mock-rag,mock-confluence,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx"
+                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,mock-rag,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx"
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
 
 
