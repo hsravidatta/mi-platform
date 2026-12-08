@@ -577,7 +577,7 @@ Tiers 0–3 are unchanged from v0.1. Additions:
 | FR-10 | Similar-incident and memory recall shown with provenance | Must | ◐ similar incidents + KB; memory store planned |
 | FR-11 | Tiered approvals via Cockpit, Teams and ServiceNow; durable SLA escalation | Must | ✅ Cockpit, Teams, ServiceNow; escalation ladder |
 | FR-12 | OPA authorisation on every MCP tool call; denials visible in the Cockpit | Must | ◐ allow-list + ledger; OPA planned |
-| FR-13 | Deterministic executor; re-validation; emergency CHG in PDI for Tier 3 | Must | ✅ |
+| FR-13 | Deterministic executor; re-validation (change records: the customer's process, read only — FR-76) | Must | ✅ |
 | FR-14 | Comms cadence (war-room auto; stakeholder/exec approval); Presidio PII scrub | Must | ◐ Comms agent built; Presidio planned |
 | FR-15 | Teams Workflows posting and outgoing-webhook commands; simulated mirror | Must | ✅ Graph (delegated) + webhook fallback |
 | FR-16 | Human override: pause/resume/takeover/handback | Must | ◐ pause/resume, manual resolve |
