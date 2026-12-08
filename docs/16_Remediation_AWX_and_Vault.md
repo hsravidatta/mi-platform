@@ -41,6 +41,7 @@ platform's jobs carry `mi_incident`, `mi_step` and `mi_action` in their extra va
 | **Hosts & target groups** | every host the platform may ever touch: OS, **Lab or Real**, CMDB CI, address, health URL, present in AWX. Synced hosts arrive as **Real** unless AWX marks them `mi_env: lab`; AWX owns address, CI and health URL until an admin edits the host. Target groups: hosts, allow Real, max batch, enabled |
 | **Action mapping** | runbook action → job template, verify template, rollback template, target group, credential, dry run on/off, run once (application-level actions such as an SAP job), **allowed variables** (the only step parameters passed to AWX), fixed variables. **Preview** shows which hosts an action would touch for a given MI (no job runs) |
 | **Hosts → Test…** (Lab hosts in AWX) | outside any MI: the **connection test** (*Linux - Ping*: SSH, Python, sudo; *Windows - Ping*), or a mapped action as a **dry run** or **for real** (then its verify template), with a `service` value. No CMDB or group check; Real hosts refused; every test is in the audit log and `mi_rem_run` (phase `test`) |
+| **Hosts → Trace…** (any host in AWX; read-only) | the connection trace, step by step with timings, hints and raw output: AWX reachable → host here and in AWX's inventory → address here = address in AWX → credential (which one a job would use) exists in AWX (re-pushed if AWX lost it) and its key = the vault's → then **from inside the emulator**: real or emulated, tools (ansible-runner, ansible-playbook, ssh), DNS, TCP, SSH banner, key login (`ssh -vvv`, keys offered, methods allowed), Python 3, `sudo -n`, an Ansible ping at verbosity 3. With your own AWX the last part is the *Linux - Ping* / *Windows - Ping* template launched with verbosity 3 and its job output. **Copy** puts the whole trace on the clipboard |
 | **Hosts → Add to AWX inventory** (emulator only) | puts a host from this page into the emulator's inventory as a real SSH/WinRM target (`POST /api/v2/inventories/{id}/hosts/`, as in AWX). With your own AWX the platform never writes its inventory |
 | **Guard rails** | dry run before approval, canary first, batch size, stop and roll back on the first failure, **allow Real hosts** (master switch, off by default) |
 
@@ -87,6 +88,12 @@ the emulator, all with prompts on launch).
 3. Hosts → *Test…*: connection test → dry run of *Restart a Linux service* with `service` = e.g. `nginx` → for real.
 4. For MIs: add the host to the *Lab Linux* group. An incident without a CI (or whose CI names none of the group's
    hosts) may then restart the service on it after approval; one naming other hosts targets only those.
+
+### Self-healing
+- A credential the platform pushed that is gone from AWX (e.g. the emulator lost its state file) is pushed again on
+  the next run instead of failing the job.
+- Saving a host you added to the emulator updates the emulator's copy (address, port, OS) — before, the emulator kept
+  the address from the first *Add to AWX inventory*.
 
 ## 4. Scenario S4: Orders API down on the Linux hosts
 

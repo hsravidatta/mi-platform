@@ -330,6 +330,10 @@ body.imping>header{top:var(--impbar,0)}
 .mpop .av{width:28px;height:28px;border-radius:50%;background:var(--panel2);display:grid;place-items:center;font-size:11px;font-weight:600;flex:none}
 .mpop .who{flex:1;min-width:0;line-height:1.25}.mpop .pill{font-size:10.5px}
 .mention{color:var(--accent);font-weight:600}.mention.me{background:rgba(250,204,21,.18);border-radius:4px;padding:0 2px}
+.trace{list-style:none;padding:0;margin:0;display:grid;gap:8px}.trace li{border:1px solid var(--line);border-left:4px solid var(--line2);border-radius:8px;padding:8px 10px}
+.trace li.good{border-left-color:var(--ok)}.trace li.bad{border-left-color:var(--crit);background:rgba(239,68,68,.06)}.trace li.skip{opacity:.75}
+.trace .th{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.trace .ti{width:18px;text-align:center;font-weight:700}.trace li.good .ti{color:var(--ok)}.trace li.bad .ti{color:var(--crit)}
+.trace .td{margin:3px 0 0 26px;overflow-wrap:anywhere}.trace .hint{margin:4px 0 0 26px;color:var(--warn)}.trace details{margin:4px 0 0 26px}.trace pre{white-space:pre-wrap;max-height:320px;overflow:auto;margin:4px 0;font-size:11px}
 </style>
 </head>
 <body>
@@ -2071,7 +2075,7 @@ async function remHostsPage() {
     ${d.hosts.map(h => `<tr><td><b class="mono">${esc(h.name)}</b>${h.notes ? `<div class="small dim">${esc(h.notes)}</div>` : ""}</td><td>${h.os === "windows" ? "Windows · WinRM" : "Linux · SSH"}</td><td>${envPill(h.env)}</td>
       <td class="mono small">${esc(h.ci || "—")}</td><td class="mono small">${esc(h.address || "")}</td><td class="mono small" style="max-width:220px;overflow-wrap:anywhere">${esc(h.health_url || "")}</td>
       <td>${remOk(h.in_awx)}${h.synced_at ? `<div class="small dim">${esc(tm(h.synced_at))}</div>` : ""}${!h.in_awx && d.awx_mode === "emulator" ? `<div><button class="small" data-rem="host-push" data-k="${esc(h.name)}">Add to AWX inventory</button></div>` : ""}</td>
-      <td class="nowrap">${h.env === "lab" && h.in_awx ? `<button class="small" data-rem="host-test" data-k="${esc(h.name)}">Test…</button>` : ""}<button class="ghost small" data-rem="host-edit" data-k="${esc(h.name)}">Edit</button><button class="ghost small" data-rem="host-del" data-k="${esc(h.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="empty">No hosts yet: sync from AWX or add one.</td></tr>`}
+      <td class="nowrap">${h.in_awx ? `<button class="small" data-rem="host-trace" data-k="${esc(h.name)}" title="Step-by-step connection check, read-only">Trace…</button>` : ""}${h.env === "lab" && h.in_awx ? `<button class="small" data-rem="host-test" data-k="${esc(h.name)}">Test…</button>` : ""}<button class="ghost small" data-rem="host-edit" data-k="${esc(h.name)}">Edit</button><button class="ghost small" data-rem="host-del" data-k="${esc(h.name)}">Delete</button></td></tr>`).join("") || `<tr><td colspan="8" class="empty">No hosts yet: sync from AWX or add one.</td></tr>`}
     </tbody></table></div></div>
   <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Target groups</h2><span class="spacer"></span><button class="primary" data-rem="group-new">Add group…</button></div>
     <p class="small muted">An action is mapped to one group: the most it may ever touch. The MI's CMDB impact and the AWX inventory narrow it further for each MI.</p>
@@ -2200,6 +2204,35 @@ async function remClick(e) {
           {k: "health_url", label: "Health URL", value: h.health_url || "", help: "optional; read by verification checks"},
           {k: "notes", label: "Notes", value: h.notes || ""}],
           async v => { await remPut("hosts", v); toast(`Host ${esc(v.name)} saved.`, "ok"); });
+        break; }
+      case "host-trace": {
+        const hh = d.hosts.find(x => x.name === k);
+        if (hh?.env === "real" && !await confirmDlg(`Trace ${k}?`, "This is a Real host. The trace only logs in and runs read-only checks (id, python3 -V, sudo -n true, ansible ping). Nothing is changed.", "Trace")) break;
+        const dr = $("#drawer");
+        dr.innerHTML = `<div class="row"><h2 style="margin:0">Connection trace · ${esc(k)}</h2><span class="spacer"></span><button class="ghost" id="tr-copy">Copy</button><button class="ghost" id="tr-again">Run again</button><button class="ghost" onclick="closeDrawer()">Close</button></div>
+          <p class="small muted">Each step from the platform to a logged-in shell on the host, in order, read-only. The first ✕ is where it breaks; its hint says what to do, and the raw output shows exactly what happened.</p>
+          <div id="tr-out"><div class="small muted"><span class="spin"></span> Tracing… (up to a minute)</div></div>`;
+        dr.classList.add("open");
+        const run = async () => {
+          const o = $("#tr-out"); o.innerHTML = `<div class="small muted"><span class="spin"></span> Tracing… (up to a minute)</div>`;
+          try {
+            const r = await post(`/api/admin/remediation/hosts/${encodeURIComponent(k)}/trace`);
+            REM.trace = r;
+            const firstBad = r.steps.findIndex(s => s.ok === false);
+            o.innerHTML = `<div class="row" style="margin:6px 0 10px">${stPill(firstBad < 0 ? "ok" : "fail")}<span class="small">${firstBad < 0 ? "Every step passed: AWX can reach and log in to this host." : `Breaks at step ${firstBad + 1}: <b>${esc(r.steps[firstBad].name)}</b>`}</span><span class="spacer"></span><span class="pill">AWX ${esc(r.mode)}</span></div>
+              <ol class="trace">${r.steps.map((s, i) => `<li class="${s.ok === false ? "bad" : s.ok ? "good" : "skip"}">
+                <div class="th"><span class="ti">${s.ok === false ? "✕" : s.ok ? "✓" : "–"}</span><b>${esc(s.name)}</b><span class="pill">${esc(s.where)}</span>${s.ms != null ? `<span class="small dim">${s.ms} ms</span>` : ""}</div>
+                <div class="small mono td">${esc(s.detail || "")}</div>
+                ${s.hint ? `<div class="small hint">→ ${esc(s.hint)}</div>` : ""}
+                ${s.raw ? `<details ${i === firstBad ? "open" : ""}><summary class="small">raw output</summary><pre class="mono small">${esc(s.raw)}</pre></details>` : ""}</li>`).join("")}</ol>`;
+            o.querySelector("li.bad")?.scrollIntoView({block: "start", behavior: "smooth"});
+          } catch (err) { o.innerHTML = `<div class="small" style="color:var(--crit)">${esc(err.message)}</div>`; }
+        };
+        $("#tr-again").onclick = run;
+        $("#tr-copy").onclick = async () => { const r = REM.trace; if (!r) return;
+          await navigator.clipboard.writeText(`Connection trace ${r.host} (AWX ${r.mode})\n` + r.steps.map((s, i) => `${i + 1}. [${s.ok === false ? "FAIL" : s.ok ? "ok" : "skip"}] ${s.name} (${s.where}${s.ms != null ? ", " + s.ms + " ms" : ""}): ${s.detail}${s.hint ? "\n   hint: " + s.hint : ""}${s.raw ? "\n" + s.raw.split("\n").map(l => "   | " + l).join("\n") : ""}`).join("\n"));
+          toast("Trace copied.", "ok"); };
+        run();
         break; }
       case "host-test": {
         const acts = d.actions.filter(a => a.enabled);

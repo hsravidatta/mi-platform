@@ -97,6 +97,10 @@ class Awx:
         import json as _json
         return self._req("POST", f"inventories/{inventory_id}/hosts/", json={"name": name, "variables": _json.dumps(variables)})
 
+    def update_host(self, host_id: int, variables: dict) -> dict:
+        import json as _json
+        return self._req("PATCH", f"hosts/{host_id}/", json={"variables": _json.dumps(variables)})
+
     def delete_host(self, host_id: int) -> None:
         self._req("DELETE", f"hosts/{host_id}/")
 
@@ -121,8 +125,10 @@ class Awx:
 
     # ---------------------------------------------------------------- jobs
     def launch(self, template_id: int, limit: str, extra_vars: dict, job_type: str = "run",
-               credentials: list[int] | None = None) -> dict:
+               credentials: list[int] | None = None, verbosity: int | None = None) -> dict:
         body: dict = {"limit": limit, "extra_vars": extra_vars, "job_type": job_type}
+        if verbosity:
+            body["verbosity"] = verbosity
         if credentials:
             body["credentials"] = credentials
         j = self._req("POST", f"job_templates/{template_id}/launch/", json=body)
@@ -141,6 +147,26 @@ class Awx:
 
     def host_summaries(self, job_id: int) -> list[dict]:
         return self._all(f"jobs/{job_id}/job_host_summaries/")
+
+    def stdout(self, job_id: int) -> str:
+        try:
+            r = self.http.get(f"{self.base}/jobs/{job_id}/stdout/", params={"format": "txt"})
+            if r.headers.get("content-type", "").startswith("application/json"):
+                return r.json().get("content", "")
+            return r.text
+        except httpx.HTTPError as exc:
+            return f"(stdout unavailable: {exc})"
+
+    def trace(self, host: str, credential: int | None) -> dict:
+        """Emulator only: the step-by-step connection trace from where Ansible runs."""
+        root = self.base.split("/api/")[0]
+        try:
+            r = self.http.post(f"{root}/_lab/trace", json={"host": host, "credential": credential}, timeout=180)
+        except httpx.HTTPError as exc:
+            raise AwxError(f"AWX emulator unreachable for the trace: {exc}") from exc
+        if r.status_code >= 400:
+            raise AwxError(f"trace: HTTP {r.status_code} {r.text[:200]}")
+        return r.json()
 
     def cancel(self, job_id: int) -> None:
         try:

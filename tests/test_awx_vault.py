@@ -126,3 +126,20 @@ def test_awx_emulator(awx):
     c.post("/_lab/fail-next", json={"host": "lab-linux-1"})
     s, hs = run("Linux - Check service")
     assert s["status"] == "failed" and hs[0]["dark"] == 1
+
+
+def test_awx_emulator_hosts_and_trace(awx):
+    c, mod = awx
+    H = {"Authorization": "Bearer t"}
+    h = c.post("/api/v2/inventories/1/hosts/", headers=H, json={"name": "my-vm", "variables": json.dumps({"ansible_host": "10.0.0.9"})}).json()
+    assert json.loads(h["variables"])["mi_emulated"] is False                       # added hosts are real
+    assert c.post("/api/v2/inventories/1/hosts/", headers=H, json={"name": "my-vm"}).status_code == 400
+    c.patch(f"/api/v2/hosts/{h['id']}/", headers=H, json={"variables": json.dumps({"ansible_host": "10.0.0.10", "ansible_port": 2222})})
+    v = json.loads(next(x for x in c.get("/api/v2/inventories/1/hosts/", headers=H).json()["results"] if x["name"] == "my-vm")["variables"])
+    assert (v["ansible_host"], v["ansible_port"]) == ("10.0.0.10", 2222)
+    assert c.patch("/api/v2/hosts/3/", headers=H, json={"variables": "{}"}).status_code == 403   # built-in lab host
+    t = c.post("/_lab/trace", headers=H, json={"host": "vm-sap-app-01"}).json()["steps"]
+    assert t[-1]["name"] == "Real or emulated" and t[-1]["ok"] is False                 # emulated: never connects
+    t = c.post("/_lab/trace", headers=H, json={"host": "nope"}).json()["steps"]
+    assert t[0]["ok"] is False and "Add to AWX inventory" in t[0]["hint"]
+    assert c.post("/_lab/trace", json={"host": "my-vm"}).status_code == 401

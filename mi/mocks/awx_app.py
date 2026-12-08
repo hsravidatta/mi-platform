@@ -213,6 +213,23 @@ async def inv_add_host(iid: int, request: Request) -> dict:
     return _host(hid, name, v)
 
 
+@r.patch("/hosts/{hid}/")
+async def host_update(hid: int, request: Request) -> dict:
+    """Change an added host's variables (as in AWX). Built-in lab hosts are fixed."""
+    _auth(request)
+    h = next((x for x in S["extra_hosts"] if x["id"] == hid), None)
+    if not h:
+        raise HTTPException(403 if any(x["id"] == hid for x in _hosts()) else 404,
+                            {"detail": "The built-in lab hosts can't be changed." if hid < 100 else "Not found."})
+    b = await request.json()
+    v = b.get("variables")
+    if v is not None:
+        h["variables"] = json.loads(v) if isinstance(v, str) else v
+        h["variables"].setdefault("mi_emulated", False)
+    _save()
+    return _host(h["id"], h["name"], h["variables"])
+
+
 @r.delete("/hosts/{hid}/")
 def host_delete(hid: int, request: Request):
     _auth(request)
@@ -499,7 +516,12 @@ def _real(jid: int, hosts: list[dict], playbook: str, xv: dict, check: bool) -> 
 
         res = ansible_runner.run(private_data_dir=str(pdd), playbook=playbook, extravars=xv, quiet=True,
                                  cmdline="--check --diff" if check else None, event_handler=handler,
-                                 cancel_callback=cancel_cb, timeout=900)
+                                 cancel_callback=cancel_cb, timeout=900, verbosity=int(j.get("verbosity") or 0) or None)
+        if j.get("verbosity"):                    # traces keep the whole verbose output
+            try:
+                _ev(jid, "verbose", stdout=res.stdout.read())
+            except Exception:
+                pass
         if res.status == "canceled":
             raise InterruptedError("canceled")
         if not summaries:                         # ansible never got to the play: say why
@@ -596,3 +618,186 @@ def lab_reset() -> dict:
     S["fail_next"] = []
     _save()
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ connection trace (debug)
+def _fp(key: str, passphrase: str = "") -> str:
+    try:
+        import base64
+        import hashlib
+
+        from cryptography.hazmat.primitives import serialization
+        k = serialization.load_ssh_private_key(key.encode(), passphrase.encode() or None)
+        pub = k.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+        return "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(pub.split()[1])).digest()).decode().rstrip("=")
+    except Exception:
+        return ""
+
+
+@app.post("/_lab/trace")
+async def lab_trace(request: Request) -> dict:
+    """Every step between this emulator and a host, as ansible-runner would do it, read-only:
+    inventory → tools → DNS → TCP → SSH banner → key login (ssh -vvv) → python3 → sudo → ansible ping (-vvv)."""
+    _auth(request)
+    import asyncio as _aio
+    import socket
+    import subprocess
+    b = await request.json()
+    steps: list[dict] = []
+
+    def step(name, ok, detail="", hint="", raw="", ms=None):
+        steps.append({"name": name, "ok": ok, "detail": detail, "hint": hint, "raw": raw[-12000:], "ms": ms, "where": "AWX emulator"})
+        return ok
+
+    h = next((x for x in _hosts() if x["name"] == b.get("host")), None)
+    if not step("Host in the emulator's inventory", bool(h), (f"{h['name']}: {h['variables']}" if h else f"'{b.get('host')}' not found"),
+                "" if h else "Admin → Hosts → Add to AWX inventory (or Sync hosts). The emulator keeps added hosts in "
+                f"{STATE_FILE}: if that file was lost, add the host again."):
+        return {"steps": steps}
+    v = json.loads(h["variables"])
+    if v.get("mi_emulated", True):
+        step("Real or emulated", False, "this host is EMULATED: the emulator plays the playbook in memory and never connects to it",
+             "for a real host, add it from Admin → Hosts (Add to AWX inventory makes it real); the lab-linux hosts are real only "
+             "with LAB_LINUX_REAL=1")
+        return {"steps": steps}
+    step("Real or emulated", True, "real host: ansible-runner connects over " + ("WinRM" if v.get("ansible_connection") in ("winrm", "psrp") else "SSH"))
+    # tools
+    tools, missing = [], []
+    try:
+        import ansible_runner
+        try:
+            from importlib.metadata import version as _ver
+            tools.append(f"ansible-runner {_ver('ansible-runner')}")
+        except Exception:
+            tools.append(f"ansible-runner {getattr(ansible_runner, '__version__', 'installed')}")
+    except ImportError:
+        missing.append("ansible-runner (pip install ansible-runner)")
+    ap = shutil.which("ansible-playbook")
+    if ap:
+        out = subprocess.run([ap, "--version"], capture_output=True, text=True, timeout=30).stdout.splitlines()[:1]
+        tools.append(f"{ap}: {out[0] if out else '?'}")
+    else:
+        missing.append("ansible-playbook (pip install ansible-core)")
+    for t in ("ssh", "ssh-agent", "ssh-add"):
+        (tools.append(f"{t}: {shutil.which(t)}") if shutil.which(t) else missing.append(f"{t} (install openssh-client)"))
+    step("Tools in the emulator", not missing, "; ".join(tools) + (f" — MISSING: {', '.join(missing)}" if missing else ""),
+         "install what is missing where the emulator runs (the docker image mi-awx-emulator has them all)" if missing else "")
+    host, win = str(v.get("ansible_host") or h["name"]), v.get("ansible_connection") in ("winrm", "psrp")
+    port = int(v.get("ansible_port") or (5986 if win else 22))
+    # DNS
+    t0 = time.time()
+    try:
+        ips = sorted({a[4][0] for a in await _aio.to_thread(socket.getaddrinfo, host, port, 0, socket.SOCK_STREAM)})
+        step("Name resolution", True, f"{host} → {', '.join(ips)}", ms=int((time.time() - t0) * 1000))
+    except OSError as exc:
+        step("Name resolution", False, f"{host}: {exc}", "the emulator can't resolve this name: use the IP address in Admin → Hosts, "
+             "or fix DNS / /etc/hosts where the emulator runs (in docker: inside the mock-awx container)", ms=int((time.time() - t0) * 1000))
+        return {"steps": steps}
+    # TCP + banner
+    t0 = time.time()
+    try:
+        sock = await _aio.to_thread(socket.create_connection, (host, port), 6)
+        ms = int((time.time() - t0) * 1000)
+        step(f"TCP connection to port {port}", True, f"connected to {host}:{port}", ms=ms)
+        if not win:
+            sock.settimeout(6)
+            try:
+                banner = sock.recv(256).decode(errors="replace").strip()
+            except OSError as exc:
+                banner = f"(no banner: {exc})"
+            step("SSH server answers", banner.startswith("SSH-"), banner,
+                 "" if banner.startswith("SSH-") else "something else listens on this port, or a proxy/firewall cuts the session")
+        sock.close()
+    except OSError as exc:
+        txt = str(exc)
+        hint = ("nothing listens on that port: is sshd running (systemctl status ssh)? right port?" if "refused" in txt.lower()
+                else "no answer: a firewall / security group / routing blocks the emulator from the host (in docker, can the "
+                     "mock-awx container reach that network?)" if "timed out" in txt.lower()
+                else "no route from the emulator to that address")
+        step(f"TCP connection to port {port}", False, f"{host}:{port}: {txt}", hint, ms=int((time.time() - t0) * 1000))
+        return {"steps": steps}
+    if win:
+        step("WinRM", None, "TCP is open; the login itself is tested by the Ansible step below")
+    # credential
+    cred = S["credentials"].get(int(b.get("credential") or 0))
+    if not step("Machine credential given", bool(cred), (f"{cred['name']} (id {cred['id']}): user '{cred['inputs'].get('username', '')}'"
+                + (f", key {_fp(cred['inputs']['ssh_key_data'], cred['inputs'].get('ssh_key_unlock', ''))}" if cred and cred['inputs'].get('ssh_key_data') else "")
+                + (", password" if cred and cred['inputs'].get('password') else "")) if cred else f"credential {b.get('credential')} does not exist here",
+                "" if cred else "Admin → Vault & credentials → Push to AWX (the emulator may have lost it)"):
+        return {"steps": steps}
+    ci = cred["inputs"]
+    user = ci.get("username", "")
+    if not win:
+        if not ci.get("ssh_key_data"):
+            step("SSH key login", None, "the credential has no SSH key (password login is tested by the Ansible step)")
+        else:
+            d = tempfile.mkdtemp(prefix="mi-trace-")
+            try:
+                kf = os.path.join(d, "key")
+                with open(kf, "w") as f:
+                    f.write(ci["ssh_key_data"].rstrip() + "\n")
+                os.chmod(kf, 0o600)
+                remote = ("echo MI_LOGIN_OK; id -un; (command -v python3 && python3 -V) 2>&1 || echo MI_NO_PYTHON; "
+                          "sudo -n true 2>&1 && echo MI_SUDO_OK || echo MI_SUDO_NO")
+                cmd = ["ssh", "-vvv", "-i", kf, "-p", str(port), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+                       "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=8",
+                       f"{user}@{host}", remote]
+                t0 = time.time()
+                p = await _aio.to_thread(subprocess.run, cmd, capture_output=True, text=True, timeout=40)
+                ms = int((time.time() - t0) * 1000)
+                err, out = p.stderr, p.stdout
+                log = "\n".join(line for line in err.splitlines() if not line.startswith("debug3:"))
+                offered = [line.split("Offering public key:", 1)[1].strip() for line in err.splitlines() if "Offering public key:" in line]
+                methods = next((line.split("can continue:", 1)[1].strip() for line in err.splitlines() if "can continue:" in line), "")
+                ok = "MI_LOGIN_OK" in out
+                if ok:
+                    step("SSH key login", True, f"logged in as {user} with key {_fp(ci['ssh_key_data'], ci.get('ssh_key_unlock', ''))}", raw=log, ms=ms)
+                else:
+                    why = ("the host refused the key" if "Permission denied" in err else
+                           "host key / protocol problem" if "Host key" in err else err.strip().splitlines()[-1] if err.strip() else f"exit {p.returncode}")
+                    step("SSH key login", False, f"{why}. Offered: {', '.join(offered) or 'no key'}; server allows: {methods or '?'}",
+                         f"put the public key of this credential's vault secret in /home/{user}/.ssh/authorized_keys on {host} "
+                         f"(Admin → Vault → Copy public key), owned by {user}, .ssh 700 and authorized_keys 600; check the user "
+                         f"name '{user}' exists; if you replaced the key in the vault, press Push to AWX. The host's "
+                         "/var/log/auth.log (or journalctl -u ssh) says why it refused.", raw=log, ms=ms)
+                    return {"steps": steps}
+                lines = out.splitlines()
+                py = next((x for x in lines if x.startswith("Python 3")), "")
+                step("Python 3 on the host", bool(py) and "MI_NO_PYTHON" not in out, py or "python3 not found",
+                     "" if py else "Ansible needs Python 3 on the host: install python3")
+                sudo_ok = "MI_SUDO_OK" in out
+                step("sudo without a password", sudo_ok, "sudo -n true works" if sudo_ok else
+                     next((x for x in lines if "sudo" in x.lower() and "MI_" not in x), "sudo asks for a password"),
+                     "" if sudo_ok else f"add /etc/sudoers.d/{user} with '{user} ALL=(ALL) NOPASSWD: ALL', or put a "
+                     "become_password in the vault secret and push the credential again")
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+    # ansible ping
+    play = "win_ping.yml" if win else "linux_ping.yml"
+    if not (PLAYBOOKS / play).exists() or missing:
+        step("Ansible ping", None, "skipped: " + ("tools missing" if missing else f"{play} not found in {PLAYBOOKS}"))
+        return {"steps": steps}
+    jid = None
+    with LOCK:
+        jid = S["next_job"]
+        S["next_job"] += 1
+        S["jobs"][jid] = {"id": jid, "type": "job", "name": "MI connection trace", "job_template": 0, "playbook": play,
+                          "job_type": "run", "limit": h["name"], "extra_vars": "{}", "status": "running", "failed": False,
+                          "created": _now(), "started": _now(), "finished": None, "elapsed": 0, "job_explanation": "",
+                          "credentials": [cred["id"]], "host_summaries": {}, "verbosity": 3}
+        S["events"][jid] = []
+    t0 = time.time()
+    try:
+        summ = await _aio.to_thread(_real, jid, [h], play, {}, False)
+        ok = bool(summ) and not any(x["failed"] for x in summ.values())
+        S["jobs"][jid].update(status="successful" if ok else "failed")
+        raw = "\n".join(e.get("stdout", "") for e in S["events"][jid] if e.get("stdout"))
+        step("Ansible ping (as a job would run it)", ok, f"job {jid}: {'ok' if ok else 'failed'}", "" if ok else
+             "see the output: UNREACHABLE = connection/login, FAILED on 'sudo works' = privilege escalation", raw=raw,
+             ms=int((time.time() - t0) * 1000))
+    except Exception as exc:
+        S["jobs"][jid].update(status="error")
+        raw = "\n".join(e.get("stdout", "") for e in S["events"].get(jid, []) if e.get("stdout"))
+        step("Ansible ping (as a job would run it)", False, f"{type(exc).__name__}: {exc}"[:600],
+             "ansible-runner could not run the playbook: the message says why", raw=raw, ms=int((time.time() - t0) * 1000))
+    return {"steps": steps}

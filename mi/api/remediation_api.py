@@ -171,6 +171,17 @@ async def host_test(name: str, request: Request, body: dict = Body(...)) -> dict
         raise HTTPException(502, str(exc)[:300]) from exc
 
 
+@router.post("/api/admin/remediation/hosts/{name}/trace")
+async def host_trace(name: str, request: Request) -> dict:
+    """Step-by-step connection trace (read-only): platform → AWX → network → SSH login → python → sudo → ansible."""
+    u = admin(request)
+    _guard(u)
+    try:
+        return await asyncio.to_thread(remediation.trace, name, actor(u))
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300]) from exc
+
+
 @router.post("/api/admin/remediation/credentials/{name}/sync")
 async def cred_sync(name: str, request: Request) -> dict:
     u = admin(request)

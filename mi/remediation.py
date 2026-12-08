@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS mi_rem_run (
   summary JSONB NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS mi_rem_run_incident ON mi_rem_run (incident, id);
+ALTER TABLE mi_rem_credential ADD COLUMN IF NOT EXISTS pushed_fp TEXT;
 """
 
 
@@ -161,6 +162,13 @@ def save_host(h: dict, by: str) -> dict:
                 (name, os_, h.get("address", ""), h.get("ci", ""), env, h.get("health_url", ""), h.get("notes", ""), by))
     from mi import runtime
     runtime.audit(by, "remediation", f"host {name}", f"saved ({env}, {os_}, CI {h.get('ci') or '—'})")
+    from mi.clients.awx import mode
+    if mode() == "emulator" and row["in_awx"] and (row["awx_id"] or 0) >= 100:   # a host you added: same address there
+        try:
+            push_host(name, by)
+            row = db.q1("SELECT * FROM mi_rem_host WHERE name=%s", (name,))
+        except Exception as exc:
+            log.warning("could not update %s in the emulator: %s", name, exc)
     return _iso(row)
 
 
@@ -307,9 +315,17 @@ def push_host(name: str, by: str, port: int | None = None) -> dict:
     inv = cli.inventory(_set("awx_inventory", "MI Lab"))
     if not inv:
         raise ValueError("AWX inventory not found")
-    cli.add_host(int(inv["id"]), name, v)
+    have = next((x for x in cli.hosts(int(inv["id"])) if x["name"] == name), None)
+    if have:
+        if int(have["id"]) < 100:
+            raise ValueError(f"{name} is a built-in lab host of the emulator: its connection can't be changed")
+        cli.update_host(int(have["id"]), v)
+        what = "updated in"
+    else:
+        cli.add_host(int(inv["id"]), name, v)
+        what = "added to"
     from mi import runtime
-    runtime.audit(by, "remediation", f"host {name}", f"added to the AWX emulator's inventory ({addr}:{v['ansible_port']}, real)")
+    runtime.audit(by, "remediation", f"host {name}", f"{what} the AWX emulator's inventory ({addr}:{v['ansible_port']}, real)")
     return sync_hosts(by)
 
 
@@ -324,6 +340,7 @@ def sync_credential(name: str, by: str) -> dict:
             if not found:
                 raise ValueError(f"AWX credential '{c['awx_name']}' not found")
             cid = int(found["id"])
+            data = {}
         else:
             from mi import vault
             data = vault.read(c["vault_secret"])
@@ -345,7 +362,12 @@ def sync_credential(name: str, by: str) -> dict:
                 raise ValueError(f"vault secret '{c['vault_secret']}' has no username")
             cid = cli.upsert_machine_credential(f"MI - {name}", _set("awx_organization", "Northwind"), inputs,
                                                 f"Pushed by the MI platform from its vault ({c['vault_secret']})")
-        db.q("UPDATE mi_rem_credential SET awx_id=%s, synced_at=now(), sync_error=NULL WHERE name=%s RETURNING 1", (cid, name))
+        fp = ""
+        if c["source"] == "platform" and data.get("ssh_key"):
+            from mi import vault as _v
+            fp = _v.ssh_public(data["ssh_key"], data.get("passphrase", ""))[1]
+        db.q("UPDATE mi_rem_credential SET awx_id=%s, synced_at=now(), sync_error=NULL, pushed_fp=%s WHERE name=%s RETURNING 1",
+             (cid, fp or None, name))
         from mi import runtime
         runtime.audit(by, "remediation", f"credential {name}", f"synced to AWX (id {cid})")
         return {"ok": True, "awx_id": cid}
@@ -360,12 +382,17 @@ def _credential_id(name: str) -> int | None:
     c = db.q1("SELECT * FROM mi_rem_credential WHERE name=%s", (name,))
     if not c:
         raise ValueError(f"credential '{name}' is not defined in Admin → Remediation")
-    if not c["awx_id"]:
-        r = sync_credential(name, "system")
-        if not r["ok"]:
-            raise ValueError(f"credential '{name}' could not be synced to AWX: {r['error']}")
-        return r["awx_id"]
-    return int(c["awx_id"])
+    if c["awx_id"]:
+        try:                                       # AWX may have lost it (emulator state reset, deleted in AWX)
+            if _awx().credential(int(c["awx_id"])):
+                return int(c["awx_id"])
+            log.warning("credential %s (AWX id %s) is gone from AWX: pushing it again", name, c["awx_id"])
+        except Exception:
+            return int(c["awx_id"])
+    r = sync_credential(name, "system")
+    if not r["ok"]:
+        raise ValueError(f"credential '{name}' could not be synced to AWX: {r['error']}")
+    return r["awx_id"]
 
 
 # ------------------------------------------------------------------ plan: the four checks + dry run
@@ -673,6 +700,112 @@ def test_host(name: str, action_key: str, variables: dict, job_type: str, by: st
                   f"{json.dumps({k: v for k, v in xv.items() if not k.startswith('mi_')})} → {'ok' if ok else 'FAILED'} "
                   f"(AWX job {res['job_id']})")
     return {**out, "ok": ok}
+
+
+def trace(name: str, by: str) -> dict:
+    """Admin → Hosts → Trace: every step from the platform to a logged-in shell on the host, read-only.
+    Platform side: AWX reachable, host here and in AWX's inventory, credential in AWX and matching the vault.
+    Then, with the emulator, the network and login steps from inside it; with your own AWX, the connection-test
+    template run verbosely and its output."""
+    from mi import vault
+    from mi.clients.awx import Awx, AwxError, mode
+    steps: list[dict] = []
+
+    def step(name_, ok, detail="", hint="", raw="", ms=None):
+        steps.append({"name": name_, "ok": ok, "detail": detail, "hint": hint, "raw": raw, "ms": ms, "where": "MI platform"})
+        return ok
+    m = mode()
+    t0 = time.time()
+    try:
+        cli = Awx()
+        p = cli.ping()
+        me = cli.me()
+        step("AWX reachable", True, f"{m}: {_set('awx_url', '')} · version {p.get('version', '?')} · token user {me.get('username', '?')}",
+             ms=int((time.time() - t0) * 1000))
+    except (AwxError, Exception) as exc:
+        step("AWX reachable", False, f"{m}: {exc}", "Admin → Remediation → AWX: URL, API path and token (Test AWX)" if m != "off"
+             else "AWX integration is off", ms=int((time.time() - t0) * 1000))
+        return {"host": name, "mode": m, "steps": steps}
+    h = db.q1("SELECT * FROM mi_rem_host WHERE name=%s", (name,))
+    if not step("Host in Admin → Hosts", bool(h), f"{h['env']} · {h['os']} · address {h['address'] or '—'} · CI {h['ci'] or '—'}" if h else "not found"):
+        return {"host": name, "mode": m, "steps": steps}
+    inv_name = _set("awx_inventory", "MI Lab")
+    inv = cli.inventory(inv_name)
+    ah = next((x for x in (cli.hosts(inv["id"]) if inv else []) if x["name"] == name), None)
+    if not step("Host in the AWX inventory", bool(ah), f"inventory '{inv_name}': " + (f"id {ah['id']}, variables {ah.get('variables')}" if ah else "not there"),
+                "" if ah else ("Admin → Hosts → Add to AWX inventory" if m == "emulator" else f"add '{name}' to inventory '{inv_name}' in AWX, then Sync hosts")):
+        return {"host": name, "mode": m, "steps": steps}
+    try:
+        av = json.loads(ah.get("variables") or "{}") if isinstance(ah.get("variables"), str) else (ah.get("variables") or {})
+    except ValueError:
+        av = {}
+    if h["address"]:
+        a_host, _, a_port = h["address"].partition(":")
+        same = a_host == str(av.get("ansible_host", name)) and (not a_port or a_port == str(av.get("ansible_port", 22)))
+        step("Address here = address in AWX", same, f"Admin: {h['address']} · AWX: {av.get('ansible_host', name)}:{av.get('ansible_port', 22)}",
+             "" if same else ("save the host in Admin → Hosts again (the emulator's copy is updated on save)" if m == "emulator"
+                              else "AWX connects to the address in its inventory: fix it there"))
+    # which credential a job would use for this host
+    a = db.q1("SELECT a.* FROM mi_rem_action a JOIN mi_rem_group g ON g.name=a.target_group WHERE a.enabled AND g.hosts ? %s "
+              "AND a.credential<>'' ORDER BY a.action LIMIT 1", (name,))
+    cname = a["credential"] if a else (next((c["name"] for c in credentials() if c["os"] == h["os"]), ""))
+    c = db.q1("SELECT * FROM mi_rem_credential WHERE name=%s", (cname,)) if cname else None
+    if not step("Machine credential", bool(c), (f"'{cname}' ({'from action ' + a['action'] if a else 'first ' + h['os'] + ' credential'}): "
+                + (f"pushed from vault secret {c['vault_secret']}" if c and c["source"] == "platform" else f"kept in AWX as {c['awx_name']}" if c else "")),
+                "" if c else "Admin → Vault & credentials → New credential"):
+        return {"host": name, "mode": m, "steps": steps}
+    cid = None
+    try:
+        before = c["awx_id"]
+        cid = _credential_id(cname)
+        step("Credential in AWX", True, f"AWX id {cid}" + (f" (was {before}: gone from AWX, pushed again)" if before and before != cid else ""))
+    except ValueError as exc:
+        step("Credential in AWX", False, str(exc), "Admin → Vault & credentials → Push to AWX, and read the error there")
+        return {"host": name, "mode": m, "steps": steps}
+    if c["source"] == "platform":
+        try:
+            sec = vault.read(c["vault_secret"])
+            now_fp = vault.ssh_public(sec["ssh_key"], sec.get("passphrase", ""))[1] if sec.get("ssh_key") else ""
+            c2 = db.q1("SELECT pushed_fp FROM mi_rem_credential WHERE name=%s", (cname,))
+            same = not now_fp or not c2["pushed_fp"] or c2["pushed_fp"] == now_fp
+            if not same:
+                sync_credential(cname, by)
+            step("Key in AWX = key in the vault", True if same else None,
+                 (f"user {sec.get('username', '?')}, key {now_fp or '(password)'}" + ("" if same else " — the vault key had changed since the last push: pushed again now")),
+                 "" if same else "the key AWX had was older than the vault's: re-run the trace")
+        except Exception as exc:
+            step("Key in AWX = key in the vault", False, f"vault: {exc}", "Admin → Vault & credentials → Test vault")
+            return {"host": name, "mode": m, "steps": steps}
+    if m == "emulator":
+        try:
+            steps += cli.trace(name, cid)["steps"]
+        except AwxError as exc:
+            step("Trace from the AWX emulator", False, str(exc))
+    else:
+        tname = "Windows - Ping" if h["os"] == "windows" else "Linux - Ping"
+        t = cli.template(tname)
+        if not step(f"Connection-test template '{tname}'", bool(t), f"id {t['id']}" if t else "not in AWX",
+                    "" if t else f"add a job template '{tname}' running automation/playbooks/{'win' if h['os'] == 'windows' else 'linux'}_ping.yml, "
+                                 "with Prompt on launch for Limit, Credentials and Verbosity"):
+            return {"host": name, "mode": m, "steps": steps}
+        t0 = time.time()
+        try:
+            j = cli.launch(int(t["id"]), name, {"mi_incident": "TRACE"}, "run", [cid], verbosity=3)
+            jid = int(j.get("job") or j.get("id"))
+            done = cli.wait(jid, int(_set("awx_job_timeout_min", 15)) * 60)
+            out = cli.stdout(jid)
+            ok = done.get("status") == "successful"
+            hint = "" if ok else ("UNREACHABLE: network or SSH login (see the -vvv lines: 'Permission denied' = key not "
+                                  "accepted; 'timed out' = firewall/routing from the AWX execution node)" if "UNREACHABLE" in out
+                                  else "FAILED on 'sudo works': privilege escalation (NOPASSWD sudo or become password)")
+            steps.append({"name": f"AWX job {jid}: {tname} (verbosity 3)", "ok": ok, "detail": done.get("status"), "hint": hint,
+                          "raw": out[-12000:], "ms": int((time.time() - t0) * 1000), "where": "your AWX"})
+        except AwxError as exc:
+            step(f"AWX job: {tname}", False, str(exc))
+    from mi import runtime
+    bad = next((s_ for s_ in steps if s_["ok"] is False), None)
+    runtime.audit(by, "remediation", f"host {name}", "connection trace: " + (f"failed at '{bad['name']}'" if bad else "all steps passed"))
+    return {"host": name, "mode": m, "steps": steps}
 
 
 def runs(number: str) -> list[dict]:
