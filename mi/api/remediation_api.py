@@ -8,7 +8,7 @@ import asyncio
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from mi import remediation, vault
+from mi import db, remediation, vault
 from mi.api.admin import actor, admin
 
 router = APIRouter()
@@ -325,3 +325,42 @@ async def mi_runs(number: str, request: Request) -> list[dict]:
     from mi.api.app import need_user
     need_user(request)
     return await asyncio.to_thread(remediation.runs, number)
+
+
+# ------------------------------------------------------------------ change records linked to an MI (read only)
+def _may_link(request: Request, number: str) -> dict:
+    from mi import access
+    from mi.api.app import need_user
+    u = need_user(request)
+    inc = db.q1("SELECT owner FROM mi_incident WHERE number=%s", (number,)) or {}
+    if not (access.can(u["role"], "warroom_post") or inc.get("owner") == u["name"]):
+        raise HTTPException(403, "only war-room members or the MI owner can link a change")
+    return u
+
+
+@router.get("/api/mi/{number}/changes")
+async def mi_changes(number: str, request: Request) -> list[dict]:
+    from mi import change_links
+    from mi.api.app import need_user
+    need_user(request)
+    return await asyncio.to_thread(change_links.linked, number, True)
+
+
+@router.post("/api/mi/{number}/changes")
+async def mi_change_link(number: str, request: Request) -> dict:
+    from mi import change_links
+    u = _may_link(request, number)
+    body = await request.json()
+    try:
+        new = await asyncio.to_thread(change_links.link, number, str(body.get("number") or ""), "manual",
+                                      f"linked by {actor(u)}", actor(u))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"linked": new, "changes": await asyncio.to_thread(change_links.linked, number)}
+
+
+@router.delete("/api/mi/{number}/changes/{chg}")
+async def mi_change_unlink(number: str, chg: str, request: Request) -> dict:
+    from mi import change_links
+    u = _may_link(request, number)
+    return {"unlinked": await asyncio.to_thread(change_links.unlink, number, chg, actor(u))}

@@ -135,7 +135,7 @@ labctl reset                                   # all services back to baseline, 
 | Noise / red herring | ISP email "planned maintenance, minor latency possible" + synthetic `WAN latency 180ms on wan-edge-01` alert → **Network agent**: latency doesn't explain SERVFAIL → *ruled out* |
 | Security check | **Security agent** runs `net.proxy.denials` → no spike in policy denials → not a web-filter or security block |
 | Diagnostics (RB-NET-001) | `net.dns.resolve` external via `lab-dns` → SERVFAIL; via `upstream` → OK (isolates the company resolver); `net.dns.config.diff` → forwarder changed by CHG0031877 |
-| Remediation (RB-NET-003) | R1 `net.dns.config.rollback to=last-known-good` (**T3**, emergency change auto-raised) → R2 `net.dns.reload` (T2) |
+| Remediation (RB-NET-003) | R1 `net.dns.config.rollback to=last-known-good` (**T3**; per POL-002 the emergency change is raised by the change process) → R2 `net.dns.reload` (T2) |
 | Verify | external DNS probes green; `lab_web_success_ratio` > 0.98 for 2 min |
 | Follow-up | Change-process gap: no post-implementation verification of external resolution → problem record |
 | LOBs engaged | Network, Security |
@@ -151,7 +151,7 @@ labctl reset                                   # all services back to baseline, 
 | Alerts (via OpsRamp API) | `SapSalesOrderApiErrorRateHigh`, `SapDialogWorkProcessesExhausted`, `SapEnqueueLockWaits`, `CpiOrderReplicationFailures`, `SalesforceOrderSyncBacklog` |
 | Noise / red herrings | `vm-sap-db-01 CPU 92%` (symptom, not cause); Network "packet loss 0.1%". The Salesforce **Trust API** shows the instance *Available*, so Salesforce itself is ruled out |
 | Diagnostics (RB-SAP-001 → RB-SAP-002, RB-INT-001) | `sap.wp.status` → 20/20 dialog WPs busy, waiting on enqueue/DB; `sap.enqueue.locks` → 1,840 VBAK locks owned by ZBILL_MONTHEND; `sap.job.status` → active since 09:02, 32 tasks; `sap.db.blocking` → job sessions block order inserts; `cpi.failed.messages` → HTTP 503 from API_SALES_ORDER_SRV; `sfdc.order.backlog` → 412; `sfdc.trust.status` → available |
-| Remediation (RB-SAP-002) | R1 `sap.job.cancel` (**T3**, emergency change) → R2 `sap.wp.restart_dialog` (T2, only if WPs are still busy after 60 s) → R3 `sap.job.reschedule start=22:00 parallel_tasks=4 package_size=500` (T2) → R4 `cpi.messages.retry` (T2, replays the Salesforce backlog) |
+| Remediation (RB-SAP-002) | R1 `sap.job.cancel` (**T3**; emergency change by the change process, POL-002) → R2 `sap.wp.restart_dialog` (T2, only if WPs are still busy after 60 s) → R3 `sap.job.reschedule start=22:00 parallel_tasks=4 package_size=500` (T2) → R4 `cpi.messages.retry` (T2, replays the Salesforce backlog) |
 | Verify | OData success > 99% for 2 min; dialog WP busy < 60%; no enqueue lock waits; CPI failures stop; Salesforce backlog → 0 within 5 min |
 | Follow-up | Close the overdue PIR action; revert CHG0031902 via normal change; procedural memory "month-end: check ZBILL_MONTHEND parallelism and start time" |
 | LOBs engaged | ERP (SAP Basis, SAP SD, Salesforce/CPI integration), Cloud (DB host) |

@@ -1,4 +1,4 @@
-"""Knowledge sources (RAG agent, Confluence, SharePoint), runbooks in Git, change control and AWX results in the RCA."""
+"""Knowledge sources (RAG agent, Confluence, SharePoint), runbooks in Git, linked changes and AWX results in the RCA."""
 import base64
 import hashlib
 import hmac
@@ -99,15 +99,21 @@ def test_git_webhook_signatures(monkeypatch):
     assert rbgit.verify_webhook({}, body)              # emulator: accepted
 
 
-# ------------------------------------------------------------------ change control
-def test_change_approval_states():
-    from mi.remediation import _approved_in_sn
-    assert _approved_in_sn({"state": "-4", "approval": "requested"}) is None
-    assert _approved_in_sn({"state": "-3", "approval": "requested"}) is None
-    assert _approved_in_sn({"state": "-2", "approval": "approved"}) is True
-    assert _approved_in_sn({"state": "-1"}) is True
-    assert _approved_in_sn({"state": "-4", "approval": "rejected"}) is False
-    assert _approved_in_sn({"state": "4"}) is False
+# ------------------------------------------------------------------ change records linked to an MI (read only)
+def test_change_numbers_found_in_text():
+    from mi.change_links import find
+    out = "TASK [restart] ok\nextra_vars: {'change_number': 'CHG0012345'} ... CHG0012345 again, CHG0000007 and CHG12 and XCHG0011111"
+    assert find(out) == ["CHG0012345", "CHG0000007"]
+    assert find("") == []
+
+
+def test_no_change_raising_left_in_the_platform():
+    import mi.clients.servicenow as sn
+    import mi.remediation as rem
+    import mi.workflows.activities as act
+    assert not hasattr(sn.ServiceNow, "change") and not hasattr(sn.ServiceNow, "emergency_change")
+    assert not any(hasattr(rem, f) for f in ("change_for", "_wait_change", "_close_change"))
+    assert not hasattr(act, "create_emergency_change")
 
 
 # ------------------------------------------------------------------ AWX results in the RCA report
@@ -118,7 +124,10 @@ def test_rca_jobs_section():
              "hosts": ["lab-linux-2"], "status": "successful", "elapsed": 7.4, "job_id": 71, "url": "http://awx/#/jobs/71"},
             {"started": "2026-12-08T12:16:37Z", "step": "R1", "phase": "verify", "template": "<x>", "hosts": [],
              "status": "failed", "explanation": "unreachable", "job_id": 72}]
-    h = _jobs_html(jobs, [{"text": "Change CHG0010013 closed in ServiceNow: successful"}])
+    h = _jobs_html(jobs, [{"number": "CHG0010013", "short_description": "Restart orders-api", "type": "normal",
+                           "state": "Closed", "close_code": "successful", "url": "http://sn/chg", "detail": "AWX job 71"},
+                          {"number": "CHG0099999", "found": False, "source": "warroom"}])
     assert "Remediation executed (AWX)" in h and "12:16:30" in h and "lab-linux-2" in h
     assert 'href="http://awx/#/jobs/71"' in h and "unreachable" in h and "&lt;x&gt;" in h
-    assert "CHG0010013" in h
+    assert 'href="http://sn/chg"' in h and "Closed · successful" in h and "AWX job 71" in h
+    assert "not found in ServiceNow" in h and "read only" in h

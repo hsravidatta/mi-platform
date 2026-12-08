@@ -90,10 +90,15 @@ def _jobs_html(jobs: list, changes: list) -> str:
         f"<td><b>{_e(j.get('status'))}</b>{(' — ' + _e(j['explanation'])) if j.get('explanation') else ''}</td>"
         f"<td>{_e(j.get('elapsed') or '')}</td><td>{('<a href=' + chr(34) + _e(j['url']) + chr(34) + '>' + _e(j.get('job_id')) + '</a>') if j.get('url') else _e(j.get('job_id'))}</td></tr>"
         for j in jobs)
-    chg = "".join(f"<li>{_e(c.get('text'))}</li>" for c in changes)
+    chg = "".join(
+        f"<tr><td>{('<a href=' + chr(34) + _e(c['url']) + chr(34) + '>' + _e(c.get('number')) + '</a>') if c.get('url') else _e(c.get('number'))}</td>"
+        f"<td>{_e(c.get('short_description') or ('not found in ServiceNow' if c.get('found') is False else ''))}</td>"
+        f"<td>{_e(c.get('type') or '')}</td><td>{_e(c.get('state') or '')}{(' · ' + _e(c['close_code'])) if c.get('close_code') else ''}</td>"
+        f"<td>{_e(c.get('detail') or c.get('source') or '')}</td></tr>" for c in changes)
     return ("<h2>Remediation executed (AWX)</h2>"
             + (f"<table><tr><th>Time (UTC)</th><th>Step</th><th>Phase</th><th>Job template</th><th>Hosts</th><th>Result</th><th>Seconds</th><th>AWX job</th></tr>{rows}</table>" if rows else "")
-            + (f"<p class='muted'>Change control in ServiceNow:</p><ul>{chg}</ul>" if chg else ""))
+            + (f"<p class='muted'>Change records linked to this MI (from ServiceNow, read only):</p><table><tr><th>Change</th>"
+               f"<th>Description</th><th>Type</th><th>State</th><th>Linked from</th></tr>{chg}</table>" if chg else ""))
 
 
 def render(b: dict) -> str:
@@ -147,7 +152,7 @@ th{{color:#475569;font-weight:600}}.nw{{white-space:nowrap}}.kpi{{display:grid;g
 {_ctx(b.get('context') or {})}
 {f"<h2>What went well</h2><ul>{li(b.get('went_well', []))}</ul><h2>What to improve</h2><ul>{li(b.get('to_improve', []))}</ul>" if not hist else ''}
 {f"<h2>War room: SME contributions captured by the Scribe agent</h2><p class='muted'>Joined: {members or '—'}</p><table><tr><th>Time</th><th>Who</th><th>Said</th><th>Tagged</th></tr>{caps}</table>" if caps else ''}
-{_jobs_html(b.get('remediation_jobs') or [], b.get('changes') or [])}
+{_jobs_html(b.get('remediation_jobs') or [], b.get('linked_changes') or [])}
 {("<h2>Knowledge consulted</h2><ol>" + "".join(f"<li><a href=" + chr(34) + _e(r.get('url')) + chr(34) + f">{_e(r.get('title'))}</a> <span class='muted'>({_e(r.get('origin') or r.get('source'))})</span><br><span class='muted'>{_e((r.get('excerpt') or '')[:220])}</span></li>" for r in b.get('references') or []) + "</ol>") if b.get('references') else ''}
 {f"<h2>Approvals and actions</h2><table><tr><th>Approval</th><th>Tier</th><th>Action</th><th>Status</th><th>By</th><th>Change</th><th>Wait (min)</th></tr>{ap}</table>" if ap else ''}
 {f"<h2>Timeline</h2><table><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr>{tl}</table>" if tl else ''}

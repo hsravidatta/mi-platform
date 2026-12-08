@@ -22,7 +22,7 @@ credentials in Admin.
 | Integration (Admin tab) | Real API used by the platform | Auth | Used by | Emulator |
 |---|---|---|---|---|
 | **ServiceNow — Major Incident** | Table API `incident` (watermark on `sys_updated_on`, MIM `major_incident_state` proposed/accepted sweep), work notes, resolve with close code from `sys_choice`, fields `u_teams_warroom_url`, `u_teams_meeting_url` | Basic (integration user) | intake, Commander, Comms, resolve | `mock-servicenow` :8100 (autocreates war-room + meeting) |
-| **ServiceNow — Change** | `change_request` (72 h window), Change API `POST /api/sn_chg_rest/change/emergency` for Tier 3 | same | Context agent, executor | same |
+| **ServiceNow — Change** | `change_request` read only: 72 h window on the impacted CIs, and changes linked to the MI | same | Context agent, linked changes, RCA | same |
 | **ServiceNow — Problem** | `problem` (`stateNOT IN106,107` = open), RCA problem record | same | Context agent, RCA agent | same |
 | **ServiceNow — ITOM / AIOps** | `cmdb_ci*`, `cmdb_rel_ci` (impact walk incl. sibling dependencies), Event Management `em_alert`, `kb_knowledge` | same | Context agent, Commander | same (`em_alert` derived from OpsRamp alerts) |
 | **OpsRamp** | `POST {base}/tenancy/auth/oauth/token` (client credentials), `GET /api/v2/tenants/{t}/alerts/search` every 5 s, `POST /api/v2/tenants/{t}/alert` | OAuth 2.0 | `OpsRampPollWorkflow`, lab monitor | `mock-opsramp` :8200 |
@@ -82,7 +82,6 @@ credentials in Admin.
 | Counts by priority (portfolio) | `GET /api/now/stats/incident?sysparm_count=true&sysparm_group_by=priority&sysparm_query=active=true` | Aggregate API |
 | CMDB CI and relationships | `GET /api/now/table/cmdb_ci?sysparm_query=name={ci}` · `GET /api/now/table/cmdb_rel_ci?sysparm_query=parent={sys_id}^ORchild={sys_id}` · `GET /api/now/cmdb/instance/{className}/{sys_id}` | Table API + CMDB Instance API |
 | Recent changes on CI | `GET /api/now/table/change_request?sysparm_query=cmdb_ci={sys_id}^end_date>javascript:gs.hoursAgoStart(48)` | |
-| Emergency change (Tier 3) | `POST /api/sn_chg_rest/change/emergency` | Change Management API |
 | Problem record (RCA) | `POST /api/now/table/problem` · `PATCH /api/now/table/problem/{sys_id}` | RCA agent writes `cause_notes`, `fix_notes`, `workaround`, `known_error` after approval |
 | CAPA actions | `POST /api/now/table/problem_task` | One per CAPA item (owner group, due date) |
 | Attach summary / RCA document | `POST /api/now/attachment/file?table_name=incident&table_sys_id={sys_id}&file_name=MI-Summary-v{n}.md` | Attachment API (also `table_name=problem` for the RCA) |
@@ -216,14 +215,11 @@ Vault: HashiCorp Vault / OpenBao KV v2 (`/v1/auth/approle/login`, `/v1/<mount>/d
 
 AWX job results: `GET jobs/{id}/stdout/?format=txt` (output in the Cockpit drawer and RCA), host summaries per job.
 
-### 3.y ServiceNow Change Management (change control for AWX steps)
-`POST /api/sn_chg_rest/change/normal` · `/change/emergency` · `/change/standard/{template_sys_id}` with
-`short_description, description, cmdb_ci, assignment_group, justification, implementation_plan, backout_plan`.
-Approval is read from `GET /api/now/table/change_request/{sys_id}` (`state` -4 Assess, -3 Authorize, -2 Scheduled,
--1 Implement, 0 Review, 3 Closed, 4 Canceled; `approval` requested/approved/rejected). Close:
-`PATCH change_request/{sys_id} {state: 3, close_code: successful|unsuccessful, close_notes}`; work notes on both the
-incident and the change. Emulator: standard changes are pre-approved; normal/emergency are approved after
-`SN_CHANGE_AUTO_APPROVE_S` (20 s) or with `POST :8100/lab/change/{number}/approve|reject`.
+### 3.y ServiceNow change records (read only)
+The platform never raises, approves or closes a change: that is your change process (and AWX's, if it gates jobs).
+It reads `GET /api/now/table/change_request?sysparm_query=number=<CHG>` for changes linked to an MI — numbers
+found in an AWX job's extra vars or output, in war-room messages, or linked by hand — and
+`change_request` on the impacted CIs (72 h) for the Context agent. Needs `itil` (read) on the integration user.
 
 ### 3.z Knowledge sources (no RAG pipeline in the platform; it calls yours)
 - **RAG agent (A2A)**: `GET /.well-known/agent-card.json`; `POST /` JSON-RPC `message/send` with a data part
@@ -270,7 +266,7 @@ The MI Cockpit `/integrations` **API activity log** and the War Room evidence ch
 | Salesforce side | `GET /services/data/v{XX.X}/query?q=…Order…` (backlog 412), `GET https://api.status.salesforce.com/v1/instances/{key}/status` (Salesforce healthy → problem is downstream) |
 | Integration | `GET /api/v1/MessageProcessingLogs?$filter=Status eq 'FAILED'` (HTTP 503 from API_SALES_ORDER_SRV) |
 | MI declared | `PATCH /api/now/table/incident/{sys_id}` (`major_incident_state=accepted`), Teams Workflows POST |
-| Fix | `POST /api/sn_chg_rest/change/emergency` → `POST /basis/sm37/jobs/ZBILL_MONTHEND/{count}/cancel` → `POST /basis/sm50/restart-dialog` → CPI restart → verify |
+| Fix | `POST /basis/sm37/jobs/ZBILL_MONTHEND/{count}/cancel` → `POST /basis/sm50/restart-dialog` → CPI restart → verify |
 | Exec comms | `POST /v1.0/users/mim@northwind.example/sendMail` (Graph-shaped) |
 | Copilot question (optional) | A2A `message/send` on `/a2a/` |
 

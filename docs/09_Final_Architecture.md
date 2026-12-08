@@ -18,7 +18,7 @@
                  ITSMSync · OpsRampPoll · HealthCheck            workers ×N (WORKER_ACTIVITIES each)
           │ Context agent → Commander triage → declare (human) → war room · Summary vN · Comms drafts
           │ LOB agents over A2A (ERP · Network · Security · Cloud, agent registry) + Runbook agent
-          │ approvals (tier × domain) → emergency change → Executor (only writer) → verify → resolve → RCA + problem
+          │ approvals (tier × domain) → Executor / AWX (only writer) → verify → resolve → RCA + problem
           ▼
    Postgres (MIs + owners, events, approvals, comms, context packs, war room, reports, settings (encrypted secrets),
              agent registry, workflow definitions, API/tool/AI-usage ledgers, brand assets) · Redis (live fan-out, config)

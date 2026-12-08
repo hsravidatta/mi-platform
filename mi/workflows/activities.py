@@ -258,26 +258,6 @@ def record_decision(approval_id: str, decision: dict) -> None:
 
 
 # ------------------------------------------------------------------ remediation
-@activity.defn(name="create_emergency_change")
-def create_emergency_change(number: str, step: dict) -> str:
-    have = ((step.get("awx") or {}).get("change") or {}).get("number")
-    if have:                                   # already raised for the AWX step (Guard rails → change for every AWX step)
-        return str(have)
-    inc = _inc(number) or {}
-    plan = step.get("awx") or {}
-    ci = next((h["ci"] for h in plan.get("hosts", []) if h.get("host") in plan.get("targets", []) and h.get("ci")), "") \
-        or (step.get("params") or {}).get("ci") or (db.q1("SELECT ci FROM mi_incident WHERE number=%s", (number,)) or {}).get("ci") \
-        or (inc.get("cmdb_ci") if isinstance(inc.get("cmdb_ci"), str) else "") or ""
-    chg = _sn().emergency_change({"short_description": f"[{number}] {step['name']}",
-                                  "description": f"Emergency change raised by the MI platform for {number}: {step['name']} "
-                                                 f"(runbook action {step['action']})"
-                                                 + (f"; AWX template '{plan.get('template')}' on {', '.join(plan.get('targets', []))}" if plan else "") + ".",
-                                  "cmdb_ci": ci, "justification": "Major Incident remediation", "u_external_id": f"mi-{number}-{step.get('id')}"})
-    events.emit(number, "mi-commander", "change_created", f"Emergency change {chg.get('number')} raised for: {step['name']}",
-                evidence=[f"chg:{chg.get('number')}"])
-    return str(chg.get("number"))
-
-
 @activity.defn(name="execute_step")
 def execute_step(number: str, step: dict, approval_id: str | None) -> dict:
     if step["tier"] >= 2:
@@ -632,5 +612,5 @@ def awx_execute(number: str, step: dict, approval_id: str | None) -> dict:
 
 
 ALL = [comms_tick, teams_sync, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
-       commander_merge, create_approval, escalate_approval, record_decision, create_emergency_change, execute_step,
+       commander_merge, create_approval, escalate_approval, record_decision, execute_step,
        verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report, awx_plan, awx_execute]

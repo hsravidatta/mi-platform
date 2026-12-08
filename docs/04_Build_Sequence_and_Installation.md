@@ -48,7 +48,7 @@ After start-up, every integration, person, role, agent, workflow step, AI model 
 | B10 MCP servers and policies | ◐ | Governed tool API (`POST /tools/{tool}`, agent key, allow-list, ledger) instead of MCP + OPA |
 | B11 API · B12 intake and ITSM sync · B13 first slice | ✅ | Plus ServiceNow MIM sweep, self-healing pollers |
 | B14 investigation agents | ✅ ◐ | 4 A2A LOB agents + Runbook + **Context agent**; memory not built |
-| B15 approvals · B16 executor | ✅ ◐ | Tiers and domains by role, escalation ladder, emergency change; executor calls lab APIs directly (no ansible-runner) |
+| B15 approvals · B16 executor | ✅ ◐ | Tiers and domains by role, escalation ladder; executor calls lab APIs directly (no ansible-runner) |
 | B17 comms and human control | ✅ | **Comms agent** cadence and owner approval; pause/resume; Mark resolved; ownership |
 | B18 MI Cockpit | ✅ | Files 05, 14, 15 |
 | B19 observability | ◐ | Integration health checks and alerts, API/tool/AI-usage ledgers; OTel/Grafana/Langfuse not built |
@@ -418,8 +418,8 @@ Each step lists **Goal · Create · Commands · Done when**. Steps marked 🔶 c
 - **Create:** approval cards (Teams), MI Cockpit approval deep-link page, PDI `x_mim_ai_action` sync both ways, escalation ladder (demo-time), `@MIM-Agent approve|reject`.
 - **Done when:** the same approval can be decided from any of the three surfaces and the others update within 2 s (Cockpit/Teams) or 12 s (PDI); an unanswered Tier 3 escalates through the ladder and **never** auto-approves.
 
-### B16 — Executor, runbooks and emergency change
-- **Create:** `services/executor`: receives `execute_runbook`, checks OPA against the approval record (tool + params hash + expiry), runs `revalidate`, raises an emergency CHG for Tier 3 through `servicenow-mcp`, runs the playbook with `ansible-runner` (env tokens from OpenBao), streams stdout events to NATS `LAB`, runs `verify` checks (PromQL), returns the result.
+### B16 — Executor and runbooks
+- **Create:** `services/executor`: receives `execute_runbook`, checks OPA against the approval record (tool + params hash + expiry), runs `revalidate`, runs the playbook with `ansible-runner` (env tokens from OpenBao), streams stdout events to NATS `LAB`, runs `verify` checks (PromQL), returns the result.
 - **Done when:** each scenario's runbook chain restores lab health and the verify checks pass; rejecting R2 makes the Commander propose the alternative; a forged call without approval is denied and logged.
 
 ### B17 — Comms and human control

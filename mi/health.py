@@ -239,10 +239,10 @@ def diag_servicenow(deep: bool = True) -> dict:
                 missing = [x for x in ("itil", "major_incident_manager") if x not in roles and "admin" not in roles]
                 st.add("Roles", WARN if missing else OK, ", ".join(sorted(r for r in roles if r)[:8]) or "none visible",
                        hint=f"grant {', '.join(missing)}" if missing else "")
-            rr = c.get("/api/sn_chg_rest/change", params={"sysparm_limit": 1})
-            st.add("Change Management API", OK if rr.status_code < 400 else WARN,
-                   "reachable" if rr.status_code < 400 else explain(rr),
-                   hint="" if rr.status_code < 400 else "Tier 3 steps need it to raise emergency changes")
+            rr = c.get("/api/now/table/change_request", params={"sysparm_limit": 1, "sysparm_fields": "number"})
+            st.add("Change records (read)", OK if rr.status_code < 400 else WARN,
+                   "readable" if rr.status_code < 400 else explain(rr),
+                   hint="" if rr.status_code < 400 else "the Context agent and linked changes read change_request (itil)")
     return st.result()
 
 

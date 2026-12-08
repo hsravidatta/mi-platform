@@ -37,7 +37,7 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
   intake correlates them and opens a **P1** in ServiceNow, and 6 user incidents plus a P2 are linked as children.
   The Commander proposes the MI and waits for a **Tier-2 declaration approval**, with an escalation ladder that never
   auto-approves. After declaration, the four LOB agents investigate in parallel over **A2A** and the Runbook agent
-  runs RB-SAP-002 diagnostics. The Commander merges the findings and raises an **emergency change**, then asks for
+  runs RB-SAP-002 diagnostics. The Commander merges the findings, then asks for
   the **Tier-3/Tier-2 remediation approvals**. The Executor cancels the billing job, restarts the dialog work
   processes, reschedules the job and replays the CPI messages. Verification passes, the incident is resolved in
   ServiceNow, its children are closed, and the summary is versioned (v1 to v4).
@@ -171,7 +171,7 @@ Sign in to the Cockpit at https://<this-host> as `priya.nair`, pick **S1 + S3 to
 2. Approve each declaration on its card (or in Teams `@MI approve <ID>`, or *Major incident state = Accepted* in
    ServiceNow). The tracker shows: declared → war room opened → agents investigating.
 3. Open a war room: the synthetic SMEs post what they see and decide; the Scribe tags it; try `@mi approvals`.
-4. SAP MI: LOB findings and runbook diagnostics arrive; approve **R1** (Tier 3, emergency change), then **R2–R4**.
+4. SAP MI: LOB findings and runbook diagnostics arrive; approve **R1** (Tier 3), then **R2–R4**.
    Verification passes, it resolves, and the RCA report and problem record appear.
 5. Email MI: no runbook matched, so it waits for people. When the SMEs say the queue drained, click
    **Mark resolved** and type what fixed it. The RCA agent drafts its report too.

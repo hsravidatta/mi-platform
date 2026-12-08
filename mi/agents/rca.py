@@ -60,6 +60,16 @@ def _references(q: str) -> list[dict]:
         return []
 
 
+def _linked_changes(number: str) -> list[dict]:
+    """Change records your process raised for this MI's fix, as ServiceNow has them now (read only)."""
+    try:
+        from mi import change_links
+        return [{k: c.get(k) for k in ("number", "short_description", "type", "state", "approval", "close_code", "cmdb_ci",
+                                       "url", "source", "detail", "found")} for c in change_links.linked(number, True)]
+    except Exception:
+        return []
+
+
 def _awx_jobs(number: str) -> list[dict]:
     """AWX jobs that ran for this MI (dry runs, canary, batches, verification, rollback, diagnostics) with results."""
     try:
@@ -169,7 +179,7 @@ def build(number: str) -> dict:
          "due_days": 5, "status": "proposed"}]
 
     timeline = [{"ts": e["ts"], "actor": e["actor"], "kind": e["kind"], "text": e["summary"]} for e in ev
-                if e["kind"] in ("mi_proposed", "mi_declared", "warroom_opened", "hypothesis", "change_created",
+                if e["kind"] in ("mi_proposed", "mi_declared", "warroom_opened", "hypothesis", "change_linked",
                                  "approval_decided", "action_executed", "verify", "resolved", "warroom_capture",
                                  "manual_resolution")]
     went_well = []
@@ -179,7 +189,7 @@ def build(number: str) -> dict:
         went_well.append(f"Root cause identified {metrics['declare_to_cause_min']} min after declaration with "
                          f"{'runbook-confirmed' if ke else 'agent'} evidence")
     if appr and all(a["status"] == "approved" for a in appr):
-        went_well.append("Every write action ran only after a human approval of the right tier, with an emergency change for Tier 3")
+        went_well.append("Every write action ran only after a human approval of the right tier")
     improve = []
     if metrics["approval_escalations"]:
         improve.append(f"{metrics['approval_escalations']} approval escalation(s): approvers were slow to respond; review on-call reachability")
@@ -202,7 +212,7 @@ def build(number: str) -> dict:
         "actions_taken": [{"ts": e["ts"], "text": e["summary"]} for e in ev if e["kind"] == "action_executed"],
         "remediation_jobs": _awx_jobs(number),
         "references": _references(f"{inc.get('title', '')} {cause}"),
-        "changes": [{"ts": e["ts"], "text": e["summary"]} for e in ev if e["kind"] in ("change_created", "change_approved", "change_closed", "change_failed")],
+        "linked_changes": _linked_changes(number),
         "approvals": [{"id": a["id"], "tier": a["tier"], "title": a["title"], "status": a["status"],
                        "by": a["decided_by"], "change": a["change_number"],
                        "wait_min": _mins(a["created_at"], a["decided_at"])} for a in appr],

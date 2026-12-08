@@ -14,7 +14,7 @@ Hosts in the "MI Lab" inventory are either
             with the machine credential given at launch (the lab-linux containers in docker compose).
 
 Lab controls (presenter / scenario): GET /_lab/services, POST /_lab/break {host, service}, POST /_lab/fail-next {host},
-POST /_lab/reset. Run: uvicorn mi.mocks.awx_app:app --port 8900
+POST /_lab/template-vars {template, extra_vars}, POST /_lab/reset. Run: uvicorn mi.mocks.awx_app:app --port 8900
 """
 from __future__ import annotations
 
@@ -335,6 +335,7 @@ async def launch(tid: int, request: Request) -> dict:
     xv = b.get("extra_vars") or {}
     if isinstance(xv, str):
         xv = json.loads(xv or "{}")
+    xv = {**S.get("template_vars", {}).get(t["name"], {}), **xv}   # the template's own extra vars, as AWX merges them
     with LOCK:
         jid = S["next_job"]
         S["next_job"] += 1
@@ -603,6 +604,19 @@ async def lab_break(request: Request) -> dict:
     b = await request.json()
     _set_svc(b["host"], b.get("service", "orders-api"), "stopped")
     return {"ok": True, "host": b["host"], "service": b.get("service", "orders-api"), "state": "stopped"}
+
+
+@app.post("/_lab/template-vars")
+async def lab_template_vars(request: Request) -> dict:
+    """Set a template's own extra vars, e.g. {"template": "Linux - Restart service", "extra_vars": {"change_number":
+    "CHG0012345"}} — as your AWX would carry the change your process raised. Empty extra_vars clears them."""
+    b = await request.json()
+    tv = S.setdefault("template_vars", {})
+    if b.get("extra_vars"):
+        tv[b["template"]] = b["extra_vars"]
+    else:
+        tv.pop(b["template"], None)
+    return {"ok": True, "template_vars": tv}
 
 
 @app.post("/_lab/fail-next")

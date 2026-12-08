@@ -347,6 +347,8 @@ async def api_workspace(number: str, request: Request) -> dict:
     w["suggestions"] = await asyncio.to_thread(actions.open_for, number)
     from mi import remediation as _rem
     w["awx_jobs"] = await asyncio.to_thread(_rem.jobs_summary, number)
+    from mi import change_links
+    w["linked_changes"] = await asyncio.to_thread(change_links.linked, number)
     from mi import ownership
     w["owner_requests"] = await asyncio.to_thread(ownership.open_for, number)
     return w

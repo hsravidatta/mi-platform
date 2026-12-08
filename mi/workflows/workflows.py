@@ -202,7 +202,7 @@ class MajorIncidentWorkflow:
         if on("summary"):
             await workflow.execute_activity("summarize", args=[number, True], **LONG)
 
-        # 4. remediate step by step: approval per tier, emergency change for tier 3, executor only after approval
+        # 4. remediate step by step: approval per tier, executor only after approval (change records: your process)
         if merged["remediation"]:
             await self._stage(number, "MITIGATING", f"runbook {merged['runbook']}")
         ran = 0
@@ -229,7 +229,8 @@ class MajorIncidentWorkflow:
                     blast = f"{len(plan['targets'])} host(s) via AWX: {', '.join(plan['targets'])}"
             if rstep["tier"] >= 2:
                 change = None
-                if rstep["tier"] >= 3 and conf("remediate", "tier3_emergency_change", True):
+                if not workflow.patched("no-change-raise-v1") and rstep["tier"] >= 3 and conf("remediate", "tier3_emergency_change", True):
+                    # histories from before change control moved out of the platform (replay only)
                     change = await workflow.execute_activity("create_emergency_change", args=[number, rstep], **SHORT)
                 d = await self._approve(number, speed, aid, rstep["tier"], rstep["name"],
                                         f"{merged['hypothesis']} (confidence {merged['confidence']})",

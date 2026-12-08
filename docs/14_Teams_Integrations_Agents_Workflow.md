@@ -95,7 +95,7 @@ All under **Admin ▸ Integrations**, one tab each, with *Configuration* and *Te
 | Integration | Used for | Account it needs |
 |---|---|---|
 | **ServiceNow** · Major Incident Management | intake (P1s, MIM Workbench proposed/accepted), declaration, resolution, work notes | one integration user (Basic auth) |
-| · Change Management | changes on the impacted CIs (Context agent); emergency changes for Tier 3 steps | read `change_request`; change REST API |
+| · Change Management | changes on the impacted CIs (Context agent); changes linked to an MI (read only) | read `change_request` |
 | · Problem Management | open problems / known errors; the RCA problem record | read/create `problem` |
 | · ITOM (CMDB + Event Management) | CMDB relationships; ITOM Health alerts (`em_alert`) | `cmdb_read`, `evt_mgmt_user` |
 | **OpsRamp** | the alert hub (SolarWinds, AWS CloudWatch, Azure Monitor data arrive here) | API integration (client ID/secret) |
@@ -190,7 +190,7 @@ Each MI's **Agents ▸ Workflow run** tab shows the selection reasons, every A2A
 
 - **Workflow** (top nav) shows the MI workflow left to right with the active agents; everyone can see it.
 - Admins and roles with **workflow_admin** can **Edit**: declaration tier and escalation ladder; War room, Summary,
-  Comms and RCA steps on/off; which agents take part; Runbook agent; Tier 3 emergency changes; the quiet period; and
+  Comms and RCA steps on/off; which agents take part; Runbook agent; the quiet period; and
   the **update cadence** (§4.2).
 - Locked steps (intake, Context, triage, merge) can't be changed. Human approval of declaration and of each
   remediation step is always required. Each save is a new version; a running MI keeps the version it started with

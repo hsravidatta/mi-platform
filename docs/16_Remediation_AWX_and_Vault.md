@@ -20,7 +20,7 @@ four checks on every host of the mapped target group            awx_plan activit
   4 Job template    exists, and prompts for Limit + Variables (+ Job type, Credentials)
   → hosts that fail are left out, with the reason; none left → the step is not run (people take over)
 dry run: AWX runs the template in check mode on the targets      shown on the approval card
-approval (Tier 2/3, as before; Tier 3 also raises the emergency change)
+approval (Tier 2/3, as before)
 run                                                              awx_execute activity, never retried by Temporal
   re-check: the approved host list is a ceiling (hosts can drop out, never be added)
   canary host → verify template → batch 2 → verify → …           batch size: Guard rails, capped by the group
@@ -151,7 +151,7 @@ rollback template runs on lab-linux-2, the step stops and the MI waits for peopl
 ## 7. Strategy: decision layer here, execution layer in your AWX
 In production AWX is hosted outside the platform and owns the job templates, playbooks, inventories and credentials.
 The platform keeps the **decision layer**: runbooks (symptoms, diagnostics, which action, verification), the four
-checks, approvals, change control, and the record of what ran. It launches **job templates by name** and reads the
+checks, approvals, and the record of what ran (change control stays in ServiceNow, §9). It launches **job templates by name** and reads the
 results; it does not ship playbooks to production. Lab/dev-only features (the AWX emulator running the playbooks in
 `automation/playbooks` over SSH, lab hosts, *Add to AWX inventory*, *Trace*) stay for lab/test/dev.
 
@@ -170,21 +170,27 @@ the Context agent (*Knowledge* in the MI's Context tab), the war room (`@mi how 
 the RCA (*Knowledge consulted*). In the demo all three are emulators over synthetic Northwind pages
 (`mi/mocks/corpus.py`); switch a source to *live* with its URL and credentials.
 
-## 9. AWX results and change control
+## 9. AWX results and change records
 Every job (check, dry run, canary, batch, verify, rollback) is kept with template, hosts, status, time, per-host
 result and output, and shown on the MI (**Remediation jobs** tab, *output* drawer). A work note per job goes to the
-incident (and to the change). With `rem_change_policy = every_awx_step` a change is raised in ServiceNow when the plan
-is made (its number is on the approval card), the job carries `mi_change` in extra vars, waits for the change's
-approval when `rem_change_gate = servicenow`, and closes it *successful* / *unsuccessful* with the job list. The RCA
-lists the jobs (*Remediation executed (AWX)*) and the change history; the problem's work note lists them too.
+incident; the RCA lists the jobs (*Remediation executed (AWX)*) and the problem's work note lists them too.
+
+**Change control is outside the platform.** Your ServiceNow change process (and AWX, if it gates its jobs on a
+change) raises, approves and closes changes; the platform never does. It only **links** change numbers it sees —
+in an AWX job's extra vars (e.g. a survey's `change_number`) or output, in war-room messages (Cockpit or Teams), or
+typed in *Link a change* on the MI — and reads them from ServiceNow (description, type, state, approval, close code).
+They show under **Change records** on the Remediation jobs tab, as `change_linked` on the timeline, and in the RCA.
+Lab: `POST :8900/_lab/template-vars {"template": "Linux - Restart service", "extra_vars": {"change_number": "CHG…"}}`
+makes the AWX emulator carry a change number the way your AWX would.
 
 | Method | Path | |
 |---|---|---|
 | GET | `/api/admin/rbgit` · POST `/api/admin/rbgit/pull` · POST `/api/admin/runbooks/{id}/push` | Git status, pull, commit/push |
+| GET/POST | `/api/mi/{number}/changes` · DELETE `/api/mi/{number}/changes/{chg}` | changes linked to the MI (read from ServiceNow) |
 | POST | `/api/hooks/git` | push webhook |
 | POST | `/api/admin/knowledge/test/{rag\|confluence\|sharepoint}` · `/api/admin/knowledge/search` | test, search |
 
-### Open questions (production)
-1. AWX **workflow job templates** vs the platform sequencing canary/batch/verify itself (today: the platform).
-2. How production vs non-production hosts are identified (CMDB environment, AWX inventory, host variable `mi_env`).
-3. Separate lab and production deployments of the platform, or one deployment with an environment profile.
+### Decisions (production)
+1. Canary, batches and verification stay sequenced by the platform (not an AWX workflow template).
+2. Lab vs production hosts: the host's `mi_env` variable (Lab / Real), with Real off by the master switch.
+3. Change control stays in ServiceNow (and AWX); the platform reads and links change records only.

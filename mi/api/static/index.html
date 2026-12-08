@@ -1186,15 +1186,28 @@ VIEWS.mi = async () => {
    declared_at is missing, e.g. accepted in ServiceNow). */
 /* AWX jobs of this MI: dry runs, canary, batches, verification, rollback and diagnostics, with results and output.
    Live: every job writes a timeline event, which refreshes the MI page. */
+function wsChanges(w) {
+  const C = w.linked_changes || [], i = w.incident || {};
+  const can = canDo("warroom_post") || ME.admin || (i.owner && i.owner === ME.name);
+  const SRC = {awx: "AWX job", warroom: "war room", manual: "linked by hand"};
+  return `<div class="card"><div class="row"><h2 style="margin:0">Change records</h2><span class="pill">read only</span><span class="spacer"></span>
+      ${can ? `<input id="chg-num" placeholder="CHG0012345" style="width:140px" class="mono"> <button class="ghost" data-chglink="${esc(i.number)}">Link a change</button>` : ""}</div>
+    <p class="small muted" style="margin:6px 0">Change control is your ${alias("ServiceNow")} process (and AWX's, if it gates jobs on a change); the platform never raises or closes one. Change numbers found in AWX jobs (extra vars, output) or in the war room are linked here and read from ${alias("ServiceNow")}.</p>
+    ${C.length ? `<div class="tablewrap"><table><thead><tr><th>Change</th><th>Description</th><th>Type</th><th>State</th><th>Approval</th><th>Linked from</th><th></th></tr></thead><tbody>
+      ${C.map(c => `<tr><td class="mono small">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.number)}</a>` : esc(c.number)}</td>
+        <td class="small">${c.found === false ? `<span style="color:var(--warn)">${esc(c.error || "not found")}</span>` : esc(c.short_description || "")}</td>
+        <td class="small">${esc(c.type || "")}</td><td class="small">${esc(c.state || "")}${c.close_code ? ` · ${esc(c.close_code)}` : ""}</td><td class="small">${esc(c.approval || "")}</td>
+        <td class="small">${esc(c.detail || SRC[c.source] || c.source)}</td>
+        <td>${can ? `<button class="ghost" style="padding:2px 8px;font-size:12px" data-chgunlink="${esc(c.number)}" data-n="${esc(i.number)}">Unlink</button>` : ""}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty small">No change linked yet.</div>`}</div>`;
+}
 function wsAwx(w) {
   const J = w.awx_jobs || [], PH = {check: "dry run", canary: "canary", batch: "batch", verify: "verify", rollback: "rollback", diagnostic: "diagnostic", test: "test"};
   const st = s => s === "successful" ? "ok" : ["running", "launching", "pending"].includes(s) ? "warn" : "fail";
-  const chg = (w.events || []).filter(e => /^change_/.test(e.kind));
-  if (!J.length && !chg.length) return `<div class="card"><div class="empty">No AWX jobs for this MI. Steps mapped to AWX (Admin → Remediation → Action mapping) appear here as they run: dry run, canary, batches, verification, rollback.</div></div>`;
+  if (!J.length) return `<div class="card"><div class="empty">No AWX jobs for this MI. Steps mapped to AWX (Admin → Remediation → Action mapping) appear here as they run: dry run, canary, batches, verification, rollback.</div></div>${wsChanges(w)}`;
   const done = J.filter(j => !["running", "launching"].includes(j.status)), ok = done.filter(j => j.status === "successful").length;
   return `<div class="card"><div class="row"><h2 style="margin:0">Remediation jobs (AWX)</h2><span class="spacer"></span>
       <span class="small muted">${J.length} job(s) · ${ok} successful · ${done.length - ok} not · ${J.length - done.length} running</span></div>
-    ${chg.length ? `<div class="small" style="margin:8px 0">${chg.map(e => `<div>🗂 ${esc(e.summary)} <span class="dim">${esc(tm(e.ts))}</span></div>`).join("")}</div>` : ""}
     <div class="tablewrap"><table><thead><tr><th>Started</th><th>Step</th><th>Phase</th><th>Job template</th><th>Hosts</th><th>Result</th><th>Time</th><th>AWX job</th></tr></thead><tbody>
     ${J.map((j, k) => `<tr><td class="small">${esc(tm(j.started))}</td><td class="mono small">${esc(j.step || "")}</td><td><span class="pill">${esc(PH[j.phase] || j.phase)}</span></td>
       <td class="small">${esc(j.template || "")}</td><td class="mono small">${esc((j.hosts || []).join(", "))}</td>
@@ -1202,8 +1215,24 @@ function wsAwx(w) {
       <td class="small">${j.elapsed != null ? esc(j.elapsed) + " s" : ""}</td>
       <td class="small">${j.url ? `<a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.job_id)}</a>` : esc(j.job_id || "")}${(j.log || []).length ? ` <a href="#" data-awxlog="${k}">output</a>` : ""}</td></tr>`).join("")}
     </tbody></table></div>
-    <p class="small muted">The same list is in the RCA report, in the incident's work notes in ${alias("ServiceNow")}, and on the change request when there is one.</p></div>`;
+    <p class="small muted">The same list is in the RCA report and in the incident's work notes in ${alias("ServiceNow")}.</p></div>${wsChanges(w)}`;
 }
+document.addEventListener("click", async e => {
+  const l = e.target.closest("[data-chglink]"), u = e.target.closest("[data-chgunlink]");
+  if (!l && !u) return;
+  e.preventDefault();
+  try {
+    if (l) {
+      const n = ($("#chg-num")?.value || "").trim().toUpperCase(); if (!n) return;
+      await post(`/api/mi/${encodeURIComponent(l.dataset.chglink)}/changes`, {number: n});
+      toast(`${esc(n)} linked`);
+    } else {
+      await api(`/api/mi/${encodeURIComponent(u.dataset.n)}/changes/${encodeURIComponent(u.dataset.chgunlink)}`, {method: "DELETE"});
+      toast(`${esc(u.dataset.chgunlink)} unlinked`);
+    }
+    await render(true);
+  } catch (err) { toast(esc(String(err.message || err)), "err"); }
+});
 document.addEventListener("click", e => {
   const a = e.target.closest("[data-awxlog]"); if (!a) return; e.preventDefault();
   const j = (CACHE.ws?.awx_jobs || [])[+a.dataset.awxlog]; if (!j) return;
@@ -2289,7 +2318,7 @@ async function remClick(e) {
           {k: "ci", label: "CMDB CI (optional)", ph: "e.g. app-vm-01", help: "only tickets on this CI (or with no CI) match; empty = any ticket whose words match"},
           {k: "title", label: "Title (optional)", ph: "nginx down on app-vm-01"},
           {k: "symptoms", label: "Extra phrases (optional)", ph: "website down, 502 bad gateway", help: "comma-separated; added to “<service> down / not running / stopped / unavailable”"},
-          {k: "tier", label: "Approval", type: "select", value: "2", options: [["2", "Tier 2 — the MIM manager approves the restart"], ["1", "Tier 1 — restart without approval"], ["3", "Tier 3 — approval + emergency change in ServiceNow"]]},
+          {k: "tier", label: "Approval", type: "select", value: "2", options: [["2", "Tier 2 — the MIM manager approves the restart"], ["1", "Tier 1 — restart without approval"], ["3", "Tier 3 — senior approval (change record: your process)"]]},
           {k: "add_to_group", label: "Target group", type: "checkbox", value: true, text: "add these hosts to the restart action's target group"}],
           async v => { const r = await post("/api/admin/runbooks/service", {...v, symptoms: v.symptoms.split(",").map(x => x.trim()).filter(Boolean), tier: +v.tier});
             toast(`${esc(r.id)} created and live${r.added_to_group.length ? `; ${esc(r.added_to_group.join(", "))} added to '${esc(r.group)}'` : ""}.`, "ok", 9000);
@@ -2449,7 +2478,6 @@ function awxPlanHtml(p) {
       <td>${h.ok ? (dr.hosts && dr.hosts[h.host] ? (dr.hosts[h.host].failed ? `<span style="color:var(--crit)">dry run failed${dr.hosts[h.host].unreachable ? " (unreachable)" : ""}</span>` : dr.hosts[h.host].changed ? "dry run: would change" : "dry run: no change") : "") : esc(h.why.join("; "))}</td></tr>`).join("")}</tbody></table>
     ${(p.batches || []).length ? `<div class="small" style="margin-top:6px">Order: ${p.batches.map((b, i) => `${i === 0 && p.batches.length > 1 && b.length === 1 ? "canary" : "batch " + (i + 1)} <span class="mono">${esc(b.join(", "))}</span>`).join(" → ")}</div>` : ""}
     ${dr.status ? `<div class="small" style="margin-top:4px">Dry run <b>${esc(dr.status)}</b> (AWX job ${dr.job_id}${dr.elapsed ? `, ${dr.elapsed}s` : ""})${(dr.log || []).length ? `<details><summary>output</summary><pre class="mono small" style="white-space:pre-wrap">${esc(dr.log.join("\n"))}</pre></details>` : ""}</div>` : dr.skipped ? `<div class="small dim">Dry run skipped: ${esc(dr.skipped)}</div>` : ""}
-    ${p.change ? (p.change.number ? `<div class="small" style="margin-top:4px">🗂 ${esc(p.change.type)} change <b class="mono">${esc(p.change.number)}</b> raised in ${alias("ServiceNow")}${p.change.type === "standard" ? " (pre-approved)" : p.change.approval === "requested" ? " — its approval in ServiceNow may also be required before AWX runs" : ""}; it gets the job results and is closed with the outcome.</div>` : `<div class="small" style="color:var(--warn);margin-top:4px">Change not raised: ${esc(p.change.error || "")}</div>`) : ""}
     ${p.ok === false && p.reason ? `<div class="small" style="color:var(--crit);margin-top:4px">Blocked: ${esc(p.reason)}</div>` : ""}
   </div>`;
 }
@@ -2707,7 +2735,7 @@ function wfDiagram(wf, agents, opts = {}) {
       }).join("")}<span class="agentchip ${s.config.runbook ? "on" : "off"}">${edit ? `<input type="checkbox" data-wf="investigate.runbook" ${s.config.runbook ? "checked" : ""}> ` : ""}Runbook agent</span></div>
       ${edit ? `<label class="small" style="display:block;margin-top:4px"><input type="checkbox" data-wf="investigate.default_new_agents" ${s.config.default_new_agents ? "checked" : ""}> newly registered agents join automatically</label>` : `<div class="small dim" style="margin-top:4px">Called when their triggers match the incident</div>`}`;
     }
-    if (s.id === "remediate") extra = edit ? `<label class="small" style="display:block;margin-top:6px"><input type="checkbox" data-wf="remediate.tier3_emergency_change" ${s.config.tier3_emergency_change ? "checked" : ""}> Tier 3 raises an emergency change</label>` : `<div class="small muted">${s.config.tier3_emergency_change ? "Tier 3 → emergency change" : "no automatic change record"}</div>`;
+    if (s.id === "remediate") extra = `<div class="small muted">Change records: your process; linked to the MI read only</div>`;
     if (s.id === "comms") extra = edit ? `<div style="margin-top:6px">Initial within <input data-wf="comms.initial_minutes" value="${s.config.initial_minutes}" style="width:46px"> min · every <input data-wf="comms.every_minutes" value="${s.config.every_minutes}" style="width:46px"> min or milestone<br>Auto-post if not approved after <input data-wf="comms.auto_post_minutes" value="${s.config.auto_post_minutes}" style="width:46px"> min (0 = never)</div>`
       : `<div class="small muted">Initial ≤ ${s.config.initial_minutes} min · every ${s.config.every_minutes} min or milestone · ${s.config.auto_post_minutes ? `auto-post after ${s.config.auto_post_minutes} min` : "owner approves"}</div>`;
     if (s.id === "monitor") extra = edit ? `<div style="margin-top:6px">Quiet period <input data-wf="monitor.monitor_minutes" value="${s.config.monitor_minutes}" style="width:50px"> min</div>` : `<div class="small muted">${s.config.monitor_minutes} min quiet period</div>`;
@@ -2889,7 +2917,7 @@ const ADM_NAV = [
   ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
-  servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (change records for context; emergency changes for Tier 3 steps), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
+  servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (read only: recent changes for context, changes linked to an MI), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
   teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `ServiceNow creates each MI's <b>war-room channel</b> with its scheduled meeting; the MIM manager pastes the <b>exec channel</b> link on the MI (or set a default below). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b>. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
   opsramp: ["OpsRamp", ["opsramp"], "Event and alert hub: SolarWinds, AWS CloudWatch and Azure Monitor data arrive here. Alerts are pulled every 5 seconds (alerts/search). Real OpsRamp needs an API integration (client ID/secret)."],
   dynatrace: ["Dynatrace", ["dynatrace"], "Problems with their root-cause entity, and host entities (Environment API v2, API token with <span class=mono>problems.read</span> and <span class=mono>entities.read</span>). Used by the Context, ERP, network and cloud agents and the Landscape page."],

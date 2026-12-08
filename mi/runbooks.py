@@ -128,7 +128,7 @@ def service_runbook(spec: dict, by: str) -> dict:
     extra = [s.strip() for s in (spec.get("symptoms") or []) if str(s).strip()]
     tier = int(spec.get("tier") or 2)
     if tier not in (1, 2, 3):
-        raise ValueError("tier: 1 (no approval), 2 (approval) or 3 (approval + emergency change)")
+        raise ValueError("tier: 1 (no approval), 2 (approval) or 3 (senior approval)")
     meta = {
         "id": rid, "type": "runbook", "title": title, "services": [service], "cis": [ci] if ci else [],
         "lob": spec.get("lob") or "Cloud", "owner_group": spec.get("owner_group") or ("Windows-Platform" if os_ == "windows" else "Linux-Platform"),

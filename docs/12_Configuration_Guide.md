@@ -21,7 +21,7 @@ the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it ne
 | 3b | ServiceNow fields `u_teams_warroom_url`, `u_teams_meeting_url` (your Teams flow fills them when it creates the war-room channel and schedules its meeting) | ServiceNow Dictionary | No (PDI) | Auto-binding each MI to its war-room channel and meeting |
 | 3c | The executive-leadership channel's link | Admin ▸ Integrations ▸ Microsoft Teams (default), or per MI on its Teams channels tab | No | Approved exec updates |
 | 4 | *Fallback:* 2 Workflows webhook URLs, trigger *Who can trigger* = **Anyone** | Admin ▸ Teams or `.env`: `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | No | Cards when no M365 token is connected |
-| 4a | ServiceNow modules: roles for Change (`change_request`), Problem (`problem`), ITOM (`cmdb_read`, `evt_mgmt_user` for `em_alert`) on the integration user | ServiceNow | PDI admin is you | Context agent, emergency changes, problem records (docs/14 §2) |
+| 4a | ServiceNow modules: roles for Change (`change_request`), Problem (`problem`), ITOM (`cmdb_read`, `evt_mgmt_user` for `em_alert`) on the integration user | ServiceNow | PDI admin is you | Context agent and linked changes (read), problem records (docs/14 §2) |
 | 4b | Dynatrace API token · Splunk token · AppDynamics API client | Admin ▸ Integrations or `.env` (`DYNATRACE_*`, `SPLUNK_*`, `APPD_*`) | Read-only accounts in each tool | Context and investigating agents, Landscape |
 | 5 | Outgoing webhook "MI" + its security token | `.env`: `TEAMS_OUTGOING_HMAC`, `TEAMS_APPROVERS`, `PUBLIC_BASE_URL` | No (team owner), if your tenant allows outgoing webhooks | `@MI` commands and war-room capture from Teams |
 | 6 | Public HTTPS URL for the outgoing webhook | tunnel or reverse proxy with a trusted certificate | Depends on your network | Teams → MI platform calls |
@@ -68,7 +68,6 @@ After any `.env` change: `docker compose up -d` (Compose recreates the services 
 | Declare from ServiceNow instead of the Cockpit | set *Major incident state = Accepted* on the P1: intake signals the approval |
 | Work notes (summary versions) | `PATCH …/incident/{sys_id}` `work_notes` |
 | Link children | `PATCH …/incident/{child}` `parent_incident` |
-| Emergency change for Tier 3 steps | `POST /api/sn_chg_rest/change/emergency` |
 | RCA problem record | `POST /api/now/table/problem` |
 | Resolve parent + children | `PATCH …/incident/{sys_id}` `state=6`, `close_code`, `close_notes` |
 
@@ -396,7 +395,7 @@ Run **Admin → Connections → ServiceNow → Test connection**. It stops at th
 | User time zone: warning | Integration user not on GMT | Set its time zone to GMT |
 | Field incident.major_incident_state: missing | MIM plugin not active | Activate *Major Incident Management* |
 | Field u_external_id / u_open_actions: missing | Custom fields not created | §1 step 4 |
-| Change Management API: warning | Change API not available to the user | Grant change roles, or Tier 3 steps can't raise emergency changes |
+| Change records (read): warning | `change_request` not readable by the user | Grant `itil`: the Context agent and linked changes read it |
 
 Fixed in v0.8 (these broke real instances even with correct credentials):
 - New and changed incidents are polled with the **raw UTC** `sys_updated_on` as the watermark
@@ -471,12 +470,9 @@ Environment equivalents: `AWX_MODE`, `AWX_URL`, `AWX_API_PREFIX`, `AWX_TOKEN`, `
 `VAULT_KV_MOUNT`, `VAULT_PREFIX`, `AZURE_KV_*`, `REM_*`. Lab hosts: `LAB_LINUX_REAL=1` with the compose profile `lab`.
 Details: docs/16.
 
-### Change control (Admin → Remediation → Guard rails)
-`rem_change_policy`: `tier3_emergency` (default: one emergency change for Tier-3 approvals) · `every_awx_step` (a
-change per AWX step, raised when the plan is made) · `none`. `rem_change_type`: standard / **normal** / emergency;
-`rem_std_change_template` (sys_id of the standard change template, needed for standard). `rem_change_gate`:
-**cockpit** (the Cockpit approval is enough) or `servicenow` (the job also waits for the change to be approved in
-ServiceNow, up to `rem_change_wait_min`, default 60).
+### Change records
+None to set: change control is your ServiceNow process. The platform reads `change_request` only (Context agent,
+changes linked to an MI); the integration user needs `itil` read access.
 
 ## 12b. Knowledge sources (Admin → Connections → Knowledge sources)
 | Setting | Meaning |

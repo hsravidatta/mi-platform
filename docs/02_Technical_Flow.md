@@ -22,7 +22,7 @@ There are two ways an incident enters the system. Any number of P1/P2 incidents 
 | 6 | MIM manager | Approves the declaration (and becomes **owner** if nobody owns the MI) — or accepts it in ServiceNow |
 | 7 | Workflow (declared) | War room opened with the on-call SMEs; **Summary v1**; **Comms agent** drafts the **initial notification** (due at 15 min) |
 | 8 | LOB agents (A2A) + Runbook agent | ERP / Network / Security / Cloud investigate in parallel (context pack attached); the Runbook agent runs read-only diagnostics and proposes tiered steps |
-| 9 | Approvals → Executor | Each step needs an approval of the right tier and domain; Tier 3 opens an emergency change; only the executor writes |
+| 9 | Approvals → Executor | Each step needs an approval of the right tier and domain; only the executor (or AWX) writes; change records are your process's — the platform links the ones it finds, read only |
 | 10 | Comms agent | Next update every **30 min or at a milestone, whichever first**; the owner approves, edits or posts now; posts to the war-room channel, the exec channel and ServiceNow work notes |
 | 11 | Resolve | Agents verify recovery, or the owner uses **Mark resolved** ("what fixed it?" → resolution note and RCA root cause). Resolution in ServiceNow with a valid close code; retry and direct-resolve fallback |
 | 12 | RCA agent | RCA report (timeline, five whys, contributing factors, preventive actions, context section) and a ServiceNow problem; **final update** posted by the Comms agent |
@@ -46,7 +46,7 @@ There are two ways an incident enters the system. Any number of P1/P2 incidents 
 | A11b | **Summary agent** | Writes **Major Incident Summary v1** (exec + full variants) from triage and declaration facts; attaches it to the PDI incident; the Comms agent uses it for the first stakeholder update. Refreshed on every stage change and cadence tick (file 08) | `mim.summary` v1, PDI attachment |
 | A12 | LOB agents + **Runbook agent** (parallel) | Each LOB agent forms hypotheses from metrics (Prometheus), logs (Loki), recent changes (PDI). The Runbook agent finds the matching runbook/known error in the knowledge repo and runs its **read-only diagnostic steps** (`run_diagnostic`, Tier 0) against the lab, e.g. SM50 work processes, SM12 locks, SM37 job status | findings → signal `lob_finding` |
 | A13 | Commander graph | Merges findings → root-cause hypothesis with evidence and confidence; picks remediation runbook(s) | timeline events |
-| A14 | Workflow | For each proposed remediation → `ApprovalWorkflow` (Tier 2 or 3 per runbook front-matter). Tier 3 also creates an **emergency change** in the PDI | `x_mim_ai_action` A-00n, `change_request` |
+| A14 | Workflow | For each proposed remediation → `ApprovalWorkflow` (Tier 2 or 3 per runbook front-matter). Change records are not raised by the platform; change numbers found in AWX jobs or the war room are linked (read only) | `x_mim_ai_action` A-00n |
 | A15 | Approver (human) | Approves (MI Cockpit / Teams / PDI). Escalation timers run if nobody answers | signal `approval_decision` |
 | A16 | Executor (non-LLM) | `revalidate_preconditions` → OPA check against the approval record → **ansible-runner** playbook → lab ops API (e.g. terminate blocking sessions, restart workers) → output streamed to the MI Cockpit | runbook run log |
 | A17 | Verification | Executor runs the runbook's **verify** steps; Prometheus probes go green; Alertmanager sends *resolved* → adapter → NATS → signal `new_alert(cleared)` | — |

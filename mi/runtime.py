@@ -121,7 +121,7 @@ DEFS: list[Def] = [
     # SolarWinds
     # ServiceNow modules
     Def("snow_mod_change", "servicenow", "Module · Change Management", "bool", "snow_mod_change", "SNOW_MOD_CHANGE",
-        "read change_request for the Context agent; raise emergency changes for Tier 3 steps"),
+        "read change_request: recent changes for the Context agent, changes linked to an MI (read only)"),
     Def("snow_mod_problem", "servicenow", "Module · Problem Management", "bool", "snow_mod_problem", "SNOW_MOD_PROBLEM",
         "read open problems / known errors; create the problem record with the RCA"),
     Def("rca_problem_mode", "servicenow", "RCA → problem record", "select", None, "RCA_PROBLEM_MODE",
@@ -281,19 +281,6 @@ DEFS: list[Def] = [
     Def("rem_cmdb_check", "remediation", "CMDB impact check", "select", None, "REM_CMDB_CHECK",
         "real_only = Lab hosts may run without being in the MI's CMDB impact (dev / test machines) · all = every host "
         "must be in the impact", ["real_only", "all"], default="real_only"),
-    Def("rem_change_policy", "remediation", "Change request in ServiceNow", "select", None, "REM_CHANGE_POLICY",
-        "tier3_emergency = an emergency change for Tier 3 steps only (as before) · every_awx_step = a change for every "
-        "AWX step, of the type below · none", ["tier3_emergency", "every_awx_step", "none"], default="tier3_emergency"),
-    Def("rem_change_type", "remediation", "Change type for AWX steps", "select", None, "REM_CHANGE_TYPE",
-        "standard = pre-approved from a standard change template · normal = goes through ServiceNow approval · emergency",
-        ["standard", "normal", "emergency"], default="normal"),
-    Def("rem_std_change_template", "remediation", "Standard change template", "str", None, "REM_STD_CHANGE_TEMPLATE",
-        "sys_id (or name) of the ServiceNow standard change template, e.g. 'Restart application service'"),
-    Def("rem_change_gate", "remediation", "Who authorises the run", "select", None, "REM_CHANGE_GATE",
-        "cockpit = the Cockpit approval is enough (the change records it) · servicenow = also wait until the change is "
-        "approved in ServiceNow (scheduled / implement)", ["cockpit", "servicenow"], default="cockpit"),
-    Def("rem_change_wait_min", "remediation", "Wait for ServiceNow change approval (minutes)", "int", None,
-        "REM_CHANGE_WAIT_MIN", "then the step fails and people take over", default=60),
     Def("rem_allow_real", "remediation", "Allow hosts marked Real", "bool", None, "REM_ALLOW_REAL",
         "master switch: off = only Lab hosts are ever touched, whatever the target groups say", default=False),
     # War-room Action agent

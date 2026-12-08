@@ -52,8 +52,8 @@ DEFAULT: dict[str, Any] = {
         {"id": "merge", "stage": "INVESTIGATING", "title": "Merge findings", "kind": "agent", "agent": "mi-commander",
          "locked": True, "desc": "Picks the best-supported cause and the remediation plan."},
         {"id": "remediate", "stage": "MITIGATING", "title": "Remediation", "kind": "approval",
-         "desc": "Each step: Tier 2/3 approval by a role allowed for its domain; Tier 3 raises an emergency change; "
-                 "only the Executor runs it.", "config": {"tier3_emergency_change": True}},
+         "desc": "Each step: Tier 2/3 approval by a role allowed for its domain; only the Executor (or AWX) runs it. "
+                 "Change records are your process's: the platform links the ones it finds, read only.", "config": {}},
         {"id": "monitor", "stage": "MONITORING", "title": "Verify and monitor", "kind": "system",
          "desc": "Runbook verification checks, then a quiet period before resolving.", "config": {"monitor_minutes": 10}},
         {"id": "rca", "stage": "RESOLVED", "title": "RCA agent", "kind": "agent", "agent": "agent-rca", "enabled": True,
@@ -145,8 +145,6 @@ def save(changes: dict, actor: str, note: str = "") -> dict:
             for k in ("runbook", "default_new_agents"):
                 if k in cc:
                     c[k] = bool(cc[k])
-        if s["id"] == "remediate" and "tier3_emergency_change" in cc:
-            c["tier3_emergency_change"] = bool(cc["tier3_emergency_change"])
         if s["id"] == "comms":
             for k, lo, hi in (("initial_minutes", 1, 120), ("every_minutes", 5, 240), ("auto_post_minutes", 0, 120)):
                 if isinstance(cc.get(k), (int, float)) and lo <= cc[k] <= hi:

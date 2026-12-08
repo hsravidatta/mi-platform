@@ -66,7 +66,7 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 
 | System | Interface | Status |
 |---|---|---|
-| ServiceNow | Table API (`/api/now/table/…`), Change API (`/api/sn_chg_rest/change/emergency`), Basic auth | Emulator as built; PDI by `.env` switch |
+| ServiceNow | Table API (`/api/now/table/…`; `change_request` read only), Basic auth | Emulator as built; PDI by `.env` switch |
 | OpsRamp | OAuth2 client credentials, `alerts/search`, create alert | Emulator as built |
 | SAP S/4HANA | OData `API_SALES_ORDER_SRV` (CSRF), Basis SM50/SM12/SM37/ST22 equivalents | Lab emulator |
 | SAP Integration Suite (CPI) | `MessageProcessingLogs`, iFlow restart | Lab emulator |

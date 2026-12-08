@@ -104,6 +104,8 @@ def post(incident: str, author: str, source: str, text: str, team: str | None = 
                         f"Captured {', '.join(t.replace('_', ' ') for t in captured)} from {author}: {text[:160]}",
                         payload={"msg_id": row["id"], "tags": tags, "author": author, "team": team})
         _mentions(incident, row)
+        from mi import change_links                # "CHG0012345 covers the restart": linked to the MI, read only
+        change_links.scan_text(incident, text, "warroom", f"war room ({author})", author)
         proposed = []
         try:                                       # War-room Action agent: proposals for the MI owner
             from mi.agents import actions
