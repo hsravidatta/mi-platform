@@ -157,9 +157,28 @@ def status() -> dict:
     except Exception:
         st = {}
     files = sorted(p.name for p in runbook_dir().glob("*.md")) if runbook_dir().is_dir() else []
-    unreadable = [x for x in knowledge.problems() if x["path"].startswith("git:")]
+    unreadable = [{**x, **_last_change(x["path"][4:])} for x in knowledge.problems() if x["path"].startswith("git:")]
     return {"unreadable": unreadable, "mode": mode(), "url": _masked(remote_url()), "branch": branch(), "path": str(_get("rbgit_path", "runbooks")),
             "push": str(_get("rbgit_push", "direct")), "files": files, **st}
+
+
+def _last_change(rel: str) -> dict:
+    """Who last changed a file in the working copy, and where it is on disk (to find a file that fails to read)."""
+    out = {"file": str(work_dir() / rel)}
+    with contextlib.suppress(Exception):
+        log = _git("log", "-1", "--format=%h%x09%an%x09%ar%x09%s", "--", rel)
+        if log:
+            h, a, when, subj = (log.split("\t") + ["", "", "", ""])[:4]
+            out["commit"] = {"sha": h, "author": a, "when": when, "subject": subj}
+    return out
+
+
+def read_file(rel: str) -> str:
+    """A runbook file from the working copy, as text (only .md files under the runbook folder)."""
+    p = (work_dir() / rel).resolve()
+    if p.suffix != ".md" or not str(p).startswith(str(runbook_dir().resolve()) + os.sep) or not p.is_file():
+        raise ValueError("not a runbook file in the repository's runbook folder")
+    return p.read_text(encoding="utf-8", errors="replace")
 
 
 def _save_status(**kw) -> None:

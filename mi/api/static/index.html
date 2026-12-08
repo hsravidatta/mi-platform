@@ -2120,8 +2120,23 @@ function knExtra() {
     <div class="row" style="margin-top:12px"><input id="kn-q" placeholder="Ask like an agent would, e.g. how do we restart nginx during an incident?" style="flex:1" autocomplete="off"><button class="primary" data-rem="kn-search">Search</button></div>
     <div id="kn-res" style="margin-top:10px"></div></div>`;
 }
-const unreadableHtml = bad => bad?.length ? `<div class="now human" style="margin:10px 0"><div><b>${bad.length} file(s) could not be read and are skipped</b> (the agents don't see them until fixed):
-  ${bad.map(x => `<div class="small"><span class="mono">${esc(x.path)}</span> — ${esc(x.error)}</div>`).join("")}</div></div>` : "";
+const unreadableHtml = bad => bad?.length ? `<div class="now human" style="margin:10px 0"><div><b>${bad.length} file(s) could not be read and are skipped</b> (the agents don't see them until fixed in the repository):
+  ${bad.map(x => `<div class="small" style="margin-top:6px"><span class="mono">${esc(x.path.replace(/^git:/, ""))}</span> — ${esc(x.error)}
+    ${x.commit ? `<div class="dim">Last changed in <span class="mono">${esc(x.commit.sha)}</span> by ${esc(x.commit.author)}, ${esc(x.commit.when)}: ${esc(x.commit.subject)}</div>` : ""}
+    ${x.path.startsWith("git:") ? `<div class="dim">The platform's copy: <span class="mono">${esc(x.file || "")}</span> · in your clone: <span class="mono">git pull</span>, then <span class="mono">${esc(x.path.slice(4))}</span>
+      <a href="#" data-badfile="${esc(x.path.slice(4))}" data-line="${x.line || ""}">View the file</a></div>` : ""}</div>`).join("")}</div></div>` : "";
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-badfile]"); if (!a) return;
+  e.preventDefault();
+  try {
+    const r = await api(`/api/admin/rbgit/file?path=${encodeURIComponent(a.dataset.badfile)}`), bad = +a.dataset.line || 0, d = $("#drawer");
+    d.innerHTML = `<div class="row"><h2 style="margin:0" class="mono">${esc(r.path)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+      <p class="small muted">As pulled from the repository (read-only here: fix it in the repository and push; the page updates on the next pull).${bad ? ` Line ${bad} is marked.` : ""}</p>
+      <pre class="mono small" style="white-space:pre-wrap;margin:0">${r.text.split("\n").map((l, i) => `<span style="${i + 1 === bad ? "background:var(--crit-bg2);outline:1px solid var(--crit)" : ""};display:block"><span class="dim" style="display:inline-block;width:3.5em;user-select:none">${i + 1}</span>${esc(l)}</span>`).join("")}</pre>`;
+    d.classList.add("open");
+    d.querySelector("[style*='outline']")?.scrollIntoView({block: "center"});
+  } catch (err) { toast(esc(String(err.message || err)), "err"); }
+});
 async function rbPage() {
   const [list, git, bad] = await Promise.all([api("/api/admin/runbooks"), api("/api/admin/rbgit").catch(() => ({mode: "off"})),
     api("/api/admin/runbook-problems").catch(() => []), remLoad().catch(() => null)]);

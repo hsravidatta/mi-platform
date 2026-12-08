@@ -163,6 +163,13 @@ own `knowledge/runbooks`). Runbooks are pulled at start-up, with **Pull now**, a
 for review** (`mi/<id>-<time>` branch, compare link for GitHub/GitLab); once the branch is merged and pulled, the
 draft is dropped. Runbooks pages show where each runbook comes from (Git / Cockpit draft / file).
 
+**Where the platform's copy is.** The platform pulls into its own working copy, not into anyone's clone:
+`.native/state/runbooks-git/work/` (native) or `/app/state/runbooks-git/work/` in the `api` container (Docker,
+volume `mistate`). In *emulator* mode the repository itself is also there (`remote.git`): clone
+`file://…/runbooks-git/remote.git` to edit it. A runbook whose front matter does not parse is skipped (the others keep
+working) and listed on both pages with the file's line, the line's text, and the commit and author that last
+changed it; *View the file* shows it with the line marked. Fix it in the repository and push: the next pull clears it.
+
 ## 8. Knowledge from the RAG agent
 The platform does not build an index and does not connect to documentation systems: it asks your **RAG agent**
 (A2A or REST), which ingests Confluence, SharePoint and anything else, applies document permissions and returns cited
@@ -187,7 +194,7 @@ makes the AWX emulator carry a change number the way your AWX would.
 | Method | Path | |
 |---|---|---|
 | GET | `/api/admin/rbgit` · POST `/api/admin/rbgit/pull` · POST `/api/admin/runbooks/{id}/push` | Git status, pull, commit/push |
-| GET | `/api/admin/runbook-problems` | runbook files that could not be read (skipped, shown on Runbooks and Runbooks in Git) |
+| GET | `/api/admin/runbook-problems` · `/api/admin/rbgit/file?path=` | runbook files that could not be read (skipped; file line, error, last commit and author shown on Runbooks and Runbooks in Git) · the raw file from the platform's working copy |
 | GET/POST | `/api/mi/{number}/changes` · DELETE `/api/mi/{number}/changes/{chg}` | changes linked to the MI (read from ServiceNow) |
 | POST | `/api/hooks/git` | push webhook |
 | POST | `/api/admin/knowledge/test/rag` · `/api/admin/knowledge/search` | test, search |

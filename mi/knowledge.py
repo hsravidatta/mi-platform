@@ -61,7 +61,17 @@ def _read(text: str, where: str, bad: list) -> dict | None:
         meta = parse(text)
         return normalize(meta) if meta else None
     except Exception as exc:                          # one bad file must not hide every other runbook
-        bad.append({"path": where, "error": " ".join(str(exc).split())[:300]})
+        line, msg = None, " ".join(str(exc).split())
+        mark = getattr(exc, "problem_mark", None)
+        if isinstance(exc, yaml.YAMLError) and mark is not None:
+            line = mark.line + 2                       # YAML counts from 0, inside the front matter after the first ---
+            msg = f"line {line}, column {mark.column + 1}: {getattr(exc, 'problem', '') or msg}"
+            if getattr(exc, "context", None):
+                msg += f" ({exc.context})"
+            text_lines = text.replace("\r\n", "\n").split("\n")
+            if 0 < line <= len(text_lines):
+                msg += f" — the line reads: {text_lines[line - 1].strip()[:160]}"
+        bad.append({"path": where, "line": line, "error": msg[:400]})
         return None
 
 

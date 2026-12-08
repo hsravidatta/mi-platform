@@ -224,6 +224,17 @@ async def rbgit_status(request: Request) -> dict:
     return await asyncio.to_thread(rbgit.status)
 
 
+@router.get("/api/admin/rbgit/file")
+async def rbgit_file(path: str, request: Request) -> dict:
+    """The raw text of a runbook file in the working copy (e.g. one that could not be read)."""
+    admin(request)
+    from mi import rbgit
+    try:
+        return {"path": path, "text": await asyncio.to_thread(rbgit.read_file, path)}
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.post("/api/admin/rbgit/pull")
 async def rbgit_pull(request: Request) -> dict:
     u = admin(request)

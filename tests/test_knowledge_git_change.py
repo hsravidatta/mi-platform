@@ -83,7 +83,9 @@ def test_bad_and_short_form_runbooks(tmp_path, monkeypatch):
     d = knowledge.docs()[0]
     assert d["symptoms"] == ["nginx down"] and d["diagnostics"] == [{"action": "host.service.status"}]
     assert d["remediation"] == [{"action": "linux.service.restart", "id": "R1", "tier": 2}]
-    assert [p["path"] for p in knowledge.problems()] == ["runbooks/bad.md"]
+    (bad,) = knowledge.problems()
+    assert bad["path"] == "runbooks/bad.md" and bad["line"] == 4          # the file's own line, not the YAML block's
+    assert bad["error"].startswith("line 4, column") and "the line reads: title: a: b: c" in bad["error"]
     monkeypatch.setitem(knowledge._CACHE, "docs", None)
 
 
