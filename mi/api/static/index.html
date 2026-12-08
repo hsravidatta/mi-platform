@@ -2100,7 +2100,7 @@ async function gitExtra() {
   let st, rbs;
   try { [st, rbs] = await Promise.all([api("/api/admin/rbgit"), api("/api/admin/runbooks").catch(() => [])]); }
   catch (e) { return `<div class="card" style="margin-top:14px"><h2>Repository</h2><div class="empty">Could not read the repository status: ${esc(e.message)}</div></div>`; }
-  const drafts = rbs.filter(r => r.source === "cockpit");
+  const drafts = rbs.filter(r => r.source === "cockpit"); CACHE.rbgitPush = st.push;
   return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Repository</h2><span class="pill">${esc(st.mode)}</span><span class="spacer"></span>
       ${st.mode !== "off" ? `<button class="primary" data-rem="git-pull">Pull now</button>` : ""}</div>
     <p class="small muted">${st.mode === "off" ? "Off: the agents use <span class=mono>knowledge/runbooks</span> from the platform's own repository." :
@@ -2124,7 +2124,19 @@ const unreadableHtml = bad => bad?.length ? `<div class="now human" style="margi
   ${bad.map(x => `<div class="small" style="margin-top:6px"><span class="mono">${esc(x.path.replace(/^git:/, ""))}</span> — ${esc(x.error)}
     ${x.commit ? `<div class="dim">Last changed in <span class="mono">${esc(x.commit.sha)}</span> by ${esc(x.commit.author)}, ${esc(x.commit.when)}: ${esc(x.commit.subject)}</div>` : ""}
     ${x.path.startsWith("git:") ? `<div class="dim">The platform's copy: <span class="mono">${esc(x.file || "")}</span> · in your clone: <span class="mono">git pull</span>, then <span class="mono">${esc(x.path.slice(4))}</span>
-      <a href="#" data-badfile="${esc(x.path.slice(4))}" data-line="${x.line || ""}">View the file</a></div>` : ""}</div>`).join("")}</div></div>` : "";
+      <a href="#" data-badfile="${esc(x.path.slice(4))}" data-line="${x.line || ""}">View the file</a> · <a href="#" data-rmfile="${esc(x.path.slice(4))}">Remove from the repository</a></div>` : ""}</div>`).join("")}</div></div>` : "";
+document.addEventListener("click", async e => {
+  const a = e.target.closest("[data-rmfile]"); if (!a) return;
+  e.preventDefault();
+  const f = a.dataset.rmfile, how = REM.git?.push || CACHE.rbgitPush || "direct";
+  if (!await confirmDlg(`Remove ${f}?`, how === "direct" ? `A commit deleting ${f} is pushed to the repository's branch, then pulled. Undo it with git revert in the repository.` :
+    `A branch deleting ${f} is pushed for review; the file goes once that branch is merged and pulled.`, "Remove", true)) return;
+  try {
+    const r = await post("/api/admin/rbgit/remove", {path: f});
+    toast(r.how === "direct" ? `${esc(f)} removed (commit ${esc(r.sha.slice(0, 8))}).` : `Review branch ${esc(r.branch)} pushed.`, "ok");
+    render(true);
+  } catch (err) { toast(esc(String(err.message || err)), "err"); }
+});
 document.addEventListener("click", async e => {
   const a = e.target.closest("[data-badfile]"); if (!a) return;
   e.preventDefault();

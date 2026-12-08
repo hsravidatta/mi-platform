@@ -138,3 +138,32 @@ def test_rca_jobs_section():
     assert 'href="http://awx/#/jobs/71"' in h and "unreachable" in h and "&lt;x&gt;" in h
     assert 'href="http://sn/chg"' in h and "Closed · successful" in h and "AWX job 71" in h
     assert "not found in ServiceNow" in h and "read only" in h
+
+
+# ------------------------------------------------------------------ removing a runbook file from the repository
+def test_remove_runbook_file_from_emulated_repo(tmp_path, monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from mi import knowledge, rbgit, runtime
+    state = tmp_path / "state"
+    vals = {"rbgit_mode": "emulator", "rbgit_branch": "main", "rbgit_path": "runbooks", "rbgit_push": "direct"}
+    monkeypatch.setattr(rbgit, "_get", lambda k, d=None: vals.get(k, d))
+    monkeypatch.setattr(rbgit, "state_dir", lambda: state.mkdir(exist_ok=True) or state)
+    monkeypatch.setattr(rbgit, "_drop_merged_drafts", lambda: [])
+    monkeypatch.setattr(rbgit, "_save_status", lambda **kw: None)
+    monkeypatch.setattr(knowledge, "bump", lambda: None)
+    monkeypatch.setattr(runtime, "audit", lambda *a, **k: None)
+    monkeypatch.setattr("mi.access._person", lambda **k: {})
+    rbgit.pull("test")
+    victim = sorted(p.name for p in rbgit.runbook_dir().glob("*.md"))[0]
+    with pytest.raises(ValueError):
+        rbgit.remove("README.md", "test")                       # outside the runbook folder
+    with pytest.raises(ValueError):
+        rbgit.remove("runbooks/../../etc/passwd.md", "test")
+    out = rbgit.remove(f"runbooks/{victim}", "test")
+    assert out["how"] == "direct" and not (rbgit.runbook_dir() / victim).exists()
+    log = subprocess.run(["git", "--git-dir", str(state / "remote.git"), "log", "-1", "--format=%s", "--name-status"],
+                         capture_output=True, text=True).stdout
+    assert f"Remove runbook file {victim}" in log and f"D\trunbooks/{victim}" in log

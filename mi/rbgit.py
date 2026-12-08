@@ -280,6 +280,39 @@ def push(rid: str, by: str, how: str | None = None) -> dict:
     return {"branch": target, "sha": sha, "compare": compare, "how": how}
 
 
+def remove(rel: str, by: str, how: str | None = None) -> dict:
+    """Delete a runbook file from the repository (e.g. one that can't be read): a commit on the branch (direct) or on a
+    new branch for review, like push(). Never touches files outside the runbook folder."""
+    read_file(rel)                                     # validates the path: an existing .md under the runbook folder
+    how = how or str(_get("rbgit_push", "direct"))
+    pull(by)
+    name_ = pathlib.Path(rel).name
+    with _lock():
+        target = branch() if how == "direct" else f"mi/remove-{pathlib.Path(rel).stem.lower()[:40]}-{dt.datetime.now().strftime('%Y%m%d%H%M%S')}"
+        if how != "direct":
+            _git("checkout", "-q", "-B", target, f"origin/{branch()}")
+        if not (work_dir() / rel).exists():
+            if how != "direct":
+                _git("checkout", "-q", branch())
+            raise ValueError(f"{rel} is no longer in the repository")
+        _git("rm", "-q", "--", rel)
+        from mi import access
+        p = access._person(login=by.split(" ")[0]) or {}
+        name = p.get("name") or str(_get("rbgit_author_name", "MI platform"))
+        email = p.get("email") or str(_get("rbgit_author_email", "mi-platform@northwind.example"))
+        _git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-q", "-m",
+             f"Remove runbook file {name_} (from the MI Cockpit)\n\nRemoved by {by} in Admin → Runbooks in Git.")
+        sha = _git("rev-parse", "HEAD")
+        _git("push", "-q", "origin", f"HEAD:refs/heads/{target}", auth=True)
+        if how != "direct":
+            _git("checkout", "-q", branch())
+    from mi import runtime
+    runtime.audit(by, "runbooks", name_, f"removed from Git: {target} @ {sha[:8]}")
+    if how == "direct":
+        pull(by)
+    return {"branch": target, "sha": sha, "how": how, "path": rel}
+
+
 def load_runbooks(bad: list | None = None) -> list[dict]:
     """Runbooks in the working copy, for knowledge.docs(); unreadable files go to `bad` instead of failing them all."""
     out = []

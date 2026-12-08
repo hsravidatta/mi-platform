@@ -224,6 +224,18 @@ async def rbgit_status(request: Request) -> dict:
     return await asyncio.to_thread(rbgit.status)
 
 
+@router.post("/api/admin/rbgit/remove")
+async def rbgit_remove(request: Request) -> dict:
+    """Delete a runbook file from the repository (commit + push, direct or as a review branch)."""
+    u = admin(request)
+    from mi import rbgit
+    b = await request.json()
+    try:
+        return await asyncio.to_thread(rbgit.remove, str(b.get("path") or ""), actor(u), b.get("how"))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/api/admin/rbgit/file")
 async def rbgit_file(path: str, request: Request) -> dict:
     """The raw text of a runbook file in the working copy (e.g. one that could not be read)."""
