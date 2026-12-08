@@ -46,6 +46,11 @@ def _interpret(action: str, out: Any) -> tuple[bool, str]:
         res = out["d"]["results"]
         return bool(res), (f"CPI: {out['d']['__count']} failed messages; latest: {res[0].get('_error') or res[0].get('CustomStatus')}"
                            if res else "CPI: no failed messages")
+    if action == "host.service.status":
+        st = out.get("hosts") or {}
+        bad = [f"{h} {v}" for h, v in st.items() if v != "running"]
+        return bool(bad), (f"{out.get('service')}: {', '.join(bad)}" if bad else f"{out.get('service')} running on all {len(st)} host(s)") + (
+            f" ({out['error']})" if out.get("error") else "")
     if action == "lab.linux.health":
         bad = [h for h, ok in (out.get("hosts") or {}).items() if not ok]
         return bool(bad), (f"{len(bad)}/{out.get('total', 0)} host(s) failing their health check: {', '.join(bad)}"
@@ -87,8 +92,9 @@ def conclude(s: RB) -> RB:
     if not res:
         return {"applies": False, "confidence": 0.0, "diagnosis": "No matching runbook", "evidence": [], "remediation": []}
     pos = [r for r in res if r["positive"]]
-    applies = len(pos) >= max(2, len(res) - 2)
     doc = s["doc"]
+    need = int(doc["min_positive"]) if str(doc.get("min_positive", "")).isdigit() else max(2, len(res) - 2)
+    applies = len(pos) >= min(need, len(res)) and bool(pos)
     remediation = [{"id": r["id"], "name": r["name"], "action": r["action"], "tier": int(r.get("tier", 2)),
                     "params": r.get("params") or {}, "preconditions": r.get("preconditions", []),
                     "rollback": r.get("rollback", "")} for r in doc.get("remediation", [])] if applies else []

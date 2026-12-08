@@ -448,6 +448,8 @@ def init() -> None:
     db.q(_actions.SQL)
     from mi import impersonation as _imp
     db.q(_imp.SQL)
+    from mi import knowledge as _kn
+    db.q(_kn.SQL)
     from mi import ownership as _own
     db.q(_own.SQL)
     from mi import remediation as _rem, vault as _vault

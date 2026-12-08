@@ -2105,6 +2105,29 @@ async function remActionsPage() {
     </tbody></table></div></div>`;
 }
 
+async function rbPage() {
+  const [list] = await Promise.all([api("/api/admin/runbooks"), remLoad()]);
+  REM.rbs = list;
+  return `<div class="card"><div class="row"><h2 style="margin:0">Runbooks</h2><span class="spacer"></span><button class="primary" data-rem="rb-new">New service runbook…</button></div>
+    <p class="small muted">What the Runbook agent can match and run. <b>New service runbook</b> turns “service X on hosts Y” into a complete runbook: the symptoms a ticket will contain, a read-only check through AWX (is X running?), the restart through AWX (approval first) and its verification. It is live at once — no restart, no file to edit. Runbooks from the repository (<span class="mono">knowledge/runbooks</span>) are listed too, read-only.</p>
+    <div class="tablewrap"><table><thead><tr><th>Runbook</th><th>Matches tickets that say</th><th>Checks</th><th>Fix</th><th></th></tr></thead><tbody>
+    ${list.map(r => `<tr><td><b class="mono">${esc(r.id)}</b> ${r.source === "cockpit" ? `<span class="pill">Cockpit</span>` : `<span class="pill dim">file</span>`}<div class="small">${esc(r.title || "")}</div>${r.cis.length ? `<div class="small dim">CI ${esc(r.cis.join(", "))}</div>` : ""}</td>
+      <td class="small">${r.symptoms.slice(0, 3).map(s => `“${esc(s)}”`).join("<br>")}${r.symptoms.length > 3 ? `<br><span class="dim">+${r.symptoms.length - 3} more</span>` : ""}</td>
+      <td class="small mono">${esc(r.diagnostics.join(", "))}${r.min_positive ? `<div class="dim">${r.min_positive} positive needed</div>` : ""}</td>
+      <td class="small">${r.remediation.map(x => `<span class="mono">${esc(x.action)}</span> · Tier ${x.tier}${x.params && x.params.service ? ` · ${esc(x.params.service)}` : ""}`).join("<br>")}</td>
+      <td class="nowrap"><button class="ghost small" data-rem="rb-view" data-k="${esc(r.id)}">${r.source === "cockpit" ? "View / edit" : "View"}</button><button class="small" data-rem="rb-test" data-k="${esc(r.id)}">Raise test incident…</button>${r.source === "cockpit" ? `<button class="ghost small" data-rem="rb-del" data-k="${esc(r.id)}">Delete</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No runbooks.</td></tr>`}
+    </tbody></table></div></div>`;
+}
+async function rbView(id) {
+  const r = await api(`/api/admin/runbooks/${encodeURIComponent(id)}`), d = $("#drawer");
+  d.innerHTML = `<div class="row"><h2 style="margin:0">${esc(id)}</h2><span class="spacer"></span>${r.editable ? `<button class="primary" id="rb-save">Save</button>` : ""}<button class="small" data-rem="rb-test" data-k="${esc(id)}">Raise test incident…</button><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p class="small muted">${r.editable ? "Front matter (YAML) is what the agents use: symptoms, diagnostics, remediation, verify. Saved changes are live in a few seconds." : "From the repository: change it there."}</p>
+    <textarea id="rb-md" class="mono" style="width:100%;height:70vh;font-size:12px" ${r.editable ? "" : "readonly"}>${esc(r.markdown)}</textarea><div id="rb-st" class="small" style="margin-top:6px"></div>`;
+  d.classList.add("open");
+  if (r.editable) $("#rb-save").onclick = async () => {
+    try { await api(`/api/admin/runbooks/${encodeURIComponent(id)}`, {method: "PUT", body: JSON.stringify({markdown: $("#rb-md").value})}); toast(`${esc(id)} saved: live now.`, "ok"); render(true); }
+    catch (e) { $("#rb-st").innerHTML = `<span style="color:var(--crit)">${esc(e.message)}</span>`; } };
+}
 function remForm(title, intro, fields, onSave) {
   const d = $("#drawer");
   const inp = f => {
@@ -2204,6 +2227,32 @@ async function remClick(e) {
           {k: "health_url", label: "Health URL", value: h.health_url || "", help: "optional; read by verification checks"},
           {k: "notes", label: "Notes", value: h.notes || ""}],
           async v => { await remPut("hosts", v); toast(`Host ${esc(v.name)} saved.`, "ok"); });
+        break; }
+      case "rb-new": {
+        const lin = d.hosts.filter(h => h.in_awx);
+        remForm("New service runbook", "Pick the service and the host(s) it runs on. The platform writes the runbook (symptoms, AWX check, AWX restart with approval, verification) and puts the hosts in the restart action's target group.", [
+          {k: "service", label: "Service", ph: "nginx", help: "systemd unit (Linux) or service name (Windows)"},
+          {k: "hosts", label: "Hosts", type: "checks", value: [], options: lin.map(h => [h.name, `<span class="mono">${esc(h.name)}</span> ${envPill(h.env)} <span class="dim">${esc(h.os)}${h.ci ? " · " + esc(h.ci) : ""}</span>`])},
+          {k: "ci", label: "CMDB CI (optional)", ph: "e.g. app-vm-01", help: "only tickets on this CI (or with no CI) match; empty = any ticket whose words match"},
+          {k: "title", label: "Title (optional)", ph: "nginx down on app-vm-01"},
+          {k: "symptoms", label: "Extra phrases (optional)", ph: "website down, 502 bad gateway", help: "comma-separated; added to “<service> down / not running / stopped / unavailable”"},
+          {k: "tier", label: "Approval", type: "select", value: "2", options: [["2", "Tier 2 — the MIM manager approves the restart"], ["1", "Tier 1 — restart without approval"], ["3", "Tier 3 — approval + emergency change in ServiceNow"]]},
+          {k: "add_to_group", label: "Target group", type: "checkbox", value: true, text: "add these hosts to the restart action's target group"}],
+          async v => { const r = await post("/api/admin/runbooks/service", {...v, symptoms: v.symptoms.split(",").map(x => x.trim()).filter(Boolean), tier: +v.tier});
+            toast(`${esc(r.id)} created and live${r.added_to_group.length ? `; ${esc(r.added_to_group.join(", "))} added to '${esc(r.group)}'` : ""}.`, "ok", 9000);
+            setTimeout(() => rbView(r.id), 300); });
+        break; }
+      case "rb-view": await rbView(k); break;
+      case "rb-del":
+        if (await confirmDlg(`Delete ${k}?`, "The agents stop using it at once. Open MIs that already matched it keep their plan.", "Delete", true)) {
+          await api(`/api/admin/runbooks/${encodeURIComponent(k)}`, {method: "DELETE"}); render(true); }
+        break;
+      case "rb-test": {
+        const pr = await dlg({title: `Raise a test incident for ${k}`, text: `Creates an incident in ${alias("ServiceNow")} worded like a real one for this runbook. Stop the service on the host first, so the check finds it down. The incident then flows like any other: MI proposal → declare → investigation → runbook → approval → AWX → verify.`,
+          input: "select", options: [["1", "P1 (Critical)"], ["2", "P2 (High)"]], ok: "Raise"});
+        if (!pr) break;
+        const r = await post(`/api/admin/runbooks/${encodeURIComponent(k)}/test-incident`, {priority: +pr});
+        toast(`${esc(r.number)} raised in ${alias("ServiceNow")}: “${esc(r.short_description)}”. It appears under Incidents in a few seconds.`, "ok", 10000);
         break; }
       case "host-trace": {
         const hh = d.hosts.find(x => x.name === k);
@@ -2761,7 +2810,7 @@ const ADM_NAV = [
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Remediation", [["awx", "AWX"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["remguard", "Guard rails"]]],
+  ["Remediation", [["awx", "AWX"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["runbooks", "Runbooks"], ["remguard", "Guard rails"]]],
   ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
@@ -2873,6 +2922,8 @@ VIEWS.admin = async () => {
     body = await remHostsPage();
   } else if (tab === "remactions") {
     body = await remActionsPage();
+  } else if (tab === "runbooks") {
+    body = await rbPage();
   } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard", "ownership"].includes(tab)) {
     const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation", ownership: "ownership"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>

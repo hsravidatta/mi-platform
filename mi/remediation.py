@@ -457,9 +457,12 @@ def evaluate(number: str, step: dict, cli=None) -> dict:
     # without a CI): when it does, it says which hosts are affected, and only those are targeted.
     named = {n for n, r in rows.items() if {n, r["ci"]} & impact}
     cmdb_lab_exempt = cmdb_lab_exempt and not named
+    only = [str(x) for x in ((step.get("params") or {}).get("hosts") or [])]   # the runbook names its hosts
     for name in g["hosts"]:
         h = rows.get(name)
         why = []
+        if only and name not in only:
+            why.append(f"not one of the runbook's hosts ({', '.join(only)})")
         if not h:
             why.append("not in Admin → Hosts")
         else:
@@ -702,6 +705,55 @@ def test_host(name: str, action_key: str, variables: dict, job_type: str, by: st
     return {**out, "ok": ok}
 
 
+def host_credential(name: str, os_: str) -> str:
+    """The credential a job would use for a host: the one mapped on an action whose group holds it, else the first
+    credential for its OS."""
+    a = db.q1("SELECT a.credential FROM mi_rem_action a JOIN mi_rem_group g ON g.name=a.target_group WHERE a.enabled "
+              "AND g.hosts ? %s AND a.credential<>'' ORDER BY a.action LIMIT 1", (name,))
+    return a["credential"] if a else next((c["name"] for c in credentials() if c["os"] == os_), "")
+
+
+def service_status(hosts_: list[str], service: str) -> dict:
+    """Read-only diagnostic (tool host.service.status): is <service> running on these hosts? One AWX 'Check service'
+    job per OS. Lab hosts always; Real hosts only with the master switch (Guard rails → allow Real hosts)."""
+    out: dict = {"service": service, "hosts": {}, "total": 0, "running": 0, "down": 0}
+    if not service or not hosts_:
+        return {**out, "error": "service and hosts are required"}
+    rows = {r["name"]: r for r in db.q("SELECT * FROM mi_rem_host WHERE name = ANY(%s)", (list(hosts_),))}
+    allow_real = bool(_set("rem_allow_real", False))
+    by_os: dict = {}
+    for h in hosts_:
+        r = rows.get(h)
+        if not r or not r["in_awx"]:
+            out["hosts"][h] = "unknown (not in Admin → Hosts / AWX)"
+        elif r["env"] == "real" and not allow_real:
+            out["hosts"][h] = "not checked (Real host)"
+        else:
+            by_os.setdefault(r["os"], []).append(h)
+    cli = _awx()
+    for os_, hs in by_os.items():
+        tname = "Windows - Check service" if os_ == "windows" else "Linux - Check service"
+        t = cli.template(tname)
+        if not t:
+            out["hosts"].update({h: f"unknown (no '{tname}' template)" for h in hs})
+            continue
+        try:
+            res = _run_job(None, {"id": "DIAG", "action": "host.service.status"}, None, "diagnostic", int(t["id"]), hs,
+                           {"service": service, "mi_incident": "diagnostic"}, _credential_id(host_credential(hs[0], os_)),
+                           "run", template_name=tname)
+            for h in hs:
+                s = res["hosts"].get(h) or {}
+                out["hosts"][h] = "unreachable" if s.get("unreachable") else "stopped" if s.get("failed") else "running" if s else "unknown"
+        except Exception as exc:
+            out["hosts"].update({h: "unknown" for h in hs})
+            out["error"] = str(exc)[:200]
+    out["total"] = len(out["hosts"])
+    out["running"] = sum(1 for v in out["hosts"].values() if v == "running")
+    out["down"] = sum(1 for v in out["hosts"].values() if v in ("stopped", "unreachable"))
+    out["not_running"] = out["total"] - out["running"]
+    return out
+
+
 def trace(name: str, by: str) -> dict:
     """Admin → Hosts → Trace: every step from the platform to a logged-in shell on the host, read-only.
     Platform side: AWX reachable, host here and in AWX's inventory, credential in AWX and matching the vault.
@@ -748,7 +800,7 @@ def trace(name: str, by: str) -> dict:
     # which credential a job would use for this host
     a = db.q1("SELECT a.* FROM mi_rem_action a JOIN mi_rem_group g ON g.name=a.target_group WHERE a.enabled AND g.hosts ? %s "
               "AND a.credential<>'' ORDER BY a.action LIMIT 1", (name,))
-    cname = a["credential"] if a else (next((c["name"] for c in credentials() if c["os"] == h["os"]), ""))
+    cname = host_credential(name, h["os"])
     c = db.q1("SELECT * FROM mi_rem_credential WHERE name=%s", (cname,)) if cname else None
     if not step("Machine credential", bool(c), (f"'{cname}' ({'from action ' + a['action'] if a else 'first ' + h['os'] + ' credential'}): "
                 + (f"pushed from vault secret {c['vault_secret']}" if c and c["source"] == "platform" else f"kept in AWX as {c['awx_name']}" if c else "")),

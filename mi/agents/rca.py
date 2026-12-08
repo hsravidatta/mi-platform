@@ -7,6 +7,7 @@ A ServiceNow Problem is raised so the preventive actions have an owner.
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any
 
 from mi import db, knowledge, warroom
@@ -93,6 +94,7 @@ def build(number: str) -> dict:
     summ = db.q1("SELECT body, version FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (number,))
     hyp = next((e for e in reversed(ev) if e["kind"] == "hypothesis"), None)
     cause = hyp["summary"] if hyp else (inc.get("root_cause") or "Root cause not confirmed: see contributing factors")
+    cause = re.sub(r"\s*\(\d+/\d+ diagnostics positive\)", "", cause or "")
     conf = (hyp["payload"] or {}).get("confidence") if hyp else None
 
     t_detect = ev[0]["ts"] if ev else inc.get("created_at")
@@ -106,8 +108,18 @@ def build(number: str) -> dict:
                "child_incidents": db.q1("SELECT count(*) AS n FROM mi_incident WHERE parent=%s", (number,))["n"],
                "summary_versions": summ["version"] if summ else 0}
 
+    # a known error only when it is about this system: same CI / service (as for runbooks), or — with no CI on the
+    # incident — one of its CIs or services named in the incident; never on shared words alone
     ke_hits = registry.call(AGENT, "kb.search", {"q": cause, "type": "known_error"}, incident=number)["results"]
-    ke = knowledge.get(ke_hits[0]["id"]) if ke_hits and ke_hits[0]["score"] >= 3 else None
+    scope = set(inc.get("impacted_cis") or []) | ({inc["ci"]} if inc.get("ci") else set()) | set(inc.get("impacted_services") or [])
+    text = f"{inc.get('title', '')} {cause}".lower()
+    ke = None
+    for h in ke_hits:
+        d = knowledge.get(h["id"]) or {}
+        mine = set(d.get("cis") or []) | set(d.get("services") or [])
+        if h["score"] >= 3 and (not mine or (scope & mine if scope else any(x.lower() in text for x in mine))):
+            ke = d
+            break
     changes = []
     try:
         ci = inc.get("ci") or ""

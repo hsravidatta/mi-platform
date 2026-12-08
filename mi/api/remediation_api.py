@@ -199,6 +199,60 @@ async def action_preview(key: str, request: Request, body: dict = Body(default={
     return await _t(remediation.evaluate, number, {"id": "preview", "action": key, "params": body.get("params") or {}})
 
 
+# ------------------------------------------------------------------ runbooks
+@router.get("/api/admin/runbooks")
+async def rb_list(request: Request) -> list[dict]:
+    admin(request)
+    from mi import runbooks
+    return await asyncio.to_thread(runbooks.listing)
+
+
+@router.get("/api/admin/runbooks/{rid}")
+async def rb_get(rid: str, request: Request) -> dict:
+    admin(request)
+    from mi import runbooks
+    return await _t(runbooks.get_markdown, rid)
+
+
+@router.post("/api/admin/runbooks/service")
+async def rb_service(request: Request, body: dict = Body(...)) -> dict:
+    """{service, hosts[], ci?, title?, symptoms[]?, tier?, add_to_group?} → a complete runbook, live at once."""
+    u = admin(request)
+    _guard(u)
+    from mi import runbooks
+    return await _t(runbooks.service_runbook, body, actor(u))
+
+
+@router.put("/api/admin/runbooks/{rid}")
+async def rb_put(rid: str, request: Request, body: dict = Body(...)) -> dict:
+    u = admin(request)
+    _guard(u)
+    from mi import runbooks
+    return await _t(runbooks.save, str(body.get("markdown") or ""), actor(u), rid)
+
+
+@router.delete("/api/admin/runbooks/{rid}")
+async def rb_del(rid: str, request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    from mi import runbooks
+    await _t(runbooks.delete, rid, actor(u))
+    return {"ok": True}
+
+
+@router.post("/api/admin/runbooks/{rid}/test-incident")
+async def rb_test(rid: str, request: Request, body: dict = Body(default={})) -> dict:
+    u = admin(request)
+    _guard(u)
+    from mi import runbooks
+    try:
+        return await asyncio.to_thread(runbooks.test_incident, rid, actor(u), int(body.get("priority") or 1), str(body.get("ci") or ""))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"ServiceNow: {exc}"[:300]) from exc
+
+
 # ------------------------------------------------------------------ MI side
 @router.get("/api/mi/{number}/awx-runs")
 async def mi_runs(number: str, request: Request) -> list[dict]:

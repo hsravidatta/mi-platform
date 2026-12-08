@@ -294,7 +294,7 @@ def verify(number: str, runbook_id: str) -> dict:
     doc = knowledge.get(runbook_id) or {}
     checks = []
     for v in doc.get("verify", []):
-        out = registry.call("svc-executor", v["action"], {}, incident=number)
+        out = registry.call("svc-executor", v["action"], v.get("params") or {}, incident=number)
         val = out.get(v["field"])
         ok = val is not None and _OPS[v["op"]](val, v["value"])
         checks.append({"name": v["name"], "value": val, "target": f"{v['op']} {v['value']}", "ok": ok})

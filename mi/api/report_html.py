@@ -82,7 +82,7 @@ def render(b: dict) -> str:
     rc = b.get("root_cause", {})
     li = lambda xs: "".join(f"<li>{_e(x)}</li>" for x in xs) or "<li class='muted'>None recorded</li>"  # noqa: E731
     imp = b.get("impact") or {}
-    impact_rows = "".join(f"<tr><th>{_e(k.replace('_', ' ').capitalize())}</th><td>{_e(', '.join(v) if isinstance(v, list) else v)}</td></tr>"
+    impact_rows = "".join(f"<tr><th>{_e(k.replace('_', ' ').capitalize())}</th><td>{_e(', '.join(str(x) for x in v if x) if isinstance(v, list) else v)}</td></tr>"
                           for k, v in imp.items())
     tl = "".join(f"<tr><td class='nw'>{_t(e['ts'])}</td><td>{_e(NAMES.get(e['actor'], e['actor']))}</td><td>{_e(e['text'])}</td></tr>"
                  for e in b.get("timeline", []))

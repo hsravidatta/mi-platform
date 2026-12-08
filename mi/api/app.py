@@ -642,7 +642,8 @@ async def manual_resolve(number: str, request: Request, body: dict = Body(defaul
         h = (await temporal()).get_workflow_handle(f"mi-{number}")
         waiting = False
         try:
-            waiting = bool((await asyncio.wait_for(h.query("state"), 5)).get("waiting_for_manual_resolution"))
+            st = await asyncio.wait_for(h.query("state"), 5)
+            waiting = bool(st.get("accepts_resolve", st.get("waiting_for_manual_resolution")))
         except Exception:
             pass
         if waiting:

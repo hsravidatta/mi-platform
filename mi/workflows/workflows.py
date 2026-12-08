@@ -78,6 +78,7 @@ class MajorIncidentWorkflow:
         self.wf: dict = {}
         self.manual: dict | None = None
         self.awaiting_manual = False
+        self.monitoring = False
         self.resolve_error: str | None = None
         self.retry_resolve = False
 
@@ -104,6 +105,7 @@ class MajorIncidentWorkflow:
     def state(self) -> dict:
         return {"stage": self.stage, "alerts": self.alerts, "paused": self.paused,
                 "waiting_for_manual_resolution": self.awaiting_manual, "workflow_version": self.wf.get("version"),
+                "accepts_resolve": self.awaiting_manual or self.monitoring,
                 "resolve_error": self.resolve_error}
 
     async def _resolve(self, number: str, cause: str) -> None:
@@ -302,7 +304,23 @@ class MajorIncidentWorkflow:
             await self._stage(number, "MONITORING")
             if on("summary"):
                 await workflow.execute_activity("summarize", args=[number, False], **LONG)
-            await workflow.sleep(_scaled(int(conf("monitor", "monitor_minutes", 10)) * 60, speed))
+            window = _scaled(int(conf("monitor", "monitor_minutes", 10)) * 60, speed)
+            if workflow.patched("monitor-resolve-v1"):          # Mark resolved ends the monitoring window early
+                self.monitoring = True
+                try:
+                    await workflow.wait_condition(lambda: self.manual is not None, timeout=window)
+                except asyncio.TimeoutError:
+                    pass
+                self.monitoring = False
+                if self.manual:
+                    note = (self.manual or {}).get("note") or ""
+                    await workflow.execute_activity("record_event", args=[
+                        number, (self.manual or {}).get("by", "human"), "manual_resolution",
+                        f"Recovery confirmed during monitoring by {(self.manual or {}).get('by', 'MIM manager')}: {note or 'service restored'}",
+                        "human"], **SHORT)
+                    cause = note or cause
+            else:
+                await workflow.sleep(window)
         await self._resolve(number, cause)
         await self._stage(number, "RESOLVED")
         if on("summary"):

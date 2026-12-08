@@ -95,6 +95,29 @@ the emulator, all with prompts on launch).
 - Saving a host you added to the emulator updates the emulator's copy (address, port, OS) — before, the emulator kept
   the address from the first *Add to AWX inventory*.
 
+## 3b. From a ServiceNow ticket to a restarted service (any host, any service)
+1. **Host ready**: Admin → Hosts (Lab), *Add to AWX inventory* (emulator), **Trace…** all green.
+2. **Runbook**: Admin → Remediation → **Runbooks → New service runbook**: service (e.g. `nginx`), host(s), CMDB CI
+   (optional), approval tier. The platform writes `RB-SVC-nnn`:
+   - symptoms: "<service> down / not running / stopped / unavailable / failed", "<service> down on <host>", plus yours;
+   - diagnostic **D1** `host.service.status` — a read-only AWX job (*Linux - Check service*) on the runbook's hosts;
+     `min_positive: 1`, so the ticket alone is enough (no monitoring alert needed);
+   - remediation **R1** `linux.service.restart` (or `windows.service.restart`) with `service` and `hosts`: only the
+     runbook's hosts are targeted, even if the action's target group holds more;
+   - verify: `host.service.status` → `not_running == 0`.
+   It is stored in `mi_runbook`, live in every process within ~2 s (no restart), and the hosts are added to the
+   restart action's target group. *View / edit* shows the YAML; file runbooks under `knowledge/` are listed read-only.
+3. **Ticket**: a P1/P2 incident in ServiceNow whose short description contains one of the symptoms (and, if the
+   runbook has a CI, that CI or none) — or *Raise test incident…* on the runbook.
+4. **Flow**: intake → triage → declare (approval) → investigation → D1 finds the service down → runbook match →
+   AWX plan (four checks + dry run) on the approval card → approve → restart (canary, batches, verify) → runbook
+   verification → Monitoring → **Mark resolved** (ends the monitoring window early) or the window elapses → resolve
+   in ServiceNow → RCA.
+5. **Artifacts**: the MI timeline (every step, AWX jobs), war-room transcript, executive and war-room updates, AWX
+   job output (`mi_rem_run`, AWX), the ServiceNow incident (work notes, close code and notes), the **RCA report**
+   (five whys, fishbone, timeline, metrics; Report tab, PDF/print, e-mail) and the **problem record** (cause and fix
+   notes, work note, `RCA-<INC>.html` attached, linked from the incident).
+
 ## 4. Scenario S4: Orders API down on the Linux hosts
 
 1. The fault is injected **through AWX** (*Linux - Stop service* on `lab-linux-1`), so it is real on real hosts.

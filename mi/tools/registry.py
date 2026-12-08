@@ -143,6 +143,9 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
                                                 q="SELECT COUNT() FROM Order WHERE Status='Activated' AND SAP_Order_Number__c=null"),
                            "Salesforce orders not yet in SAP"),
     "sfdc.lab.status": (0, lambda a: SF().get("/lab/status"), "Salesforce/CPI health"),
+    "host.service.status": (0, lambda a: __import__("mi.remediation", fromlist=["x"]).service_status(
+        list(a.get("hosts") or []), str(a.get("service") or "")),
+        "Is a service running on these hosts? (read-only AWX 'Check service' job)"),
     "lab.linux.health": (0, lambda a: __import__("mi.remediation", fromlist=["x"]).lab_health(a.get("ci", "lab-orders-api")),
                          "Health of the hosts running a lab service (their health URLs)"),
     "cpi.failed.messages": (0, lambda a: SF().get("/api/v1/MessageProcessingLogs", **{"$filter": "Status eq 'FAILED'",

@@ -190,6 +190,12 @@ RESOLVED ──▶ start RCAWorkflow(mi-{INC}-rca)
 - Every claim cites evidence; claims below 0.5 confidence go into *open questions*, not findings.
 - CAPA owners come from CMDB support groups only (no invented names).
 
+### B5a. Known errors
+A known error feeds the five whys only when it is about this system: its CIs or services intersect the MI's
+impact, or — for an incident without a CI — one of them is named in the incident. Shared words alone (e.g.
+"orders … down") no longer pull another system's known error into the RCA. The cause statement drops the
+"(n/m diagnostics positive)" suffix.
+
 ### B6a. Fishbone diagram
 The report has a **Fishbone (contributing factors by category)** section after the five whys: an inline SVG (prints and
 e-mails with the report) with the effect at the head and six bones — Change & release, Technology & capacity,

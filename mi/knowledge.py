@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import re
-from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -14,18 +13,78 @@ import yaml
 KNOWLEDGE_DIR = Path(os.environ.get("KNOWLEDGE_DIR", Path(__file__).resolve().parent.parent / "knowledge"))
 
 
-@lru_cache(maxsize=1)
+SQL = """
+CREATE TABLE IF NOT EXISTS mi_runbook (
+  id TEXT PRIMARY KEY,
+  markdown TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  created_by TEXT, updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+"""
+VER_KEY = "mi:knowledge:ver"
+_CACHE: dict = {"ver": None, "docs": None, "checked": 0.0}
+
+
+def parse(text: str) -> dict | None:
+    m = re.match(r"^---\n(.*?)\n---\n?(.*)$", text.replace("\r\n", "\n"), re.S)
+    if not m:
+        return None
+    meta = yaml.safe_load(m.group(1)) or {}
+    if not isinstance(meta, dict):
+        return None
+    meta["body"] = m.group(2)
+    return meta
+
+
+def _version() -> str:
+    """Runbooks saved in the Cockpit bump a counter in Redis: every process reloads within ~2 s, without a restart."""
+    import time
+    now = time.time()
+    if _CACHE["docs"] is not None and now - _CACHE["checked"] < 2:
+        return _CACHE["ver"]
+    _CACHE["checked"] = now
+    try:
+        import redis
+
+        from mi.config import settings
+        return (redis.Redis.from_url(settings.redis_url, socket_timeout=1).get(VER_KEY) or b"0").decode()
+    except Exception:
+        return _CACHE["ver"] or "0"
+
+
+def bump() -> None:
+    try:
+        import redis
+
+        from mi.config import settings
+        redis.Redis.from_url(settings.redis_url).incr(VER_KEY)
+    except Exception:
+        pass
+    _CACHE["docs"] = None
+
+
 def docs() -> list[dict]:
+    """Markdown files under knowledge/ plus runbooks written in the Cockpit (Admin → Remediation → Runbooks)."""
+    ver = _version()
+    if _CACHE["docs"] is not None and _CACHE["ver"] == ver:
+        return _CACHE["docs"]
     out = []
     for p in sorted(KNOWLEDGE_DIR.rglob("*.md")):
-        text = p.read_text(encoding="utf-8")
-        m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
-        if not m:
-            continue
-        meta = yaml.safe_load(m.group(1)) or {}
-        meta["body"] = m.group(2)
-        meta["path"] = str(p.relative_to(KNOWLEDGE_DIR))
-        out.append(meta)
+        meta = parse(p.read_text(encoding="utf-8"))
+        if meta:
+            meta["path"] = str(p.relative_to(KNOWLEDGE_DIR))
+            out.append(meta)
+    try:
+        from mi import db
+        for r in db.q("SELECT id, markdown FROM mi_runbook WHERE enabled ORDER BY id"):
+            meta = parse(r["markdown"])
+            if meta:
+                meta.update(path=f"cockpit:{r['id']}", source="cockpit")
+                out = [d for d in out if d.get("id") != meta.get("id")] + [meta]
+    except Exception:
+        pass
+    _CACHE.update(ver=ver, docs=out)
     return out
 
 
