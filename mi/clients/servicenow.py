@@ -115,6 +115,13 @@ class ServiceNow:
         from mi import runtime
         self.update(table, sys_id, {"work_notes": f"[MI-AI] {runtime.brand(note)}"})
 
+    def change(self, kind: str, data: dict, template: str = "") -> dict:
+        """Change Management API: normal / emergency, or standard from a template (sys_id)."""
+        path = f"/api/sn_chg_rest/change/standard/{template}" if kind == "standard" else f"/api/sn_chg_rest/change/{kind}"
+        r = _ok(self.c.request("POST", path, json=data))
+        res = r.json()["result"]
+        return {k: (v.get("display_value") if isinstance(v, dict) else v) for k, v in res.items()}
+
     def emergency_change(self, data: dict) -> dict:
         r = _ok(self.c.request("POST", "/api/sn_chg_rest/change/emergency", json=data))
         res = r.json()["result"]

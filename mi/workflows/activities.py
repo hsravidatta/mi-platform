@@ -260,10 +260,19 @@ def record_decision(approval_id: str, decision: dict) -> None:
 # ------------------------------------------------------------------ remediation
 @activity.defn(name="create_emergency_change")
 def create_emergency_change(number: str, step: dict) -> str:
+    have = ((step.get("awx") or {}).get("change") or {}).get("number")
+    if have:                                   # already raised for the AWX step (Guard rails → change for every AWX step)
+        return str(have)
+    inc = _inc(number) or {}
+    plan = step.get("awx") or {}
+    ci = next((h["ci"] for h in plan.get("hosts", []) if h.get("host") in plan.get("targets", []) and h.get("ci")), "") \
+        or (step.get("params") or {}).get("ci") or (db.q1("SELECT ci FROM mi_incident WHERE number=%s", (number,)) or {}).get("ci") \
+        or (inc.get("cmdb_ci") if isinstance(inc.get("cmdb_ci"), str) else "") or ""
     chg = _sn().emergency_change({"short_description": f"[{number}] {step['name']}",
                                   "description": f"Emergency change raised by the MI platform for {number}: {step['name']} "
-                                                 f"(runbook action {step['action']}).",
-                                  "cmdb_ci": "sap-job-zbill-monthend", "justification": "Major Incident remediation"})
+                                                 f"(runbook action {step['action']})"
+                                                 + (f"; AWX template '{plan.get('template')}' on {', '.join(plan.get('targets', []))}" if plan else "") + ".",
+                                  "cmdb_ci": ci, "justification": "Major Incident remediation", "u_external_id": f"mi-{number}-{step.get('id')}"})
     events.emit(number, "mi-commander", "change_created", f"Emergency change {chg.get('number')} raised for: {step['name']}",
                 evidence=[f"chg:{chg.get('number')}"])
     return str(chg.get("number"))
@@ -402,13 +411,15 @@ def upload_rca(number: str, body: dict | None = None, by: str = "agent-rca") -> 
         try:
             whys = "\n".join(f"{i + 1}. {w}" for i, w in enumerate(body.get("five_whys", [])))
             acts = "\n".join(f"- {p['action']} ({p['owner']}, {p['due_days']} days)" for p in body.get("preventive_actions", []))
+            jobs = "\n".join(f"- AWX job {j.get('job_id')} {j.get('template')} ({j.get('phase')}) on {', '.join(j.get('hosts') or [])}: {j.get('status')}"
+                             for j in body.get("remediation_jobs", []) if j.get("phase") not in ("check", "diagnostic"))
             sn.update("problem", prb["sys_id"], {
                 "cause_notes": runtime.brand(f"{rc.get('statement', '')}\n\nFive whys:\n{whys}"),
                 "fix_notes": runtime.brand((db.q1("SELECT root_cause FROM mi_incident WHERE number=%s", (number,)) or {})
                                            .get("root_cause") or rc.get("statement", "")),
                 "work_notes": runtime.brand(f"[MI-AI] RCA for major incident {number} attached "
                                             f"({len(body.get('five_whys', []))} whys, fishbone, timeline).\n"
-                                            f"Preventive actions:\n{acts}")})
+                                            f"Preventive actions:\n{acts}" + (f"\n\nRemediation through AWX:\n{jobs}" if jobs else ""))})
             out["fields"] = True
         except Exception as exc:
             out["errors"].append(f"problem fields: {exc}")

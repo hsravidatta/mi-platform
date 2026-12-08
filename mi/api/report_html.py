@@ -77,6 +77,25 @@ def fishbone_svg(fb: dict | None) -> str:
     return "".join(o)
 
 
+_PHASE = {"check": "dry run", "canary": "canary", "batch": "batch", "verify": "verify", "rollback": "rollback",
+          "diagnostic": "diagnostic", "test": "test"}
+
+
+def _jobs_html(jobs: list, changes: list) -> str:
+    if not jobs and not changes:
+        return ""
+    rows = "".join(
+        f"<tr><td>{_e((j.get('started') or '')[11:19])}</td><td>{_e(j.get('step') or '')}</td><td>{_e(_PHASE.get(j.get('phase'), j.get('phase')))}</td>"
+        f"<td>{_e(j.get('template'))}</td><td>{_e(', '.join(j.get('hosts') or []))}</td>"
+        f"<td><b>{_e(j.get('status'))}</b>{(' — ' + _e(j['explanation'])) if j.get('explanation') else ''}</td>"
+        f"<td>{_e(j.get('elapsed') or '')}</td><td>{('<a href=' + chr(34) + _e(j['url']) + chr(34) + '>' + _e(j.get('job_id')) + '</a>') if j.get('url') else _e(j.get('job_id'))}</td></tr>"
+        for j in jobs)
+    chg = "".join(f"<li>{_e(c.get('text'))}</li>" for c in changes)
+    return ("<h2>Remediation executed (AWX)</h2>"
+            + (f"<table><tr><th>Time (UTC)</th><th>Step</th><th>Phase</th><th>Job template</th><th>Hosts</th><th>Result</th><th>Seconds</th><th>AWX job</th></tr>{rows}</table>" if rows else "")
+            + (f"<p class='muted'>Change control in ServiceNow:</p><ul>{chg}</ul>" if chg else ""))
+
+
 def render(b: dict) -> str:
     m = b.get("metrics", {})
     rc = b.get("root_cause", {})
@@ -128,6 +147,8 @@ th{{color:#475569;font-weight:600}}.nw{{white-space:nowrap}}.kpi{{display:grid;g
 {_ctx(b.get('context') or {})}
 {f"<h2>What went well</h2><ul>{li(b.get('went_well', []))}</ul><h2>What to improve</h2><ul>{li(b.get('to_improve', []))}</ul>" if not hist else ''}
 {f"<h2>War room: SME contributions captured by the Scribe agent</h2><p class='muted'>Joined: {members or '—'}</p><table><tr><th>Time</th><th>Who</th><th>Said</th><th>Tagged</th></tr>{caps}</table>" if caps else ''}
+{_jobs_html(b.get('remediation_jobs') or [], b.get('changes') or [])}
+{("<h2>Knowledge consulted</h2><ol>" + "".join(f"<li><a href=" + chr(34) + _e(r.get('url')) + chr(34) + f">{_e(r.get('title'))}</a> <span class='muted'>({_e(r.get('origin') or r.get('source'))})</span><br><span class='muted'>{_e((r.get('excerpt') or '')[:220])}</span></li>" for r in b.get('references') or []) + "</ol>") if b.get('references') else ''}
 {f"<h2>Approvals and actions</h2><table><tr><th>Approval</th><th>Tier</th><th>Action</th><th>Status</th><th>By</th><th>Change</th><th>Wait (min)</th></tr>{ap}</table>" if ap else ''}
 {f"<h2>Timeline</h2><table><tr><th>Time (UTC)</th><th>Who</th><th>What</th></tr>{tl}</table>" if tl else ''}
 <h2>Preventive actions</h2><table><tr><th>Action</th><th>Owner</th><th>Due</th><th>Status</th></tr>{pa}</table>

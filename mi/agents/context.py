@@ -130,13 +130,21 @@ def build(number: str) -> dict:
     sim = _t("sn.history.similar", {"ci": ci}, number) if ci else {"incidents": [], "problems": []}
     symptoms = " ".join([inc.get("short_description", "")] + [a.get("subject", "") for a in ops_rel[:5]])
     kb = keep("Knowledge", _t("kb.search", {"q": symptoms}, number), "results")
+    from mi import runtime as _rt
+    ext = {}
+    if _rt.get("kn_in_context") is not False:            # RAG agent / Confluence / SharePoint, with citations
+        ext = _t("kb.ask", {"q": symptoms, "top_k": 4}, number)
+        if isinstance(ext, dict) and ext.get("_error"):
+            errors.append(f"Knowledge sources: {ext['_error']}")
+            ext = {}
 
     body = {"incident": {"number": number, "short_description": inc.get("short_description"), "ci": ci, "service": service,
                          "priority": inc.get("priority"), "opened": start.isoformat()},
             "impacted_cis": cis, "impacted_services": services, "changes": changes[:15], "problems": problems[:10],
             "alerts": {"opsramp": ops_rel[:20], "itom": itom[:20], "dynatrace": dtp_rel[:10], "appdynamics": appd[:10]},
             "logs": logs[:15], "similar": sim if isinstance(sim, dict) and not sim.get("_error") else {"incidents": [], "problems": []},
-            "kb": kb[:5], "errors": errors, "built_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+            "kb": kb[:5], "knowledge": {"answer": ext.get("answer", ""), "results": (ext.get("results") or [])[:8],
+                                        "sources": ext.get("sources") or {}}, "errors": errors, "built_at": dt.datetime.now(dt.timezone.utc).isoformat()}
     body["headline"] = headline(body)
     prev = db.q1("SELECT version, body FROM mi_context WHERE incident=%s", (number,))
     ver = (prev["version"] + 1) if prev else 1

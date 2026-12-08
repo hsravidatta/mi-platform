@@ -147,3 +147,44 @@ rollback template runs on lab-linux-2, the step stops and the MI waits for peopl
 | POST | `/api/admin/remediation/actions/{key}/preview` | `{incident}` → the four checks, no job |
 | GET/PUT/DELETE | `/api/admin/vault[/{name}]`, POST `/api/admin/vault/{name}/generate-ssh`, POST `/api/admin/vault/test` | secrets (write-only) |
 | GET | `/api/mi/{number}/awx-runs` | the MI's AWX jobs |
+
+## 7. Strategy: decision layer here, execution layer in your AWX
+In production AWX is hosted outside the platform and owns the job templates, playbooks, inventories and credentials.
+The platform keeps the **decision layer**: runbooks (symptoms, diagnostics, which action, verification), the four
+checks, approvals, change control, and the record of what ran. It launches **job templates by name** and reads the
+results; it does not ship playbooks to production. Lab/dev-only features (the AWX emulator running the playbooks in
+`automation/playbooks` over SSH, lab hosts, *Add to AWX inventory*, *Trace*) stay for lab/test/dev.
+
+### Runbooks in a separate Git repository
+Admin → Connections → **Runbooks in Git**. Modes: *emulator* (a local bare repository seeded with the sample
+runbooks — real git, no server), *live* (your repository, HTTPS token or SSH key from the vault), *off* (the platform's
+own `knowledge/runbooks`). Runbooks are pulled at start-up, with **Pull now**, and on every push to the branch (webhook
+`/api/hooks/git`). A runbook written in the Cockpit is a *draft* until committed: **Commit to Git** (direct) or **Push
+for review** (`mi/<id>-<time>` branch, compare link for GitHub/GitLab); once the branch is merged and pulled, the
+draft is dropped. Runbooks pages show where each runbook comes from (Git / Cockpit draft / file).
+
+## 8. Knowledge from the RAG agent, Confluence and SharePoint
+The platform does not build an index; it asks your **RAG agent** (A2A or REST) and, if you want, **Confluence** and
+**SharePoint** directly, in parallel, and merges the results by rank (duplicates dropped, each one cited). Used by:
+the Context agent (*Knowledge* in the MI's Context tab), the war room (`@mi how do we …?` answered with sources) and
+the RCA (*Knowledge consulted*). In the demo all three are emulators over synthetic Northwind pages
+(`mi/mocks/corpus.py`); switch a source to *live* with its URL and credentials.
+
+## 9. AWX results and change control
+Every job (check, dry run, canary, batch, verify, rollback) is kept with template, hosts, status, time, per-host
+result and output, and shown on the MI (**Remediation jobs** tab, *output* drawer). A work note per job goes to the
+incident (and to the change). With `rem_change_policy = every_awx_step` a change is raised in ServiceNow when the plan
+is made (its number is on the approval card), the job carries `mi_change` in extra vars, waits for the change's
+approval when `rem_change_gate = servicenow`, and closes it *successful* / *unsuccessful* with the job list. The RCA
+lists the jobs (*Remediation executed (AWX)*) and the change history; the problem's work note lists them too.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/admin/rbgit` · POST `/api/admin/rbgit/pull` · POST `/api/admin/runbooks/{id}/push` | Git status, pull, commit/push |
+| POST | `/api/hooks/git` | push webhook |
+| POST | `/api/admin/knowledge/test/{rag\|confluence\|sharepoint}` · `/api/admin/knowledge/search` | test, search |
+
+### Open questions (production)
+1. AWX **workflow job templates** vs the platform sequencing canary/batch/verify itself (today: the platform).
+2. How production vs non-production hosts are identified (CMDB environment, AWX inventory, host variable `mi_env`).
+3. Separate lab and production deployments of the platform, or one deployment with an environment profile.

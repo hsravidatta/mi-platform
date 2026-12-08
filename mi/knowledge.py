@@ -70,11 +70,22 @@ def docs() -> list[dict]:
     if _CACHE["docs"] is not None and _CACHE["ver"] == ver:
         return _CACHE["docs"]
     out = []
+    git_on = False
+    try:
+        from mi import rbgit
+        git_on = rbgit.mode() != "off" and rbgit.runbook_dir().is_dir()
+    except Exception:
+        pass
     for p in sorted(KNOWLEDGE_DIR.rglob("*.md")):
         meta = parse(p.read_text(encoding="utf-8"))
         if meta:
+            if git_on and meta.get("type") == "runbook":
+                continue                               # runbooks come from the Git repository instead
             meta["path"] = str(p.relative_to(KNOWLEDGE_DIR))
             out.append(meta)
+    if git_on:
+        from mi import rbgit
+        out += rbgit.load_runbooks()
     try:
         from mi import db
         for r in db.q("SELECT id, markdown FROM mi_runbook WHERE enabled ORDER BY id"):

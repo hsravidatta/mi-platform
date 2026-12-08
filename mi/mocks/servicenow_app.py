@@ -6,6 +6,7 @@ Run: uvicorn mi.mocks.servicenow_app:app --port 8100
 from __future__ import annotations
 
 import datetime as dt
+import os
 import uuid
 from typing import Any
 
@@ -238,16 +239,72 @@ def _teams_autocreate(rec: dict) -> None:
         pass
 
 
-@app.post("/api/sn_chg_rest/change/emergency")
-async def emergency_change(request: Request) -> dict:
-    data = await request.json()
-    user = _user(request)
-    rec = {"sys_id": uuid.uuid4().hex, "number": _next_number("change_request"), "type": "emergency",
-           "state": "-1", "sys_created_on": _now(), "sys_created_by": user}
+# Change Management API. Emergency and normal changes wait for approval (state Authorize/Assess, approval
+# requested); the emulator approves them after SN_CHANGE_AUTO_APPROVE_S seconds (0 = never: approve with
+# POST /lab/change/{number}/approve|reject), as an ECAB/CAB would. Standard changes are pre-approved (Scheduled).
+CHANGE_AUTO_APPROVE_S = int(os.environ.get("SN_CHANGE_AUTO_APPROVE_S", "20"))
+
+
+def _new_change(kind: str, data: dict, user: str, template: str = "") -> dict:
+    pre = kind == "standard"
+    rec = {"sys_id": uuid.uuid4().hex, "number": _next_number("change_request"), "type": kind,
+           "state": "-2" if pre else ("-3" if kind == "emergency" else "-4"), "approval": "approved" if pre else "requested",
+           "sys_created_on": _now(), "sys_created_by": user}
+    if template:
+        rec["std_change_producer_version"] = template
     rec = _apply_fields("change_request", rec, data, user)
     _save("change_request", rec)
     # The real Change Management API returns {field: {value, display_value}}
     return {"result": {k: {"value": v, "display_value": v} for k, v in rec.items()}}
+
+
+@app.post("/api/sn_chg_rest/change/emergency")
+async def emergency_change(request: Request) -> dict:
+    return _new_change("emergency", await request.json(), _user(request))
+
+
+@app.post("/api/sn_chg_rest/change/normal")
+async def normal_change(request: Request) -> dict:
+    return _new_change("normal", await request.json(), _user(request))
+
+
+@app.post("/api/sn_chg_rest/change/standard/{template}")
+async def standard_change(template: str, request: Request) -> dict:
+    return _new_change("standard", await request.json(), _user(request), template)
+
+
+def _decide_change(number: str, approve: bool, by: str) -> dict:
+    rows = db.q("SELECT data FROM snow_record WHERE tbl='change_request' AND data->>'number'=%s", (number,))
+    if not rows:
+        raise HTTPException(404, "no such change")
+    rec = rows[0]["data"]
+    rec.update(approval="approved" if approve else "rejected", state="-2" if approve else "4", sys_updated_on=_now(),
+               sys_updated_by=by)
+    rec["work_notes"] = f"{'Approved' if approve else 'Rejected'} by {by} (emulator)"
+    _save("change_request", rec)
+    return rec
+
+
+@app.post("/lab/change/{number}/{decision}")
+def lab_change(number: str, decision: str) -> dict:
+    if decision not in ("approve", "reject"):
+        raise HTTPException(400, "approve or reject")
+    rec = _decide_change(number, decision == "approve", "lab")
+    return {"number": number, "approval": rec["approval"], "state": rec["state"]}
+
+
+async def _change_approver() -> None:
+    import asyncio
+    while CHANGE_AUTO_APPROVE_S > 0:
+        await asyncio.sleep(5)
+        try:
+            for r in db.q("SELECT data FROM snow_record WHERE tbl='change_request' AND data->>'approval'='requested'"):
+                d = r["data"]
+                created = dt.datetime.strptime(d.get("sys_created_on", "")[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+                if (dt.datetime.now(dt.timezone.utc) - created).total_seconds() >= CHANGE_AUTO_APPROVE_S:
+                    _decide_change(d["number"], True, "change.approver (emulated CAB)")
+        except Exception:
+            pass
 
 
 @app.get("/healthz")
@@ -258,3 +315,5 @@ def health() -> dict:
 @app.on_event("startup")
 def _startup() -> None:
     db.init_schema()
+    import asyncio
+    asyncio.get_event_loop().create_task(_change_approver())

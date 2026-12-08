@@ -78,6 +78,9 @@ def _read(tok: str) -> dict:
 @app.post("/oauth2/v2.0/token")
 def token(grant_type: str = Form(...), upn: str = Form(""), scope: str = Form(""), consent: str = Form(""),
           refresh_token: str = Form("")) -> dict:
+    if grant_type == "client_credentials":           # app-only (SharePoint search): application permissions
+        p = {"upn": "app", "scp": ["Sites.Read.All", "Files.Read.All"], "app": True}
+        return {"token_type": "Bearer", "expires_in": 3600, "access_token": _tok({**p, "kind": "access"})}
     if grant_type == "refresh_token":
         p = _read(refresh_token)
     elif grant_type == "urn:emulator":
@@ -320,3 +323,61 @@ def lab_reset() -> dict:
 @app.get("/healthz")
 def healthz() -> dict:
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ SharePoint (site "IT Operations") via Microsoft Search
+SP_SITE = {"id": "northwind.sharepoint.com,5e1c0f6b-1d0b-4a8e-9a43-1f6c1e0d2b71,0f9c2b0e-7a1d-4c55-b3c9-8d0d3c1f2a64",
+           "name": "ITOperations", "displayName": "IT Operations", "webUrl": "https://northwind.sharepoint.com/sites/ITOperations"}
+SP_DRIVE = "b!aXRvcHMtZG9jcw"
+
+
+def _sp_docs() -> list[dict]:
+    from mi.mocks import corpus
+    return corpus.SHAREPOINT
+
+
+@app.get("/v1.0/sites/{site}")
+def sp_site(site: str, authorization: str = Header("")) -> dict:
+    _who(authorization, "Sites.Read.All")
+    return SP_SITE
+
+
+@app.post("/v1.0/search/query")
+def sp_search(body: dict = Body(...), authorization: str = Header("")) -> dict:
+    """Microsoft Search over the IT Operations document library (driveItem / listItem)."""
+    p = _who(authorization)
+    if not ({"Sites.Read.All", "Files.Read.All"} & set(p.get("scp", []))):
+        raise HTTPException(403, detail={"error": {"code": "Forbidden", "message": "Requires Sites.Read.All or Files.Read.All"}})
+    from mi.mocks import corpus
+    out = []
+    for req in body.get("requests") or []:
+        if p.get("app") and not req.get("region"):
+            raise HTTPException(400, detail={"error": {"code": "BadRequest", "message":
+                                "Region is required when request with application permission."}})
+        q = corpus.tokens(((req.get("query") or {}).get("queryString") or "").replace("*", ""))
+        hits = []
+        for d in _sp_docs():
+            toks = corpus.tokens(f"{d['title']} {d['title']} {d['text']}")
+            score = sum(toks.count(t) for t in set(q))
+            if score:
+                import re as _re
+                sent = max(_re.split(r"(?<=[.!?])\s+", d["text"]), key=lambda s: len(set(q) & set(corpus.tokens(s))))
+                hits.append((score, {"hitId": d["id"], "summary": sent[:280], "resource": {
+                    "@odata.type": "#microsoft.graph.driveItem", "id": d["id"], "name": d["title"],
+                    "webUrl": f"{SP_SITE['webUrl']}/Shared%20Documents/{urllib.parse.quote(d['title'])}",
+                    "lastModifiedDateTime": d["updated"] + "T08:00:00Z",
+                    "parentReference": {"siteId": SP_SITE["id"], "driveId": SP_DRIVE}}}))
+        hits.sort(key=lambda x: -x[0])
+        size = int(req.get("size") or 10)
+        out.append({"searchTerms": q, "hitsContainers": [{"hits": [dict(h, rank=i + 1) for i, (_, h) in enumerate(hits[:size])],
+                                                          "total": len(hits), "moreResultsAvailable": len(hits) > size}]})
+    return {"value": out}
+
+
+@app.get("/v1.0/drives/{drive}/items/{item}/content")
+def sp_content(drive: str, item: str, authorization: str = Header("")):
+    _who(authorization)
+    d = next((x for x in _sp_docs() if x["id"] == item), None)
+    if not d:
+        raise HTTPException(404, "itemNotFound")
+    return PlainTextResponse(d["text"])

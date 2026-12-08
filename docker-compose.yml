@@ -27,7 +27,9 @@ x-core: &core
     ENTRA_AUTHORITY: ${ENTRA_AUTHORITY:-}
     LAB_SAP_URL: http://lab-sap:8300
     LAB_SFDC_URL: http://lab-sfdc:8400
-    AWX_URL: ${AWX_URL:-http://mock-awx:8900}           # built-in AWX emulator unless you set yours (or Admin → AWX)
+    AWX_URL: ${AWX_URL:-http://mock-awx:8900}
+    RAG_URL: ${RAG_URL:-http://mock-rag:8960}           # RAG agent emulator unless you set yours (or Admin → Knowledge sources)
+    CONFLUENCE_URL: ${CONFLUENCE_URL:-http://mock-confluence:8970}           # built-in AWX emulator unless you set yours (or Admin → AWX)
     LAB_KEYS_DIR: /lab-keys
     MI_API_URL: http://api:8000
     AGENT_ERP_URL: http://agent-erp:8501
@@ -123,6 +125,18 @@ services:
       AWX_EMU_STATE: /app/state/awx-emulator.json
       LAB_LINUX_REAL: ${LAB_LINUX_REAL:-0}              # 1 with the 'lab' profile: lab-linux-1/2 are real SSH hosts
       LAB_SAP_URL: http://lab-sap:8300
+
+  mock-rag:                                          # RAG agent emulator (A2A skill 'retrieve' + REST /v1/retrieve)
+    image: mi-core:local
+    restart: unless-stopped
+    command: ["uvicorn", "mi.mocks.rag_app:app", "--host", "0.0.0.0", "--port", "8960"]
+    ports: ["8960:8960"]
+    environment: {CONFLUENCE_EMU_PUBLIC_URL: "http://localhost:8970"}
+  mock-confluence:                                   # Confluence Cloud REST emulator (space ITOPS)
+    image: mi-core:local
+    restart: unless-stopped
+    command: ["uvicorn", "mi.mocks.confluence_app:app", "--host", "0.0.0.0", "--port", "8970"]
+    ports: ["8970:8970"]
 
   # ---------------------------------------------------------------- lab (same host)
   lab-linux-1:                                       # real Linux hosts for remediation demos: LAB_LINUX_REAL=1 docker compose --profile lab up -d

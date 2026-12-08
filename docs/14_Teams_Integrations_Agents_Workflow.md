@@ -231,6 +231,11 @@ working, the platform stops the workflow, withdraws pending approvals, records a
 MI directly; the RCA follows as usual. (Running workflows keep their old behaviour through a Temporal patch,
 `verify-fail-manual-v1`.)
 
+### 4.2a Questions to @mi in the war room
+A war-room message to `@mi` that is a question (ends with `?`, or starts with how/what/where/why/which/kb/find/search)
+and is not about the MI's own status is answered by the Scribe agent from knowledge (RAG agent, Confluence,
+SharePoint — docs/16 §8), with numbered sources. Off with `kn_in_qa`.
+
 ### 4.3a MI ownership: handover, request, take-over
 | How | Who | What happens |
 |---|---|---|

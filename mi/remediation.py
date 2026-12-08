@@ -519,7 +519,7 @@ def plan(number: str, step: dict) -> dict:
     if p["ok"] and _set("rem_check_mode", True) and a.get("check_mode"):
         try:
             res = _run_job(number, step, None, "check", p["template_id"], p["targets"], p["extra_vars"],
-                           _credential_id(a.get("credential", "")), "check")
+                           _credential_id(a.get("credential", "")), "check", template_name=p["template"])
             p["dry_run"] = res
             if res["status"] != "successful":
                 p["ok"] = False
@@ -530,6 +530,8 @@ def plan(number: str, step: dict) -> dict:
             p["reason"] = f"dry run could not start: {exc}"[:300]
     elif p["ok"]:
         p["dry_run"] = {"skipped": "check mode is off for this action" if _set("rem_check_mode", True) else "check mode is off"}
+    if p["ok"]:
+        p["change"] = change_for(number, step, p)
     events.emit(number, AGENT, "awx_plan",
                 (f"AWX plan for {step.get('id')} {step.get('name', '')}: '{p['template']}' on {', '.join(p['targets'])}"
                  + (f"; dry run {p['dry_run'].get('status')}" if p.get("dry_run", {}).get("status") else "")
@@ -598,6 +600,123 @@ def _run_job(number: str | None, step: dict, approval_id: str | None, phase: str
         raise
 
 
+# ------------------------------------------------------------------ ServiceNow: work notes, change control
+def _sn_inc(number: str) -> tuple:
+    from mi.clients.servicenow import ServiceNow
+    row = db.q1("SELECT sys_id FROM mi_incident WHERE number=%s", (number,)) or {}
+    return ServiceNow(), row.get("sys_id")
+
+
+def _job_line(res: dict, phase: str, template: str, hosts_: list[str]) -> str:
+    return (f"AWX job {res.get('job_id')} · {template} · {phase} on {', '.join(hosts_)}: {res.get('status')}"
+            + (f" ({res['elapsed']}s)" if res.get("elapsed") else "") + (f" · {res['url']}" if res.get("url") else ""))
+
+
+def _note(number: str, text: str, change: dict | None = None) -> None:
+    """AWX job results as work notes on the incident (and on the change, if there is one)."""
+    try:
+        sn, sid = _sn_inc(number)
+        if sid:
+            sn.work_note("incident", sid, text)
+        if change and change.get("sys_id"):
+            sn.work_note("change_request", change["sys_id"], f"{number}: {text}")
+    except Exception as exc:
+        log.info("work note failed: %s", exc)
+
+
+def change_for(number: str, step: dict, plan_: dict) -> dict | None:
+    """With policy every_awx_step: raise the change for this AWX step (before approval, so the approver sees it)."""
+    if _set("rem_change_policy", "tier3_emergency") != "every_awx_step":
+        return None
+    kind = _set("rem_change_type", "normal")
+    from mi.clients.servicenow import ServiceNow
+    inc = db.q1("SELECT ci, title FROM mi_incident WHERE number=%s", (number,)) or {}
+    ci = next((h["ci"] for h in plan_.get("hosts", []) if h["host"] in plan_.get("targets", []) and h.get("ci")), "") or inc.get("ci") or ""
+    data = {"short_description": f"[{number}] {step.get('name', step.get('action'))}"[:160],
+            "description": (f"Raised by the MI platform for major incident {number}: {step.get('name')} — AWX job template "
+                            f"'{plan_.get('template')}' on {', '.join(plan_.get('targets', []))}. Dry run: "
+                            f"{(plan_.get('dry_run') or {}).get('status', 'n/a')}. Runbook action {step.get('action')}."),
+            "cmdb_ci": ci, "justification": f"Major incident remediation ({number})", "category": "Software",
+            "implementation_plan": f"AWX: canary then batches, verified by '{action(step['action']).get('verify_template') or 'n/a'}'.",
+            "backout_plan": f"AWX rollback template: {action(step['action']).get('rollback_template') or 'none'}",
+            "u_external_id": f"mi-{number}-{step.get('id')}"}
+    try:
+        tpl = _set("rem_std_change_template", "") if kind == "standard" else ""
+        if kind == "standard" and not tpl:
+            raise ValueError("standard changes need a template (Guard rails → Standard change template)")
+        chg = ServiceNow().change(kind, data, tpl)
+    except Exception as exc:
+        events.emit(number, AGENT, "change_failed", f"Could not raise the {kind} change for {step.get('id')}: {exc}"[:300])
+        return {"error": str(exc)[:300], "type": kind}
+    out = {"number": chg.get("number"), "sys_id": chg.get("sys_id"), "type": kind, "state": chg.get("state"),
+           "approval": chg.get("approval")}
+    events.emit(number, "mi-commander", "change_created", f"{kind.capitalize()} change {out['number']} raised in ServiceNow for "
+                f"{step.get('id')} {step.get('name')}", evidence=[f"chg:{out['number']}"])
+    return out
+
+
+def _change_of(step: dict, approval_id: str | None) -> dict | None:
+    c = (step.get("awx") or {}).get("change")
+    if c and c.get("number"):
+        return c
+    num = (db.q1("SELECT change_number FROM mi_approval WHERE id=%s", (approval_id,)) or {}).get("change_number") if approval_id else None
+    if not num:
+        return None
+    try:
+        from mi.clients.servicenow import ServiceNow
+        r = ServiceNow().query("change_request", f"number={num}", limit=1)
+        return {"number": num, "sys_id": r[0]["sys_id"], "type": r[0].get("type", "emergency")} if r else {"number": num}
+    except Exception:
+        return {"number": num}
+
+
+def _approved_in_sn(rec: dict) -> bool | None:
+    """True approved · False rejected/cancelled · None still waiting."""
+    st, ap = str(rec.get("state", "")), str(rec.get("approval", "")).lower()
+    if ap == "rejected" or st in ("4", "Canceled", "Cancelled"):
+        return False
+    if ap == "approved" or st in ("-2", "-1", "0", "3", "Scheduled", "Implement", "Review", "Closed"):
+        return True
+    return None
+
+
+def _wait_change(number: str, change: dict, heartbeat: Callable | None) -> None:
+    from mi.clients.servicenow import ServiceNow
+    sn, end, told = ServiceNow(), time.time() + int(_set("rem_change_wait_min", 60)) * 60, False
+    while True:
+        rec = sn.get("change_request", change["sys_id"])
+        ok = _approved_in_sn(rec)
+        if ok:
+            events.emit(number, AGENT, "change_approved", f"Change {change['number']} approved in ServiceNow: running the AWX step")
+            return
+        if ok is False:
+            raise ValueError(f"change {change['number']} was rejected or cancelled in ServiceNow")
+        if not told:
+            events.emit(number, AGENT, "change_waiting", f"Waiting for change {change['number']} to be approved in ServiceNow "
+                        f"(up to {_set('rem_change_wait_min', 60)} min)")
+            told = True
+        if time.time() > end:
+            raise ValueError(f"change {change['number']} not approved in ServiceNow in time")
+        if heartbeat:
+            heartbeat(0)
+        time.sleep(10)
+
+
+def _close_change(number: str, change: dict | None, ok: bool, summary: str) -> None:
+    if not change or not change.get("sys_id"):
+        return
+    try:
+        from mi.clients.servicenow import ServiceNow
+        ServiceNow().update("change_request", change["sys_id"], {
+            "state": "3", "close_code": "successful" if ok else "unsuccessful",
+            "close_notes": f"[MI-AI] {number}: {summary}"[:3900],
+            "work_notes": f"[MI-AI] Implemented through AWX by the MI platform: {'successful' if ok else 'unsuccessful'}. {summary}"[:3900]})
+        events.emit(number, AGENT, "change_closed", f"Change {change['number']} closed in ServiceNow: {'successful' if ok else 'unsuccessful'}",
+                    evidence=[f"chg:{change['number']}"])
+    except Exception as exc:
+        events.emit(number, AGENT, "change_failed", f"Could not close change {change.get('number')}: {exc}"[:300])
+
+
 def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callable | None = None) -> dict:
     """Run an approved AWX step: canary, batches, verify each, roll back on failure."""
     p = step.get("awx") or {}
@@ -614,9 +733,13 @@ def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callabl
         events.emit(number, AGENT, "awx_drift", f"Left out since approval (no longer pass the checks): {', '.join(dropped)}")
     if not targets:
         raise ValueError("no approved host still passes the checks")
+    change = _change_of(step, approval_id)
+    if change and change.get("sys_id") and _set("rem_change_gate", "cockpit") == "servicenow":
+        _wait_change(number, change, heartbeat)
     cred = _credential_id(a["credential"])
-    xv = fresh["extra_vars"]
+    xv = {**fresh["extra_vars"], **({"mi_change": change["number"]} if change and change.get("number") else {})}
     cli = _awx()
+    lines: list[str] = []
     vt = cli.template(a["verify_template"]) if a["verify_template"] else None
     rt = cli.template(a["rollback_template"]) if a["rollback_template"] else None
     batches = _batches(targets, fresh.get("max_batch", 5))
@@ -627,6 +750,8 @@ def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callabl
         label = f"{'canary ' if phase == 'canary' else ''}batch {i}/{len(batches)} ({', '.join(b)})"
         res = _run_job(number, step, approval_id, phase, fresh["template_id"], b, xv, cred, "run", heartbeat, a["template"])
         jobs.append(res)
+        lines.append(_job_line(res, phase, a["template"], b))
+        _note(number, lines[-1], change)
         ok = res["status"] == "successful"
         bad = [f"{h} {'unreachable' if s.get('unreachable') else 'failed'}" for h, s in res["hosts"].items()
                if s.get("failed") or s.get("unreachable")]
@@ -635,6 +760,8 @@ def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callabl
         if ok and vt:
             v = _run_job(number, step, approval_id, "verify", int(vt["id"]), b, xv, cred, "run", heartbeat, a["verify_template"])
             jobs.append(v)
+            lines.append(_job_line(v, "verify", a["verify_template"], b))
+            _note(number, lines[-1], change)
             if v["status"] != "successful":
                 ok, why = False, f"verification job {v['job_id']} {v['status']}"
         events.emit(number, AGENT, "awx_batch" if ok else "awx_failed",
@@ -647,14 +774,19 @@ def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callabl
                               a["rollback_template"])
                 jobs.append(rb)
                 rolled = rb["status"]
+                lines.append(_job_line(rb, "rollback", a["rollback_template"], b))
+                _note(number, lines[-1], change)
                 events.emit(number, AGENT, "awx_rollback", f"AWX rollback '{a['rollback_template']}' on {', '.join(b)}: {rolled}",
                             evidence=[f"awx:job:{rb['job_id']}"])
             if _set("rem_stop_on_failure", True):
-                return {"ok": False, "hosts_done": done, "failed_batch": b, "reason": why, "rollback": rolled,
+                _close_change(number, change, False, f"stopped at {label}: {why}. " + " | ".join(lines))
+                return {"ok": False, "hosts_done": done, "failed_batch": b, "reason": why, "rollback": rolled, "change": (change or {}).get("number"),
                         "jobs": [{k: j[k] for k in ("job_id", "status")} for j in jobs]}
         else:
             done += b
-    return {"ok": True, "hosts_done": done, "jobs": [{k: j[k] for k in ("job_id", "status")} for j in jobs]}
+    _close_change(number, change, True, f"done on {', '.join(done)}. " + " | ".join(lines))
+    return {"ok": True, "hosts_done": done, "change": (change or {}).get("number"),
+            "jobs": [{k: j[k] for k in ("job_id", "status")} for j in jobs]}
 
 
 PING = "Connection test (SSH/WinRM + sudo)"
@@ -858,6 +990,20 @@ def trace(name: str, by: str) -> dict:
     bad = next((s_ for s_ in steps if s_["ok"] is False), None)
     runtime.audit(by, "remediation", f"host {name}", "connection trace: " + (f"failed at '{bad['name']}'" if bad else "all steps passed"))
     return {"host": name, "mode": m, "steps": steps}
+
+
+def jobs_summary(number: str) -> list[dict]:
+    """The MI's AWX jobs for the RCA and the MI page: phase, template, hosts, status, timing, link."""
+    out = []
+    for r in db.q("SELECT * FROM mi_rem_run WHERE incident=%s ORDER BY id", (number,)):
+        s = r["summary"] or {}
+        out.append({"phase": r["phase"], "step": r["step_id"], "action": r["action"], "template": r["template"],
+                    "job_id": r["job_id"], "job_type": r["job_type"], "hosts": r["hosts"], "status": r["status"],
+                    "started": r["started_at"].isoformat() if r["started_at"] else None,
+                    "ended": r["ended_at"].isoformat() if r["ended_at"] else None, "elapsed": s.get("elapsed"),
+                    "url": s.get("url"), "per_host": s.get("hosts") or {}, "explanation": s.get("explanation") or s.get("error") or "",
+                    "log": (s.get("log") or [])[-60:]})
+    return out
 
 
 def runs(number: str) -> list[dict]:

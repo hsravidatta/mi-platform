@@ -471,6 +471,29 @@ Environment equivalents: `AWX_MODE`, `AWX_URL`, `AWX_API_PREFIX`, `AWX_TOKEN`, `
 `VAULT_KV_MOUNT`, `VAULT_PREFIX`, `AZURE_KV_*`, `REM_*`. Lab hosts: `LAB_LINUX_REAL=1` with the compose profile `lab`.
 Details: docs/16.
 
+### Change control (Admin → Remediation → Guard rails)
+`rem_change_policy`: `tier3_emergency` (default: one emergency change for Tier-3 approvals) · `every_awx_step` (a
+change per AWX step, raised when the plan is made) · `none`. `rem_change_type`: standard / **normal** / emergency;
+`rem_std_change_template` (sys_id of the standard change template, needed for standard). `rem_change_gate`:
+**cockpit** (the Cockpit approval is enough) or `servicenow` (the job also waits for the change to be approved in
+ServiceNow, up to `rem_change_wait_min`, default 60).
+
+## 12b. Knowledge sources (Admin → Connections → Knowledge sources)
+| Setting | Meaning |
+|---|---|
+| `rag_mode` · `rag_url` · `rag_protocol` (a2a/rest) · `rag_api_key` · `rag_top_k` | your RAG agent |
+| `confluence_mode` · `confluence_url` · `confluence_email` · `confluence_token` · `confluence_spaces` | Confluence Cloud |
+| `sharepoint_mode` · `sharepoint_site` · `sharepoint_region` | SharePoint via Graph; uses the Entra app of Integrations |
+| `kn_in_context` · `kn_in_qa` · `kn_in_rca` | where knowledge is used: context pack, `@mi` questions, RCA |
+Each mode is `emulator`, `live` or `off`. *Test* per source and a search box show what the agents would get.
+Env: `RAG_URL`, `CONFLUENCE_URL`.
+
+## 12c. Runbooks in Git (Admin → Connections → Runbooks in Git)
+`rbgit_mode` (off · **emulator** · live), `rbgit_url`, `rbgit_branch` (main), `rbgit_path` (runbooks),
+`rbgit_username`, `rbgit_token` or `rbgit_token_vault`, `rbgit_ssh_vault`, `rbgit_push` (direct · branch),
+`rbgit_author_name/email` (fallback author), `rbgit_webhook_secret`. With Git on, `knowledge/runbooks` in the platform
+repository is not read; the working copy lives in the state folder (`/app/state/runbooks-git`).
+
 ## 13. Database & cache (managed Postgres / Redis)
 
 **Admin → Platform → Database & cache** shows the current PostgreSQL and Redis/Valkey connection (host, port,

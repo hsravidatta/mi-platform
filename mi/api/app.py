@@ -120,6 +120,16 @@ def _startup() -> None:
     runtime.start_refresher()
     datastore.listen_for_restart(settings.redis_url, "api")
 
+    def _rb_pull() -> None:                     # runbooks from Git: a fresh copy at start-up (then webhooks / Pull now)
+        try:
+            from mi import rbgit
+            if rbgit.mode() != "off":
+                rbgit.pull("start-up")
+        except Exception as exc:
+            log.warning("runbooks from Git: pull at start-up failed: %s", exc)
+    import threading
+    threading.Thread(target=_rb_pull, daemon=True).start()
+
 
 # ------------------------------------------------------------------ sign-in (local; Entra via Keycloak in M3)
 LOGIN = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -335,6 +345,8 @@ async def api_workspace(number: str, request: Request) -> dict:
     w["you"] = post_rights(u, w.get("incident"))
     from mi.agents import actions
     w["suggestions"] = await asyncio.to_thread(actions.open_for, number)
+    from mi import remediation as _rem
+    w["awx_jobs"] = await asyncio.to_thread(_rem.jobs_summary, number)
     from mi import ownership
     w["owner_requests"] = await asyncio.to_thread(ownership.open_for, number)
     return w

@@ -728,7 +728,11 @@ async function ctxPane(i) {
         ...(a.opsramp || []).map(x => `<tr><td>OpsRamp</td><td>${esc(x.subject)}</td><td class="mono small">${esc(x.resource || "")}</td><td>${esc(x.state || "")}</td></tr>`)]), "No alerts on the impacted scope.")}
     ${sec("Splunk errors on the impacted hosts", (c.logs || []).length ? `<pre class="small" style="white-space:pre-wrap;margin:0">${(c.logs || []).map(l => esc(l.raw || "")).join("\n")}</pre>` : "", "No error lines in the last hour.")}
     ${sec("Similar past major incidents and knowledge", [...((c.similar || {}).incidents || []).map(x => `<div class="small"><b class="mono">${esc(x.number)}</b> ${esc(x.short_description || "")}${x.close_notes ? ` · <span class="muted">${esc(x.close_notes)}</span>` : ""}</div>`),
-      ...(c.kb || []).map(k => `<div class="small">📘 ${esc(k.title || k.id || "")}</div>`)].join(""), "Nothing similar found.")}`;
+      ...(c.kb || []).map(k => `<div class="small">📘 ${esc(k.title || k.id || "")}</div>`)].join(""), "Nothing similar found.")}
+    ${c.knowledge ? sec("Knowledge from the RAG agent, Confluence and SharePoint", [
+      c.knowledge.answer ? `<div class="small" style="margin-bottom:6px"><b>Answer:</b> ${esc(c.knowledge.answer)}</div>` : "",
+      ...(c.knowledge.results || []).map(h => `<div class="small">${{rag: "🔎", confluence: "📄", sharepoint: "📁"}[h.source] || "📘"} <a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a> <span class="pill">${esc(h.source === "rag" ? "RAG · " + (h.origin || "") : h.source)}</span><br><span class="muted">${esc((h.excerpt || "").slice(0, 220))}</span></div>`),
+      Object.entries(c.knowledge.sources || {}).filter(([, v]) => !v.ok).map(([k, v]) => `<div class="small" style="color:var(--warn)">${esc(k)}: ${esc(v.error || "")}</div>`).join("")].join(""), "No knowledge found (or every source is off: Admin → Knowledge sources).") : ""}`;
   $("#ctx-refresh")?.addEventListener("click", async e => { e.target.disabled = true; e.target.textContent = "Refreshing…"; try { await post(`/api/mi/${i.number}/context/refresh`); ctxPane(i); } catch (x) { toast(esc(x.message), "err"); } });
 }
 
@@ -1138,10 +1142,10 @@ VIEWS.mi = async () => {
   const pending = w.approvals.filter(a => a.status === "pending");
   const tabs = [["Incident", [["overview", "Overview"], ["context", "Context"], ["warroom", "War room", i.war_room.invited ? `${i.war_room.joined}/${i.war_room.invited}` : ""], ["teams", "Teams channels"],
       ["timeline", "Timeline", w.events.length]]],
-    ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""], ["ai", "AI usage"]]],
+    ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""], ["awx", "Remediation jobs", (w.awx_jobs || []).filter(j => j.phase !== "diagnostic").length || ""], ["ai", "AI usage"]]],
     ["Communications", [["updates", "Updates", i.comms_pending ? "1 to approve" : ""], ["summary", "Summary", w.summary ? "v" + w.summary.version : ""], ["report", "RCA report", w.report ? "✓" : ""]]]];
   const loading = (id, t) => () => `<div id="${id}"><div class="muted small"><span class="spin"></span> Loading ${t}…</div></div>`;
-  const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions,
+  const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions, awx: wsAwx,
     summary: wsSummary, report: wsReport, teams: loading("teamspane", "Teams"), run: loading("runpane", "workflow run"),
     updates: loading("commspane", "updates"), context: loading("ctxpane", "context"), ai: loading("aipane", "AI usage")}[tab] || wsOverview;
   const commsDue = i.comms_pending && !i.historical;
@@ -1180,6 +1184,34 @@ VIEWS.mi = async () => {
 /* Mark resolved: a MIM manager (role 'resolve'), an admin, or the MI's owner — whatever the owner's role, since an
    MI can be handed over to anyone who may own MIs. Any declared, open MI (the stage says it was declared even if
    declared_at is missing, e.g. accepted in ServiceNow). */
+/* AWX jobs of this MI: dry runs, canary, batches, verification, rollback and diagnostics, with results and output.
+   Live: every job writes a timeline event, which refreshes the MI page. */
+function wsAwx(w) {
+  const J = w.awx_jobs || [], PH = {check: "dry run", canary: "canary", batch: "batch", verify: "verify", rollback: "rollback", diagnostic: "diagnostic", test: "test"};
+  const st = s => s === "successful" ? "ok" : ["running", "launching", "pending"].includes(s) ? "warn" : "fail";
+  const chg = (w.events || []).filter(e => /^change_/.test(e.kind));
+  if (!J.length && !chg.length) return `<div class="card"><div class="empty">No AWX jobs for this MI. Steps mapped to AWX (Admin → Remediation → Action mapping) appear here as they run: dry run, canary, batches, verification, rollback.</div></div>`;
+  const done = J.filter(j => !["running", "launching"].includes(j.status)), ok = done.filter(j => j.status === "successful").length;
+  return `<div class="card"><div class="row"><h2 style="margin:0">Remediation jobs (AWX)</h2><span class="spacer"></span>
+      <span class="small muted">${J.length} job(s) · ${ok} successful · ${done.length - ok} not · ${J.length - done.length} running</span></div>
+    ${chg.length ? `<div class="small" style="margin:8px 0">${chg.map(e => `<div>🗂 ${esc(e.summary)} <span class="dim">${esc(tm(e.ts))}</span></div>`).join("")}</div>` : ""}
+    <div class="tablewrap"><table><thead><tr><th>Started</th><th>Step</th><th>Phase</th><th>Job template</th><th>Hosts</th><th>Result</th><th>Time</th><th>AWX job</th></tr></thead><tbody>
+    ${J.map((j, k) => `<tr><td class="small">${esc(tm(j.started))}</td><td class="mono small">${esc(j.step || "")}</td><td><span class="pill">${esc(PH[j.phase] || j.phase)}</span></td>
+      <td class="small">${esc(j.template || "")}</td><td class="mono small">${esc((j.hosts || []).join(", "))}</td>
+      <td>${stPill(st(j.status))} <span class="small">${esc(j.status)}</span>${Object.entries(j.per_host || {}).filter(([h, s]) => s.failed || s.unreachable).map(([h, s]) => `<div class="small" style="color:var(--crit)">${esc(h)}: ${s.unreachable ? "unreachable" : "failed"}</div>`).join("")}${j.explanation ? `<div class="small dim">${esc(j.explanation)}</div>` : ""}</td>
+      <td class="small">${j.elapsed != null ? esc(j.elapsed) + " s" : ""}</td>
+      <td class="small">${j.url ? `<a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.job_id)}</a>` : esc(j.job_id || "")}${(j.log || []).length ? ` <a href="#" data-awxlog="${k}">output</a>` : ""}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="small muted">The same list is in the RCA report, in the incident's work notes in ${alias("ServiceNow")}, and on the change request when there is one.</p></div>`;
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-awxlog]"); if (!a) return; e.preventDefault();
+  const j = (CACHE.ws?.awx_jobs || [])[+a.dataset.awxlog]; if (!j) return;
+  const d = $("#drawer");
+  d.innerHTML = `<div class="row"><h2 style="margin:0">AWX job ${esc(j.job_id)} · ${esc(j.template)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
+    <p class="small muted">${esc(j.phase)} on ${esc((j.hosts || []).join(", "))} · ${esc(j.status)}${j.elapsed != null ? " · " + esc(j.elapsed) + " s" : ""}</p><pre class="mono small" style="white-space:pre-wrap">${esc((j.log || []).join("\n"))}</pre>`;
+  d.classList.add("open");
+});
 function canResolve(i) {
   const declared = i.declared_at || ["DECLARED", "INVESTIGATING", "MITIGATING", "MONITORING"].includes(i.stage);
   return i.mode === "mi" && !i.historical && declared && !["RESOLVED", "REJECTED"].includes(i.stage)
@@ -2105,17 +2137,38 @@ async function remActionsPage() {
     </tbody></table></div></div>`;
 }
 
+async function gitExtra() {
+  const st = await api("/api/admin/rbgit");
+  const rbs = await api("/api/admin/runbooks"), drafts = rbs.filter(r => r.source === "cockpit");
+  return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Repository</h2><span class="pill">${esc(st.mode)}</span><span class="spacer"></span>
+      ${st.mode !== "off" ? `<button class="primary" data-rem="git-pull">Pull now</button>` : ""}</div>
+    <p class="small muted">${st.mode === "off" ? "Off: the agents use <span class=mono>knowledge/runbooks</span> from the platform's own repository." :
+      `<span class="mono">${esc(st.url)}</span> · branch <b>${esc(st.branch)}</b> · folder <span class="mono">${esc(st.path)}/</span> · upload: ${esc(st.push)}`}</p>
+    ${st.sha ? `<div class="small">Last pull <b class="mono">${esc(st.sha.slice(0, 8))}</b> — ${esc(st.last_commit || "")} · ${esc(tm(st.last_pull))} by ${esc(st.last_pull_by || "")}</div>` : ""}
+    <div class="out" id="rem-out"></div>
+    ${st.files?.length ? `<div class="small" style="margin-top:8px">Runbooks in the repository: ${st.files.map(f => `<span class="mono pill">${esc(f)}</span>`).join(" ")}</div>` : ""}
+    ${drafts.length && st.mode !== "off" ? `<h3 style="margin-top:14px">Cockpit drafts not in the repository</h3>${drafts.map(r => `<div class="row small" style="margin:4px 0"><b class="mono">${esc(r.id)}</b> ${esc(r.title || "")}<span class="spacer"></span>
+        <button class="small" data-rem="git-push" data-k="${esc(r.id)}" data-how="direct">Commit to ${esc(st.branch)}</button><button class="ghost small" data-rem="git-push" data-k="${esc(r.id)}" data-how="branch">Push for review</button></div>`).join("")}` : ""}
+    <p class="small muted" style="margin-top:10px">Event-driven: add a push webhook in GitHub/GitLab to <span class="mono">${esc(location.origin)}/api/hooks/git</span> with the secret above; every push to <b>${esc(st.branch)}</b> is pulled at once.</p></div>`;
+}
+function knExtra() {
+  return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Test and try</h2><span class="spacer"></span>
+      <button data-rem="kn-test" data-k="rag">Test RAG agent</button><button data-rem="kn-test" data-k="confluence">Test Confluence</button><button data-rem="kn-test" data-k="sharepoint">Test SharePoint</button></div>
+    <div class="out" id="rem-out"></div>
+    <div class="row" style="margin-top:12px"><input id="kn-q" placeholder="Ask like an agent would, e.g. how do we restart nginx during an incident?" style="flex:1" autocomplete="off"><button class="primary" data-rem="kn-search">Search</button></div>
+    <div id="kn-res" style="margin-top:10px"></div></div>`;
+}
 async function rbPage() {
-  const [list] = await Promise.all([api("/api/admin/runbooks"), remLoad()]);
-  REM.rbs = list;
+  const [list, git] = await Promise.all([api("/api/admin/runbooks"), api("/api/admin/rbgit").catch(() => ({mode: "off"})), remLoad()]);
+  REM.rbs = list; REM.git = git;
   return `<div class="card"><div class="row"><h2 style="margin:0">Runbooks</h2><span class="spacer"></span><button class="primary" data-rem="rb-new">New service runbook…</button></div>
     <p class="small muted">What the Runbook agent can match and run. <b>New service runbook</b> turns “service X on hosts Y” into a complete runbook: the symptoms a ticket will contain, a read-only check through AWX (is X running?), the restart through AWX (approval first) and its verification. It is live at once — no restart, no file to edit. Runbooks from the repository (<span class="mono">knowledge/runbooks</span>) are listed too, read-only.</p>
     <div class="tablewrap"><table><thead><tr><th>Runbook</th><th>Matches tickets that say</th><th>Checks</th><th>Fix</th><th></th></tr></thead><tbody>
-    ${list.map(r => `<tr><td><b class="mono">${esc(r.id)}</b> ${r.source === "cockpit" ? `<span class="pill">Cockpit</span>` : `<span class="pill dim">file</span>`}<div class="small">${esc(r.title || "")}</div>${r.cis.length ? `<div class="small dim">CI ${esc(r.cis.join(", "))}</div>` : ""}</td>
+    ${list.map(r => `<tr><td><b class="mono">${esc(r.id)}</b> ${r.source === "cockpit" ? `<span class="pill">Cockpit draft</span>` : r.source === "git" ? `<span class="pill">Git</span>` : `<span class="pill dim">file</span>`}<div class="small">${esc(r.title || "")}</div>${r.cis.length ? `<div class="small dim">CI ${esc(r.cis.join(", "))}</div>` : ""}</td>
       <td class="small">${r.symptoms.slice(0, 3).map(s => `“${esc(s)}”`).join("<br>")}${r.symptoms.length > 3 ? `<br><span class="dim">+${r.symptoms.length - 3} more</span>` : ""}</td>
       <td class="small mono">${esc(r.diagnostics.join(", "))}${r.min_positive ? `<div class="dim">${r.min_positive} positive needed</div>` : ""}</td>
       <td class="small">${r.remediation.map(x => `<span class="mono">${esc(x.action)}</span> · Tier ${x.tier}${x.params && x.params.service ? ` · ${esc(x.params.service)}` : ""}`).join("<br>")}</td>
-      <td class="nowrap"><button class="ghost small" data-rem="rb-view" data-k="${esc(r.id)}">${r.source === "cockpit" ? "View / edit" : "View"}</button><button class="small" data-rem="rb-test" data-k="${esc(r.id)}">Raise test incident…</button>${r.source === "cockpit" ? `<button class="ghost small" data-rem="rb-del" data-k="${esc(r.id)}">Delete</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No runbooks.</td></tr>`}
+      <td class="nowrap"><button class="ghost small" data-rem="rb-view" data-k="${esc(r.id)}">${r.source === "cockpit" ? "View / edit" : "View"}</button>${r.source === "cockpit" && REM.git?.mode && REM.git.mode !== "off" ? `<button class="small" data-rem="git-push" data-k="${esc(r.id)}" data-how="${esc(REM.git.push)}">${REM.git.push === "direct" ? "Commit to Git" : "Push for review"}</button>` : ""}<button class="small" data-rem="rb-test" data-k="${esc(r.id)}">Raise test incident…</button>${r.source === "cockpit" ? `<button class="ghost small" data-rem="rb-del" data-k="${esc(r.id)}">Delete</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">No runbooks.</td></tr>`}
     </tbody></table></div></div>`;
 }
 async function rbView(id) {
@@ -2254,6 +2307,27 @@ async function remClick(e) {
         const r = await post(`/api/admin/runbooks/${encodeURIComponent(k)}/test-incident`, {priority: +pr});
         toast(`${esc(r.number)} raised in ${alias("ServiceNow")}: “${esc(r.short_description)}”. It appears under Incidents in a few seconds.`, "ok", 10000);
         break; }
+      case "git-pull": {
+        show(`<div class="small muted"><span class="spin"></span> Pulling…</div>`);
+        const r = await post("/api/admin/rbgit/pull");
+        toast(`Pulled ${esc(r.sha.slice(0, 8))}: ${esc(r.commit)}${r.changed.length ? ` · ${r.changed.length} file(s) changed` : ""}${r.drafts_merged.length ? ` · drafts now in Git: ${esc(r.drafts_merged.join(", "))}` : ""}.`, "ok", 9000);
+        render(true); break; }
+      case "git-push": {
+        const r = await post(`/api/admin/runbooks/${encodeURIComponent(k)}/push`, {how: b.dataset.how});
+        toast(r.unchanged ? "Nothing to commit: the repository already has it." : `${esc(k)} → ${esc(r.branch)} @ ${esc(r.sha.slice(0, 8))}${r.compare ? ` · <a href="${esc(r.compare)}" target="_blank" rel="noopener">open a pull request</a>` : ""}`, "ok", 12000);
+        render(true); break; }
+      case "kn-test": {
+        show(`<div class="small muted"><span class="spin"></span> Testing ${esc(k)}…</div>`);
+        const r = await post(`/api/admin/knowledge/test/${k}`);
+        show(`<div class="row" style="margin-top:8px">${stPill(r.ok ? "ok" : "fail")}<span class="small">${esc(r.message)}${r.sample?.length ? ` · e.g. ${esc(r.sample.join(" · "))}` : ""}</span></div>`); break; }
+      case "kn-search": {
+        const q = $("#kn-q").value.trim(), o = $("#kn-res"); if (!q) break;
+        o.innerHTML = `<div class="small muted"><span class="spin"></span> Asking every source that is on…</div>`;
+        const r = await post("/api/admin/knowledge/search", {q});
+        o.innerHTML = `${r.answer ? `<div class="box small"><b>RAG agent's answer:</b> ${esc(r.answer)}</div>` : ""}
+          <div class="small dim" style="margin:6px 0">${Object.entries(r.sources).map(([s, v]) => `${esc(s)}: ${v.ok ? `${v.count} in ${v.ms} ms` : `<span style="color:var(--crit)">${esc(v.error)}</span>`}`).join(" · ") || "every source is off"}</div>
+          ${r.results.map(h => `<div class="small" style="margin:8px 0">${{rag: "🔎", confluence: "📄", sharepoint: "📁"}[h.source] || "📘"} <a href="${esc(h.url)}" target="_blank" rel="noopener"><b>${esc(h.title)}</b></a> <span class="pill">${esc(h.source === "rag" ? "RAG · " + (h.origin || "") : h.source)}</span><br><span class="muted">${esc((h.excerpt || "").slice(0, 300))}</span></div>`).join("") || `<div class="empty small">Nothing found.</div>`}`;
+        break; }
       case "host-trace": {
         const hh = d.hosts.find(x => x.name === k);
         if (hh?.env === "real" && !await confirmDlg(`Trace ${k}?`, "This is a Real host. The trace only logs in and runs read-only checks (id, python3 -V, sudo -n true, ansible ping). Nothing is changed.", "Trace")) break;
@@ -2375,6 +2449,7 @@ function awxPlanHtml(p) {
       <td>${h.ok ? (dr.hosts && dr.hosts[h.host] ? (dr.hosts[h.host].failed ? `<span style="color:var(--crit)">dry run failed${dr.hosts[h.host].unreachable ? " (unreachable)" : ""}</span>` : dr.hosts[h.host].changed ? "dry run: would change" : "dry run: no change") : "") : esc(h.why.join("; "))}</td></tr>`).join("")}</tbody></table>
     ${(p.batches || []).length ? `<div class="small" style="margin-top:6px">Order: ${p.batches.map((b, i) => `${i === 0 && p.batches.length > 1 && b.length === 1 ? "canary" : "batch " + (i + 1)} <span class="mono">${esc(b.join(", "))}</span>`).join(" → ")}</div>` : ""}
     ${dr.status ? `<div class="small" style="margin-top:4px">Dry run <b>${esc(dr.status)}</b> (AWX job ${dr.job_id}${dr.elapsed ? `, ${dr.elapsed}s` : ""})${(dr.log || []).length ? `<details><summary>output</summary><pre class="mono small" style="white-space:pre-wrap">${esc(dr.log.join("\n"))}</pre></details>` : ""}</div>` : dr.skipped ? `<div class="small dim">Dry run skipped: ${esc(dr.skipped)}</div>` : ""}
+    ${p.change ? (p.change.number ? `<div class="small" style="margin-top:4px">🗂 ${esc(p.change.type)} change <b class="mono">${esc(p.change.number)}</b> raised in ${alias("ServiceNow")}${p.change.type === "standard" ? " (pre-approved)" : p.change.approval === "requested" ? " — its approval in ServiceNow may also be required before AWX runs" : ""}; it gets the job results and is closed with the outcome.</div>` : `<div class="small" style="color:var(--warn);margin-top:4px">Change not raised: ${esc(p.change.error || "")}</div>`) : ""}
     ${p.ok === false && p.reason ? `<div class="small" style="color:var(--crit);margin-top:4px">Blocked: ${esc(p.reason)}</div>` : ""}
   </div>`;
 }
@@ -2806,7 +2881,7 @@ async function intBanner() {
 
 /* ---------------------------------------------------------------- admin */
 const ADM_NAV = [
-  ["Connections", [["integrations", "Integrations", "*"]]],
+  ["Connections", [["integrations", "Integrations", "*"], ["knowledge", "Knowledge sources"], ["rbgit", "Runbooks in Git"]]],
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
@@ -2827,6 +2902,8 @@ const GROUPS = {
   agentbehaviour: ["Agent behaviour", [], "How autonomous the agents are. The <b>War-room Action agent</b> reads every war-room message (MI Cockpit and Teams) and proposes the next step to the MI owner — resolve, move to Monitoring, a remediation action, an update, bringing in a team. Proposals appear on the MI and in the full-screen chat; <b>nothing happens until the owner confirms</b>, except moving to Monitoring when you allow it below."],
   telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
   demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
+  rbgit: ["Runbooks in Git", [], "For <b>lab / dev / test</b>: the agents read runbooks from a <b>separate Git repository</b> (one .md file per runbook) instead of <span class=mono>knowledge/runbooks</span> in the platform's repository. <b>Pull now</b>, a pull at start-up and a push webhook keep it current; runbooks drafted in the Cockpit (Admin → Remediation → Runbooks) are committed to the branch or pushed to a review branch. <b>emulator</b> = a local repository seeded with the sample runbooks (real git, no server). In production the job templates and playbooks live in your AWX; this decides which one to propose, when and on which hosts."],
+  knowledge: ["Knowledge sources", [], "Where the agents look things up. The platform indexes nothing itself: it asks your <b>RAG agent</b> (A2A skill <i>retrieve</i>, or REST) — which ingests Confluence, SharePoint and the rest — and can also search <b>Confluence</b> and <b>SharePoint</b> directly. Every answer keeps its source and link. Used by the Context agent (knowledge on each MI), <b>@mi</b> in the war room (questions like “how do we restart nginx during an incident?”) and the RCA (knowledge consulted). <b>emulator</b> = built-in demo sources over sample Northwind documents."],
   awx: ["AWX / Ansible Automation Platform", [], "Remediation steps that touch servers run as <b>AWX job templates</b> on your controller: the platform launches a template with <b>limit</b> (only the hosts that passed its checks), <b>extra variables</b>, <b>job type</b> (check mode for the dry run) and a <b>machine credential</b>, and follows the job to the end. Linux over SSH, Windows over WinRM — AWX reaches the hosts directly. Mode <b>emulator</b> is a built-in AWX with lab hosts (SAP app server, two Linux hosts, a Windows host); real lab containers can join it (docs/16). The token's user needs <i>Execute</i> on the mapped templates and <i>Read</i> on the inventory."],
   vault: ["Vault", [], "Where SSH keys, WinRM passwords and the AWX token live. <b>local</b> keeps them encrypted in the platform's database (demo, small installs); <b>hashicorp</b> reads HashiCorp Vault or OpenBao (KV v2, token or AppRole); <b>azure</b> reads Azure Key Vault (app registration). Values are <b>write-only</b> here: you can set or replace a secret, never read it back. A <b>machine credential</b> is either <i>pushed</i> from a vault secret into AWX (AWX stores it encrypted), or <i>kept in AWX</i>, when AWX looks up your vault itself through its credential plugins — then no key ever passes through the platform."],
   remediation: ["Remediation guard rails", [], "How the platform runs an approved AWX step. Before approval: the <b>four checks</b> on every host (CMDB impact of the MI, target group, AWX inventory, mapped template) and a <b>dry run</b> in check mode, shown to the approver. After approval: a <b>canary</b> host first, verified, then <b>batches</b>, each verified; on a failure the <b>rollback</b> template runs on that batch and the step stops. Hosts marked <b>Real</b> are never touched unless the master switch below <i>and</i> the target group allow it."],
@@ -2924,14 +3001,14 @@ VIEWS.admin = async () => {
     body = await remActionsPage();
   } else if (tab === "runbooks") {
     body = await rbPage();
-  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard", "ownership"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation", ownership: "ownership"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard", "ownership", "knowledge", "rbgit"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation", ownership: "ownership", knowledge: "knowledge", rbgit: "rbgit"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
-      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}`;
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;

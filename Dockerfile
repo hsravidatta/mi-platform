@@ -2,6 +2,8 @@
 FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+# git: runbooks from a separate repository (Admin → Connections → Runbooks in Git)
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml ./
 COPY mi ./mi
 RUN pip install .

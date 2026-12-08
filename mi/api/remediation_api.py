@@ -199,6 +199,72 @@ async def action_preview(key: str, request: Request, body: dict = Body(default={
     return await _t(remediation.evaluate, number, {"id": "preview", "action": key, "params": body.get("params") or {}})
 
 
+# ------------------------------------------------------------------ knowledge sources
+@router.post("/api/admin/knowledge/test/{src}")
+async def kn_test(src: str, request: Request) -> dict:
+    admin(request)
+    from mi import knowledge_sources
+    if src not in knowledge_sources.SOURCES:
+        raise HTTPException(404, "rag, confluence or sharepoint")
+    return await asyncio.to_thread(knowledge_sources.test, src)
+
+
+@router.post("/api/admin/knowledge/search")
+async def kn_search(request: Request, body: dict = Body(...)) -> dict:
+    admin(request)
+    from mi import knowledge_sources
+    return await asyncio.to_thread(knowledge_sources.search, str(body.get("q") or "")[:300])
+
+
+# ------------------------------------------------------------------ runbooks in Git
+@router.get("/api/admin/rbgit")
+async def rbgit_status(request: Request) -> dict:
+    admin(request)
+    from mi import rbgit
+    return await asyncio.to_thread(rbgit.status)
+
+
+@router.post("/api/admin/rbgit/pull")
+async def rbgit_pull(request: Request) -> dict:
+    u = admin(request)
+    _guard(u)
+    from mi import rbgit
+    try:
+        return await asyncio.to_thread(rbgit.pull, actor(u))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/api/admin/runbooks/{rid}/push")
+async def rbgit_push(rid: str, request: Request, body: dict = Body(default={})) -> dict:
+    u = admin(request)
+    _guard(u)
+    from mi import rbgit
+    try:
+        return await asyncio.to_thread(rbgit.push, rid, actor(u), body.get("how"))
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/api/hooks/git")
+async def git_webhook(request: Request) -> dict:
+    """GitHub / GitLab push webhook: pull the runbooks at once (event-driven; no polling)."""
+    from mi import rbgit
+    raw = await request.body()
+    if not rbgit.verify_webhook({k.lower(): v for k, v in request.headers.items()}, raw):
+        raise HTTPException(401, "bad webhook signature / token")
+    try:
+        ref = (await request.json()).get("ref", "")
+    except Exception:
+        ref = ""
+    if ref and ref != f"refs/heads/{rbgit.branch()}":
+        return {"ignored": f"push to {ref}"}
+    try:
+        return {"pulled": await asyncio.to_thread(rbgit.pull, "git webhook")}
+    except Exception as exc:
+        raise HTTPException(502, str(exc)[:300]) from exc
+
+
 # ------------------------------------------------------------------ runbooks
 @router.get("/api/admin/runbooks")
 async def rb_list(request: Request) -> list[dict]:

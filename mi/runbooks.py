@@ -38,6 +38,9 @@ def get_markdown(rid: str) -> dict:
     d = knowledge.get(rid)
     if not d:
         raise ValueError(f"no runbook {rid}")
+    if d.get("source") == "git":
+        from mi import rbgit
+        return {"id": rid, "source": "git", "markdown": (rbgit.work_dir() / d["path"][4:]).read_text(encoding="utf-8"), "editable": False}
     return {"id": rid, "source": "file", "markdown": (knowledge.KNOWLEDGE_DIR / d["path"]).read_text(encoding="utf-8"),
             "editable": False}
 

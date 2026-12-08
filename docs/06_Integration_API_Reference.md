@@ -214,6 +214,34 @@ organizations/?name= credentials/?name=`, `POST job_templates/{id}/launch/ {limi
 Vault: HashiCorp Vault / OpenBao KV v2 (`/v1/auth/approle/login`, `/v1/<mount>/data|metadata/<prefix><name>`,
 `/v1/sys/health`) or Azure Key Vault (`/secrets/{name}?api-version=7.4`, client-credentials token). docs/16.
 
+AWX job results: `GET jobs/{id}/stdout/?format=txt` (output in the Cockpit drawer and RCA), host summaries per job.
+
+### 3.y ServiceNow Change Management (change control for AWX steps)
+`POST /api/sn_chg_rest/change/normal` · `/change/emergency` · `/change/standard/{template_sys_id}` with
+`short_description, description, cmdb_ci, assignment_group, justification, implementation_plan, backout_plan`.
+Approval is read from `GET /api/now/table/change_request/{sys_id}` (`state` -4 Assess, -3 Authorize, -2 Scheduled,
+-1 Implement, 0 Review, 3 Closed, 4 Canceled; `approval` requested/approved/rejected). Close:
+`PATCH change_request/{sys_id} {state: 3, close_code: successful|unsuccessful, close_notes}`; work notes on both the
+incident and the change. Emulator: standard changes are pre-approved; normal/emergency are approved after
+`SN_CHANGE_AUTO_APPROVE_S` (20 s) or with `POST :8100/lab/change/{number}/approve|reject`.
+
+### 3.z Knowledge sources (no RAG pipeline in the platform; it calls yours)
+- **RAG agent (A2A)**: `GET /.well-known/agent-card.json`; `POST /` JSON-RPC `message/send` with a data part
+  `{skill: "retrieve", query, top_k, sources?}` → result parts: text (answer) + data
+  `{answer, passages: [{doc_id, title, source, url, text, score}], index}`. **REST**: `POST /v1/retrieve {query, top_k}`
+  → same body. Header `X-API-Key` when set. Emulator `mi/mocks/rag_app.py` (port 8960): BM25 over the knowledge
+  folder plus the synthetic Confluence and SharePoint documents.
+- **Confluence Cloud**: `GET /wiki/rest/api/search?cql=type=page AND text ~ "<q>" AND space in ("ITOPS")&limit=n`,
+  Basic auth (e-mail + API token); page body `GET /wiki/api/v2/pages/{id}?body-format=storage`. Emulator port 8970.
+- **SharePoint (Microsoft Graph)**: app-only token (`client_credentials`, Entra app with `Sites.Read.All`), then
+  `POST /v1.0/search/query {requests: [{entityTypes: ["driveItem","listItem"], query: {queryString: "<q> path:<site>"},
+  region: "<NAM|EUR|APC|IND…>", size}]}` — region is required with application permissions. Emulator: the Graph mock.
+
+### 3.w Runbooks in Git
+Git over HTTPS (`http.extraHeader` Basic with user + token, token from the vault if set) or SSH (deploy key from the
+vault). Push webhook: `POST /api/hooks/git` — GitHub `X-Hub-Signature-256` (HMAC-SHA256 of the body with the secret)
+or GitLab `X-Gitlab-Token`; a push to the configured branch triggers a pull, other branches are ignored.
+
 ## 4. Event ingestion matrix (all API-based)
 | Source | Mode | API used | Temporal workflow | NATS subject |
 |---|---|---|---|---|

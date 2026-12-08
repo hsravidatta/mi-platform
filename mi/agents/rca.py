@@ -48,6 +48,28 @@ FISHBONE = ["Change & release", "Technology & capacity", "Process & runbooks", "
             "Monitoring & detection", "Vendors & external"]
 
 
+def _references(q: str) -> list[dict]:
+    """Knowledge consulted (RAG agent, Confluence, SharePoint), for the report's references."""
+    from mi import runtime
+    if runtime.get("kn_in_rca") is False:
+        return []
+    try:
+        out = registry.call(AGENT, "kb.ask", {"q": q, "top_k": 4})
+        return [{k: h.get(k) for k in ("title", "source", "origin", "url", "excerpt")} for h in (out.get("results") or [])[:6]]
+    except Exception:
+        return []
+
+
+def _awx_jobs(number: str) -> list[dict]:
+    """AWX jobs that ran for this MI (dry runs, canary, batches, verification, rollback, diagnostics) with results."""
+    try:
+        from mi import remediation
+        return [{k: j[k] for k in ("phase", "step", "template", "job_id", "hosts", "status", "elapsed", "url", "started", "explanation")}
+                for j in remediation.jobs_summary(number)]
+    except Exception:
+        return []
+
+
 def fishbone(inc: dict, ev: list[dict], appr: list[dict], caps: list[dict], recent_changes: list[dict], ctx: dict,
              ke: dict | None, metrics: dict, cause: str) -> dict:
     """Ishikawa (fishbone) view for the problem owner: each bone lists the facts the platform holds that may have
@@ -178,6 +200,9 @@ def build(number: str) -> dict:
         "recent_changes": recent_changes[:5],
         "context": _context_evidence(number),
         "actions_taken": [{"ts": e["ts"], "text": e["summary"]} for e in ev if e["kind"] == "action_executed"],
+        "remediation_jobs": _awx_jobs(number),
+        "references": _references(f"{inc.get('title', '')} {cause}"),
+        "changes": [{"ts": e["ts"], "text": e["summary"]} for e in ev if e["kind"] in ("change_created", "change_approved", "change_closed", "change_failed")],
         "approvals": [{"id": a["id"], "tier": a["tier"], "title": a["title"], "status": a["status"],
                        "by": a["decided_by"], "change": a["change_number"],
                        "wait_min": _mins(a["created_at"], a["decided_at"])} for a in appr],

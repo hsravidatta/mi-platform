@@ -176,6 +176,55 @@ DEFS: list[Def] = [
     Def("imp_allow_decisions", "impersonation", "Allow decisions while impersonating", "bool", None, "IMP_ALLOW_DECISIONS",
         "approve, reject, declare, resolve, post updates as the person (recorded as 'X as Y'); off = view and chat only",
         default=False),
+    # Runbooks in a separate Git repository (lab / dev / test)
+    Def("rbgit_mode", "rbgit", "Runbooks from Git", "select", None, "RBGIT_MODE",
+        "live = your repository · emulator = a local repository seeded with the sample runbooks · off = knowledge/runbooks "
+        "in the platform's own repository", ["live", "emulator", "off"], default="emulator"),
+    Def("rbgit_url", "rbgit", "Repository URL", "str", None, "RBGIT_URL",
+        "https://github.com/northwind/mi-runbooks.git or git@github.com:northwind/mi-runbooks.git"),
+    Def("rbgit_branch", "rbgit", "Branch", "str", None, "RBGIT_BRANCH", "", default="main"),
+    Def("rbgit_path", "rbgit", "Folder", "str", None, "RBGIT_PATH", "runbooks are the .md files in this folder", default="runbooks"),
+    Def("rbgit_username", "rbgit", "HTTPS user name", "str", None, "RBGIT_USERNAME",
+        "x-access-token (GitHub) · oauth2 (GitLab) · any (Azure DevOps)", default="x-access-token"),
+    Def("rbgit_token", "rbgit", "HTTPS token", "secret", None, "RBGIT_TOKEN", "read (pull) and write (push) on the repository"),
+    Def("rbgit_token_vault", "rbgit", "…or token from the vault", "str", None, "RBGIT_TOKEN_VAULT", "vault secret with a 'token' field"),
+    Def("rbgit_ssh_vault", "rbgit", "SSH key from the vault", "str", None, "RBGIT_SSH_VAULT", "for git@… URLs: vault secret with an ssh_key (deploy key)"),
+    Def("rbgit_push", "rbgit", "Upload from the Cockpit", "select", None, "RBGIT_PUSH",
+        "direct = commit to the branch · branch = a new branch per runbook, for a pull/merge request", ["direct", "branch"], default="direct"),
+    Def("rbgit_author_name", "rbgit", "Commit author (fallback)", "str", None, "RBGIT_AUTHOR_NAME",
+        "used when the signed-in admin has no name; normally the admin is the author", default="MI platform"),
+    Def("rbgit_author_email", "rbgit", "Commit author e-mail (fallback)", "str", None, "RBGIT_AUTHOR_EMAIL", "",
+        default="mi-platform@northwind.example"),
+    Def("rbgit_webhook_secret", "rbgit", "Webhook secret", "secret", None, "RBGIT_WEBHOOK_SECRET",
+        "GitHub/GitLab push webhook to <cockpit>/api/hooks/git with this secret: runbooks are pulled on every push"),
+    # Knowledge sources (RAG agent, Confluence, SharePoint)
+    Def("rag_mode", "knowledge", "RAG agent", "select", None, "RAG_MODE",
+        "live = your RAG agent · emulator = built-in demo agent over the sample documents · off", ["live", "emulator", "off"], default="emulator"),
+    Def("rag_url", "knowledge", "RAG agent URL", "url", None, "RAG_URL", "base URL of the agent (its agent card is at /.well-known/agent-card.json)",
+        default="http://localhost:8960"),
+    Def("rag_protocol", "knowledge", "Protocol", "select", None, "RAG_PROTOCOL",
+        "a2a = JSON-RPC message/send with skill 'retrieve' (like the LOB agents) · rest = POST /v1/retrieve", ["a2a", "rest"], default="a2a"),
+    Def("rag_api_key", "knowledge", "RAG agent API key", "secret", None, "RAG_API_KEY", "sent as X-API-Key"),
+    Def("rag_top_k", "knowledge", "Results per source", "int", None, "RAG_TOP_K", "", default=5),
+    Def("confluence_mode", "knowledge", "Confluence", "select", None, "CONFLUENCE_MODE", "direct search of Confluence spaces",
+        ["live", "emulator", "off"], default="emulator"),
+    Def("confluence_url", "knowledge", "Confluence URL", "url", None, "CONFLUENCE_URL", "https://<site>.atlassian.net", default="http://localhost:8970"),
+    Def("confluence_email", "knowledge", "Confluence user e-mail", "str", None, "CONFLUENCE_EMAIL", "the account the API token belongs to",
+        default="mi-platform@northwind.example"),
+    Def("confluence_token", "knowledge", "Confluence API token", "secret", None, "CONFLUENCE_TOKEN", "id.atlassian.com → Security → API tokens"),
+    Def("confluence_spaces", "knowledge", "Spaces", "str", None, "CONFLUENCE_SPACES", "comma-separated space keys; empty = all the account can read",
+        default="ITOPS"),
+    Def("sharepoint_mode", "knowledge", "SharePoint", "select", None, "SHAREPOINT_MODE",
+        "direct Microsoft Search over SharePoint (uses the Entra app in Admin → Sign-in, application permission Sites.Read.All)",
+        ["live", "emulator", "off"], default="emulator"),
+    Def("sharepoint_site", "knowledge", "SharePoint site", "url", None, "SHAREPOINT_SITE",
+        "limit to one site, e.g. https://northwind.sharepoint.com/sites/ITOperations; empty = every site the app can read"),
+    Def("sharepoint_region", "knowledge", "Search region", "str", None, "SHAREPOINT_REGION",
+        "required by Microsoft Search with application permissions: NAM, EUR, APC, IND, …", default="IND"),
+    Def("kn_in_context", "knowledge", "Context agent adds knowledge to each MI", "bool", None, "KN_IN_CONTEXT", "", default=True),
+    Def("kn_in_qa", "knowledge", "@mi answers questions from knowledge", "bool", None, "KN_IN_QA",
+        "war-room questions that aren't about the MI's own status", default=True),
+    Def("kn_in_rca", "knowledge", "RCA lists the knowledge consulted", "bool", None, "KN_IN_RCA", "", default=True),
     # MI ownership
     Def("owner_request_timeout_min", "ownership", "Owner's time to answer a request (minutes)", "int", None,
         "OWNER_REQUEST_TIMEOUT_MIN", "after this a MIM manager who asked may take over, with a reason; admins may at any time",
@@ -232,6 +281,19 @@ DEFS: list[Def] = [
     Def("rem_cmdb_check", "remediation", "CMDB impact check", "select", None, "REM_CMDB_CHECK",
         "real_only = Lab hosts may run without being in the MI's CMDB impact (dev / test machines) · all = every host "
         "must be in the impact", ["real_only", "all"], default="real_only"),
+    Def("rem_change_policy", "remediation", "Change request in ServiceNow", "select", None, "REM_CHANGE_POLICY",
+        "tier3_emergency = an emergency change for Tier 3 steps only (as before) · every_awx_step = a change for every "
+        "AWX step, of the type below · none", ["tier3_emergency", "every_awx_step", "none"], default="tier3_emergency"),
+    Def("rem_change_type", "remediation", "Change type for AWX steps", "select", None, "REM_CHANGE_TYPE",
+        "standard = pre-approved from a standard change template · normal = goes through ServiceNow approval · emergency",
+        ["standard", "normal", "emergency"], default="normal"),
+    Def("rem_std_change_template", "remediation", "Standard change template", "str", None, "REM_STD_CHANGE_TEMPLATE",
+        "sys_id (or name) of the ServiceNow standard change template, e.g. 'Restart application service'"),
+    Def("rem_change_gate", "remediation", "Who authorises the run", "select", None, "REM_CHANGE_GATE",
+        "cockpit = the Cockpit approval is enough (the change records it) · servicenow = also wait until the change is "
+        "approved in ServiceNow (scheduled / implement)", ["cockpit", "servicenow"], default="cockpit"),
+    Def("rem_change_wait_min", "remediation", "Wait for ServiceNow change approval (minutes)", "int", None,
+        "REM_CHANGE_WAIT_MIN", "then the step fails and people take over", default=60),
     Def("rem_allow_real", "remediation", "Allow hosts marked Real", "bool", None, "REM_ALLOW_REAL",
         "master switch: off = only Lab hosts are ever touched, whatever the target groups say", default=False),
     # War-room Action agent
@@ -383,7 +445,7 @@ def brand(text: str, al: dict[str, str] | None = None) -> str:
             text = re.sub(r"\bTeams\b", a, text)
     return text
 INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-observability,mock-graph," \
-                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx"
+                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,mock-rag,mock-confluence,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx"
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
 
 

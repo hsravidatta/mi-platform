@@ -35,6 +35,27 @@ def classify(text: str, incident: str | None = None) -> list[str]:
     return list(dict.fromkeys(tags))
 
 
+_ASK = ("how ", "what ", "where ", "who ", "when ", "which ", "why ", "can ", "should ", "is ", "are ", "does ", "do ")
+
+
+def _knowledge_answer(question: str) -> str | None:
+    """A question that isn't about this MI's status: ask the knowledge sources (RAG agent, Confluence, SharePoint)."""
+    from mi import runtime
+    q = (question or "").strip()
+    if runtime.get("kn_in_qa") is False or len(q) < 8 or not (q.endswith("?") or q.lower().startswith(_ASK) or q.lower().startswith(("kb ", "find ", "search "))):
+        return None
+    try:
+        from mi import knowledge_sources
+        out = knowledge_sources.search(q.removeprefix("kb ").removeprefix("find ").removeprefix("search "), 3)
+    except Exception:
+        return None
+    if not out["results"]:
+        return None
+    lead = out.get("answer") or out["results"][0]["excerpt"][:300]
+    refs = " · ".join(f"[{i + 1}] {h['title']} ({h.get('origin') or h['source']}) {h['url']}" for i, h in enumerate(out["results"][:3]))
+    return f"From knowledge: {lead}\nSources: {refs}"
+
+
 def answer(incident: str, question: str) -> str:
     """Reply to '@mi <question>' with facts from the event log (no free-form invention)."""
     q = question.lower()
@@ -55,6 +76,9 @@ def answer(incident: str, question: str) -> str:
     if any(k in q for k in ("next", "eta", "plan")) and summ:
         b = summ["body"]
         return f"Next: {'; '.join(b.get('next_steps') or [])}. ETA: {b.get('eta')}."
+    kn = _knowledge_answer(question)
+    if kn:
+        return kn
     return (f"{incident} is {inc.get('stage', 'unknown')}. "
             + (f"Hypothesis: {hyp['summary']} " if hyp else "")
             + (f"Waiting on {len(pend)} approval(s)." if pend else "")
