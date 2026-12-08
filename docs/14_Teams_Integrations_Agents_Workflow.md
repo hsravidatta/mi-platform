@@ -99,7 +99,7 @@ All under **Admin ▸ Integrations**, one tab each, with *Configuration* and *Te
 | · Problem Management | open problems / known errors; the RCA problem record | read/create `problem` |
 | · ITOM (CMDB + Event Management) | CMDB relationships; ITOM Health alerts (`em_alert`) | `cmdb_read`, `evt_mgmt_user` |
 | **OpsRamp** | the alert hub (SolarWinds, AWS CloudWatch, Azure Monitor data arrive here) | API integration (client ID/secret) |
-| **Dynatrace** | problems with their root-cause entity; host entities; Landscape overlay | API token: `problems.read`, `entities.read` |
+| **Dynatrace** | problems with their root-cause entity; host entities | API token: `problems.read`, `entities.read` |
 | **Splunk** | log searches on the impacted hosts and apps | authentication token with search rights (port 8089) |
 | **AppDynamics** | health-rule violations on applications and tiers | OAuth API client with a read-only role |
 | **Microsoft Teams** | §1 | delegated Graph permissions |

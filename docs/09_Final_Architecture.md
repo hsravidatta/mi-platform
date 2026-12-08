@@ -24,7 +24,7 @@
              agent registry, workflow definitions, API/tool/AI-usage ledgers, brand assets) · Redis (live fan-out, config)
           │
    MI API (FastAPI × API_WORKERS) ── SSE ──► MI Cockpit: dashboard · Incidents views · MI workspace (focus mode) ·
-          │   ▲                                          approvals · landscape · agents · workflow · history · Admin
+          │   ▲                                          approvals · agents · workflow · history · Admin
           │   └ Entra ID (OIDC + PKCE) / local sign-in → roles managed in Admin          nginx TLS :443
           ├──► Microsoft Graph (each MIM manager's delegated token, outbox): war-room channel + meeting from ServiceNow,
           │     exec channel, posts, reading, transcripts, profile photo     · Workflows/outgoing webhooks = fallback

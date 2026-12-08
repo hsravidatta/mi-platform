@@ -126,15 +126,6 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 .member{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px}.member .av{width:26px;height:26px;border-radius:50%;background:var(--avatar);display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
 .member.invited{opacity:.55}
 
-/* landscape */
-.fam{margin-top:16px}.fam h2{display:flex;gap:10px;align-items:center}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:8px}
-.tile{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:12.5px}
-.tile.warning{border-left-color:var(--warn)}.tile.critical{border-left-color:var(--crit);background:var(--crit-bg2)}.tile.maintenance,.tile.unknown{border-left-color:#64748b}
-.tile .sid{font-family:var(--mono);font-weight:700;font-size:13px}.tile .n{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile.mi{outline:2px solid var(--crit);outline-offset:1px}
-.bars{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);gap:2px}
-.bars span{display:block;height:100%}
 
 /* drawer + toasts + tracker */
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,96vw);background:var(--panel);border-left:1px solid var(--line2);z-index:40;padding:18px;overflow:auto;transform:translateX(100%);transition:transform .2s}
@@ -344,7 +335,6 @@ body.imping>header{top:var(--impbar,0)}
       <a href="#/" data-r="dash">Dashboard</a>
       <a href="#/mis" data-r="mis">Incidents<span class="badge zero" id="b-mis">0</span></a>
       <a href="#/approvals" data-r="approvals">Approvals<span class="badge zero" id="b-appr">0</span></a>
-      <a href="#/landscape" data-r="landscape">Landscape<span class="badge zero" id="b-land">0</span></a>
       <a href="#/agents" data-r="agents">Agents</a>
       <a href="#/workflow" data-r="workflow">Workflow</a>
       <a href="#/history" data-r="history">History</a>
@@ -544,7 +534,7 @@ function scheduleRefresh() {
 async function badges() {
   try {
     const b = await api("/api/badges");
-    setBadge("b-mis", b.active_mis); setBadge("b-appr", b.pending_approvals); setBadge("b-land", b.landscape_critical);
+    setBadge("b-mis", b.active_mis); setBadge("b-appr", b.pending_approvals);
   } catch {}
 }
 const setBadge = (id, n) => { const b = $("#" + id); b.textContent = n; b.classList.toggle("zero", !n); };
@@ -565,9 +555,11 @@ function parse() {
   if (h[0] === "mis") return {r: "mis", view: h[1] || "all"};
   return {r: h[0]};
 }
+let RENDER_SEQ = 0;
 async function render(soft = false) {
   if (soft && MENTION.pop) return;                     // don't pull the page from under an open @mention list
-  ROUTE = parse();
+  const seq = ++RENDER_SEQ;                            // only the latest render paints: a slower earlier page
+  ROUTE = parse();                                     // (still loading when you clicked on) must not overwrite it
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.dataset.r === (["mi", "chat"].includes(ROUTE.r) ? "mis" : ROUTE.r)));
   const v = $("#view");
   // what the person is doing is read at the moment the page is swapped (after the fetch), so nothing typed while
@@ -582,13 +574,14 @@ async function render(soft = false) {
   let keep = null;
   try {
     const html = await (VIEWS[ROUTE.r] || VIEWS.dash)();
+    if (seq !== RENDER_SEQ) return;
     if (soft) { if (MENTION.pop) return; keep = snap(); }
     if (ROUTE.r === "admin") v.setAttribute("data-nobrand", ""); else v.removeAttribute("data-nobrand");
     if (html !== undefined) { delete v.dataset.misbound; delete v.dataset.misview; v.innerHTML = ROUTE.r === "admin" ? html : brandHtml(html); }
     AFTER[ROUTE.r]?.();
     applyFocus();
     if (innerWidth <= 900 && !soft) { const on = document.querySelector("nav.side a.on"); on?.parentElement.scrollTo({left: on.offsetLeft - 12}); }
-  } catch (err) { v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; }
+  } catch (err) { if (seq === RENDER_SEQ) v.innerHTML = `<div class="empty">Could not load: ${esc(err.message)}</div>`; return; }
   if (keep) {
     scrollTo(0, keep.y);
     for (const [id, val, orig] of keep.texts) { const x = document.getElementById(id); if (x && !x.readOnly && val !== orig) x.value = val; }
@@ -839,13 +832,11 @@ const ROLE_GUIDE = {
   app_engineer: ["You fix applications during an MI.", [
     ["Find your MI", `The dashboard shows running MIs; open one and look at <b>Investigation</b> for your application.`],
     ["Join the war room", `<b>War room</b> → <b>Join</b>. Ask the agent with <span class="mono">@mi status</span>, <span class="mono">@mi cause</span>, <span class="mono">@mi next</span>.`],
-    ["Approve application steps", `Tier 2 SAP / CPI / Salesforce steps wait for you on <a href="#/approvals">Approvals</a>.`],
-    ["Watch your systems", `<a href="#/landscape">Landscape</a> shows the health of the systems your team owns.`]]],
+    ["Approve application steps", `Tier 2 SAP / CPI / Salesforce steps wait for you on <a href="#/approvals">Approvals</a>.`]]],
   infra_engineer: ["You keep servers and OS services healthy during an MI.", [
     ["Find your MI", `Open a running MI from the dashboard; <b>Context</b> lists impacted hosts and CIs.`],
     ["Join the war room", `<b>War room</b> → <b>Join</b>, and post observations and actions there.`],
-    ["Approve infrastructure steps", `Tier 2 host / OS / VM steps wait for you on <a href="#/approvals">Approvals</a>.`],
-    ["Watch your systems", `<a href="#/landscape">Landscape</a> → <b>My systems</b>.`]]],
+    ["Approve infrastructure steps", `Tier 2 host / OS / VM steps wait for you on <a href="#/approvals">Approvals</a>.`]]],
   elt_viewer: ["You follow major incidents without needing to act.", [
     ["Where things stand", `The dashboard shows running MIs and where they are. Click a count to see the list.`],
     ["Latest update", `Open an MI → <b>Updates</b> for the posted executive updates, or <b>Summary</b>.`],
@@ -896,8 +887,6 @@ const HELP = {
     ["I can decide", "Only what your role can approve. Switch to <b>All pending</b> to see the rest."],
     ["Tiers", "Tier 1 runs automatically, Tier 2 needs an engineer of that domain, Tier 3 a MIM manager."],
     ["Elsewhere", "The same approvals work from Teams (<span class=mono>approve ID</span>) and ServiceNow."]]],
-  landscape: ["Landscape", "Health of the monitored systems (SAP, Salesforce, integration, infrastructure).", [
-    ["Tiles", "Click a system for metrics, owner and CMDB details."], ["My systems", "Systems owned by your team."]]],
   agents: ["Agents", "The AI agent fleet: who is busy, idle or down, and what each one does.", []],
   workflow: ["Workflow", "The MI workflow the agents follow, step by step. Admins can change cadence and steps.", []],
   history: ["History", "Resolved MIs with duration, root cause and the RCA report.", []],
@@ -921,7 +910,7 @@ function helpDrawer() {
 VIEWS.dash = async () => {
   if (!CACHE.health) await intBanner();
   const d = await api("/api/dashboard"); CACHE.dash = d; noteMine(d.mine);
-  setBadge("b-mis", d.kpis.active_mis); setBadge("b-appr", d.kpis.pending_approvals); setBadge("b-land", d.landscape.counts.critical);
+  setBadge("b-mis", d.kpis.active_mis); setBadge("b-appr", d.kpis.pending_approvals);
   const k = d.kpis;
   const kpi = (v, l, s, alert) => `<div class="kpi ${alert ? "alert" : ""}"><div class="v">${v}</div><div class="l">${l}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
   return `${welcomeCard()}
@@ -932,7 +921,6 @@ VIEWS.dash = async () => {
       return kpi(mine, "Waiting on you", `${k.pending_approvals} approvals pending in total`, mine > 0); })()}
     ${kpi(`${k.agents_up}/${k.agents_total}`, "Agents healthy", `${k.agents_busy} busy right now`, k.agents_up < k.agents_total)}
     ${(() => { const h = CACHE.health; return h ? kpi(`${h.ok}/${h.total}`, "Integrations healthy", h.down.length ? `${h.down.length} down` : (h.warn.length ? `${h.warn.length} warning` : "all checks passing"), h.down.length > 0) : ""; })()}
-    ${kpi(k.landscape_issues, "Landscape issues", `of ${k.landscape_total} systems monitored`, d.landscape.counts.critical > 0)}
     ${kpi(dur(k.mttr_median_min), "Median time to restore", `${k.mis_90d} MIs in 90 days`)}
     ${kpi(dur(k.time_to_declare_median_min), "Median detect → declare", "90 days")}
   </div>
@@ -968,15 +956,9 @@ VIEWS.dash = async () => {
           <span class="pill small">${esc(a.kind)}</span><span class="spacer"></span>
           <span class="small ${a.health === "down" ? "" : "muted"}">${a.health === "down" ? '<span style="color:var(--crit)">down</span>' : a.status === "busy" ? `busy · <a href="#/mi/${esc(a.current_incident)}">${esc(a.current_incident)}</a>` : "idle"}</span></div>`).join("")}
         <div class="small dim" style="margin-top:8px">Temporal workers: ${d.agents.workers.ok ? `${d.agents.workers.activity} polling` : "not reachable"}</div></div>
-      <div class="card"><div class="row"><h3 style="margin:0">Landscape health</h3><span class="spacer"></span><a href="#/landscape" class="small">${d.landscape.sap_total} SAP · ${d.landscape.salesforce_total} Salesforce →</a></div>
-        ${d.landscape.families.map(f => `<div style="margin:7px 0"><div class="row small"><span>${esc(f.family)}</span><span class="spacer"></span>
-          <span class="muted">${f.critical ? `<span style="color:var(--crit)">${f.critical} critical</span> · ` : ""}${f.warning ? `<span style="color:var(--warn)">${f.warning} warning</span> · ` : ""}${f.total}</span></div>${bars(f)}</div>`).join("")}
-        ${d.landscape_hot.length ? `<div style="margin-top:10px">${d.landscape_hot.map(s => `<div class="row small" style="padding:3px 0">${st(s.status)}<span class="mono">${esc(s.id)}</span><span class="muted" style="flex:1">${esc(s.note)}</span></div>`).join("")}</div>` : ""}
-      </div>
     </div>
   </div>`;
 };
-const bars = f => `<div class="bars" aria-hidden="true">${["critical", "warning", "maintenance", "unknown", "ok"].map(k => f[k] ? `<span style="flex:${f[k]};background:${{critical: "var(--crit)", warning: "var(--warn)", maintenance: "#64748b", unknown: "#475569", ok: "var(--ok)"}[k]}"></span>` : "").join("")}</div>`;
 
 function miCard(m) {
   return `<div class="mi ${m.pending.length || m.awaiting_manual ? "wait" : ""}" onclick="location.hash='#/mi/${esc(m.number)}'" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">
@@ -1739,58 +1721,6 @@ function onWarroom(e) {
   else if (ROUTE.r === "chat" && ROUTE.id === e.incident && e.event === "member") softRefresh({incident: e.incident, kind: "warroom_joined"});
 }
 
-/* ---------------------------------------------------------------- landscape */
-let LAND = {fam: "", env: "", status: "", q: "", mine: null};
-VIEWS.landscape = async () => {
-  const d = await api("/api/landscape"); CACHE.land = d;
-  if (LAND.mine === null) LAND.mine = ["app_engineer", "infra_engineer"].includes(ME.role) && d.systems.some(s => s.owner === ME.team);
-  return `<div class="row"><h1>Landscape</h1><span class="pill">${d.sap_total} SAP systems</span><span class="pill">${d.salesforce_total} Salesforce orgs</span><span class="pill">${d.total - d.sap_total - d.salesforce_total} integrations</span>
-    <span class="spacer"></span><span class="small dim">Live (lab) for the order-to-cash chain · synthetic for the rest · refreshes every 15 s</span></div>
-  <div class="kpis" style="margin-top:12px">${["critical", "warning", "maintenance", "unknown", "ok"].map(k => `<button class="kpi ${LAND.status === k ? "on" : ""}" style="text-align:left;${LAND.status === k ? "border-color:var(--accent)" : ""}" data-status="${k}">
-    <div class="v">${d.counts[k]}</div><div class="l">${st(k)}</div></button>`).join("")}</div>
-  <div class="row" style="margin-top:12px"><input id="lq" placeholder="Search SID, name, owner, CI…" value="${esc(LAND.q)}" style="width:260px" aria-label="Search">
-    <select id="lf" aria-label="Family"><option value="">All families</option>${d.families.map(f => `<option ${LAND.fam === f.family ? "selected" : ""}>${esc(f.family)}</option>`).join("")}</select>
-    <select id="le" aria-label="Environment"><option value="">All environments</option>${[...new Set(d.systems.map(s => s.env))].map(e => `<option ${LAND.env === e ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
-    ${d.systems.some(s => s.owner === ME.team) ? `<button class="chip ${LAND.mine ? "on" : ""}" id="lmine">My team's systems (${esc(ME.team)})</button>` : ""}
-    ${LAND.status || LAND.fam || LAND.env || LAND.q || LAND.mine ? `<button class="ghost" id="lclear">Clear filters</button>` : ""}</div>
-  <div id="ltiles">${landTiles(d)}</div>`;
-};
-function landTiles(d) {
-  const f = s => (!LAND.mine || s.owner === ME.team) && (!LAND.fam || s.family === LAND.fam) && (!LAND.env || s.env === LAND.env) && (!LAND.status || s.status === LAND.status) &&
-    (!LAND.q || `${s.id} ${s.name} ${s.owner} ${s.ci} ${s.product} ${s.region}`.toLowerCase().includes(LAND.q.toLowerCase()));
-  const fams = {}; d.systems.filter(f).forEach(s => (fams[s.family] ||= []).push(s));
-  const keys = Object.keys(fams).sort();
-  return keys.length ? keys.map(k => `<div class="fam"><h2>${esc(k)} <span class="small muted">${fams[k].length}</span></h2><div class="tiles">${fams[k].map(s =>
-    `<div class="tile ${s.status} ${s.major_incidents.length ? "mi" : ""}" data-sys="${esc(s.id)}" tabindex="0"><div class="row"><span class="sid">${esc(s.id)}</span><span class="pill small">${esc(s.env)}</span><span class="spacer"></span>${st(s.status)}</div>
-    <div class="n">${esc(s.name)}</div><div class="small dim">${esc(s.region)} · ${esc(s.source)}</div>${s.note ? `<div class="small" style="margin-top:3px">${esc(s.note)}</div>` : ""}
-    ${s.major_incidents.length ? `<div class="small" style="color:var(--crit)">In ${s.major_incidents.map(esc).join(", ")}</div>` : ""}</div>`).join("")}</div></div>`).join("")
-    : `<div class="empty" style="margin-top:14px">No system matches these filters.</div>`;
-}
-AFTER.landscape = () => {
-  const re = () => { $("#ltiles").innerHTML = landTiles(CACHE.land); };
-  $("#lq")?.addEventListener("input", e => { LAND.q = e.target.value; re(); });
-  $("#lf")?.addEventListener("change", e => { LAND.fam = e.target.value; render(true); });
-  $("#le")?.addEventListener("change", e => { LAND.env = e.target.value; render(true); });
-  $("#lclear")?.addEventListener("click", () => { LAND = {fam: "", env: "", status: "", q: "", mine: false}; render(true); });
-  $("#lmine")?.addEventListener("click", () => { LAND.mine = !LAND.mine; render(true); });
-  document.querySelectorAll("[data-status]").forEach(b => b.addEventListener("click", () => { LAND.status = LAND.status === b.dataset.status ? "" : b.dataset.status; render(true); }));
-  $("#ltiles").addEventListener("click", e => { const t = e.target.closest("[data-sys]"); if (t) sysDrawer(t.dataset.sys); });
-  $("#ltiles").addEventListener("keydown", e => { const t = e.target.closest("[data-sys]"); if (t && e.key === "Enter") sysDrawer(t.dataset.sys); });
-  clearInterval(window._landT); window._landT = setInterval(() => { if (ROUTE.r === "landscape" && !$("#lq:focus")) render(true); else if (ROUTE.r !== "landscape") clearInterval(window._landT); }, 15000);
-};
-function sysDrawer(id) {
-  const s = CACHE.land.systems.find(x => x.id === id); if (!s) return;
-  const d = $("#drawer");
-  d.innerHTML = `<div class="row"><h2 class="mono">${esc(s.id)}</h2>${st(s.status)}<span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
-    <p style="margin:6px 0 12px"><b>${esc(s.name)}</b><br><span class="muted">${esc(s.product)}</span></p>
-    ${s.note ? `<div class="now ${s.status === "critical" ? "human" : ""}"><div>${esc(s.note)}</div></div>` : ""}
-    <h3 style="margin-top:14px" class="muted small">METRICS (${esc(s.source)})</h3>
-    <table>${Object.entries(s.metrics).map(([k, v]) => `<tr><td class="muted">${esc(k.replace(/_/g, " "))}</td><td><b>${esc(v)}</b></td></tr>`).join("")}</table>
-    <h3 style="margin-top:14px" class="muted small">DETAILS</h3>
-    <table>${[["SID", s.sid], ["Environment", s.env], ["Region", s.region], ["Business criticality", s.criticality], ["Owner group", s.owner], ["CMDB CI", s.ci], ["Host", s.host], ["Monitor", s.monitor]].map(([k, v]) => `<tr><td class="muted">${k}</td><td class="${k === "CMDB CI" || k === "Host" ? "mono" : ""}">${esc(v)}</td></tr>`).join("")}</table>
-    ${s.major_incidents.length ? `<p>In running major incident: ${s.major_incidents.map(n => `<a href="#/mi/${esc(n)}">${esc(n)}</a>`).join(", ")}</p>` : ""}`;
-  d.classList.add("open");
-}
 function closeDrawer() { $("#drawer").classList.remove("open"); }
 async function accessDrawer() {
   const a = await api("/api/access"), p = PERM();
@@ -2920,7 +2850,7 @@ const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (read only: recent changes for context, changes linked to an MI), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
   teams: ["Microsoft Teams", ["m365", "teams_warroom", "teams_exec", "teams_outgoing"], `ServiceNow creates each MI's <b>war-room channel</b> with its scheduled meeting; the MIM manager pastes the <b>exec channel</b> link on the MI (or set a default below). Posting and reading use the <b>MIM manager's own Microsoft 365 token</b>. Workflows webhooks are only a fallback: if they answer 302/401, their trigger requires sign-in.`],
   opsramp: ["OpsRamp", ["opsramp"], "Event and alert hub: SolarWinds, AWS CloudWatch and Azure Monitor data arrive here. Alerts are pulled every 5 seconds (alerts/search). Real OpsRamp needs an API integration (client ID/secret)."],
-  dynatrace: ["Dynatrace", ["dynatrace"], "Problems with their root-cause entity, and host entities (Environment API v2, API token with <span class=mono>problems.read</span> and <span class=mono>entities.read</span>). Used by the Context, ERP, network and cloud agents and the Landscape page."],
+  dynatrace: ["Dynatrace", ["dynatrace"], "Problems with their root-cause entity, and host entities (Environment API v2, API token with <span class=mono>problems.read</span> and <span class=mono>entities.read</span>). Used by the Context, ERP, network and cloud agents."],
   splunk: ["Splunk", ["splunk"], "Log searches on the impacted hosts and applications (REST API on port 8089, authentication token with search rights). Used by the Context, ERP and security agents."],
   appdynamics: ["AppDynamics", ["appdynamics"], "Health-rule violations on applications, tiers and business transactions (Controller REST, OAuth API client with a read-only role). Used by the Context, ERP and cloud agents."],
   email: ["E-mail", ["email"], "Outgoing e-mail for sharing RCA reports. <b>Recipients must be in the allowed domains</b> (empty = the e-mail domains of registered users); anything else is refused on the server, whoever sends it. <b>smtp</b> sends through your relay or Exchange Online SMTP AUTH from one service address with the sender as Reply-To; <b>graph</b> sends from each person's own Microsoft 365 mailbox (they consent to Mail.Send when connecting). The demo uses the mail emulator (mailbox on port 8025)."],

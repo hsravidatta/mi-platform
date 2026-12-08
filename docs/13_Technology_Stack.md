@@ -8,7 +8,7 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 
 | Technology | Status | Purpose |
 |---|---|---|
-| **HTML5 + CSS + vanilla JavaScript (ES2020)**, single file `mi/api/static/index.html` | As built | The whole Cockpit (dashboard, Incidents views, MI workspaces with focus mode, war room, landscape, agents, workflow editor, history, governance, Admin, AI usage). No build step, no npm, so it runs anywhere the API runs. Themed dialogs, dark/light/system theme, white-label logos, role-based welcome and per-page help |
+| **HTML5 + CSS + vanilla JavaScript (ES2020)**, single file `mi/api/static/index.html` | As built | The whole Cockpit (dashboard, Incidents views, MI workspaces with focus mode, war room, agents, workflow editor, history, governance, Admin, AI usage). No build step, no npm, so it runs anywhere the API runs. Themed dialogs, dark/light/system theme, white-label logos, role-based welcome and per-page help |
 | Hash routing (`#/mi/INC…/warroom`) | As built | Deep links from Teams cards, ServiceNow work notes and e-mails straight into an MI or its war room |
 | **Server-Sent Events** (`EventSource` on `/stream`) | As built | Live push of every agent/human event and war-room message; auto-reconnect |
 | Inline SVG charts | As built | MI-per-week trend, tokens per day (AI usage), stage × priority grid; hover tooltips (no chart library) |
@@ -33,9 +33,9 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 | **httpx** | As built | All outbound HTTP (ServiceNow, OpsRamp, SAP/SFDC lab, A2A, Teams, Entra), logged to `mi_api_call` |
 | **psycopg 3** + **psycopg_pool** | As built | Postgres access through a per-process pool (`PG_POOL_MAX`); advisory lock around schema init so replicas start safely |
 | **redis-py** | As built | Pub/sub fan-out to the Cockpit, correlation windows, dedup keys |
-| **PyYAML** | As built | Knowledge front matter, landscape, on-call roster, `config/access.yaml` |
+| **PyYAML** | As built | Knowledge front matter, on-call roster, `config/access.yaml` |
 | **prometheus-client** | As built | `/metrics` on the lab services (monitor → OpsRamp alerts) |
-| **pytest** | As built | Unit tests (49): query parser, Scribe tagging, landscape, role matrix, Entra mapping and token validation, LOB rules, intake sweep, context and comms cadence, Teams/agents/workflow, AI usage metering, LiteLLM emulator, list sorting |
+| **pytest** | As built | Unit tests (49): query parser, Scribe tagging, role matrix, Entra mapping and token validation, LOB rules, intake sweep, context and comms cadence, Teams/agents/workflow, AI usage metering, LiteLLM emulator, list sorting |
 | OPA, ContextForge MCP gateway, OpenBao, Presidio | Target | Policy as code, MCP tool gateway, secrets, PII redaction (file 01 §3) |
 
 ## 3. Data and state
@@ -45,7 +45,7 @@ marked. Everything runs on **one Linux host** except ServiceNow, Microsoft 365 a
 | **PostgreSQL 16 + pgvector** (image `pgvector/pgvector:pg16`, `max_connections` 300) | As built | Event log, MIs with owners, approvals, summaries (versioned), comms drafts (`mi_comms`), context packs (`mi_context`), war-room members/messages, RCA reports, settings (secrets encrypted), users/roles, agent registry, workflow definitions, brand assets, tool-call, API-call and **AI-usage** (`mi_llm_call`) ledgers, emulator storage. pgvector is ready for long-term memory |
 | **Redis 8** | As built | Short-term state: live event channel, alert correlation, dedup |
 | Temporal persistence (SQLite file in dev server; Postgres in target) | As built / Target | Workflow history and timers |
-| **Markdown + YAML front matter in Git** (`knowledge/`) | As built | Runbooks, known errors (with five whys and preventive actions), PIRs, service docs, on-call roster, landscape |
+| **Markdown + YAML front matter in Git** (`knowledge/`) | As built | Runbooks, known errors (with five whys and preventive actions), PIRs, service docs, on-call roster |
 
 ## 4. Agents (12)
 

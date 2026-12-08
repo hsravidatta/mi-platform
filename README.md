@@ -49,15 +49,13 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
   incidents are linked as children.
 - **MI Cockpit**: local sign-in (3 roles), live everywhere (SSE).
   - **Dashboard:** running MIs side by side (each with its own stage, "needs you / agents working" banner and inline
-    approve), KPIs (waiting on humans, agents healthy, landscape issues, median time to restore, detect → declare),
-    agent fleet, landscape health, MI trend and recently resolved MIs with reports.
+    approve), KPIs (waiting on humans, agents healthy, integrations healthy, median time to restore, detect → declare),
+    agent fleet, MI trend and recently resolved MIs with reports.
   - **MI workspace** per incident: stage stepper with timestamps, approvals with why / blast radius / rollback /
     change, and tabs for overview, war room, timeline, investigation (LOB findings + runbook diagnostics),
     actions, versioned summary and RCA report. Every click shows a live tracker of what the platform did next.
   - **War room** per declared MI: on-call SMEs invited from the roster, chat in the Cockpit or via `@MI` in Teams,
     agent events mirrored in, the Scribe agent tags decisions / actions / customer impact / hypotheses, `@mi` answers.
-  - **Landscape:** 42 SAP systems, 7 Salesforce orgs and 6 integrations, by family, environment and status
-    (the order-to-cash chain is live from the lab, the rest synthetic). Systems in a running MI are outlined.
   - **Agents:** all 12 agents with live health (A2A card probe / Temporal pollers), busy/idle, owner, autonomy,
     tool calls and last action.
   - **History & reports:** searchable MI history and printable RCA reports.
@@ -96,7 +94,7 @@ the platform pins the commit it runs. LOB agents can only *read* through the pla
 Not in this release (see [Roadmap](#roadmap)): an Email lab with self-healing (S1 is human-led), scenario S2
 Internet, local models (Laya, Qwen3) and the resilience extras from `docs/11`.
 
-**What to configure for real systems** (ServiceNow PDI, Teams channels and war room, agents, roster, landscape,
+**What to configure for real systems** (ServiceNow PDI, Teams channels and war room, agents, roster,
 LiteLLM, Entra ID): [`docs/12_Configuration_Guide.md`](docs/12_Configuration_Guide.md).
 **Tools and technologies used, and why:** [`docs/13_Technology_Stack.md`](docs/13_Technology_Stack.md).
 **Teams per MI, integrations, Context and Comms agents, agent registry, workflow editor, white-labelling:** [`docs/14_Teams_Integrations_Agents_Workflow.md`](docs/14_Teams_Integrations_Agents_Workflow.md).
@@ -234,8 +232,8 @@ mi/
   mocks/         ServiceNow Table API + Change API emulator, OpsRamp v2 emulator
   lab/           SAP S/4HANA + Basis lab, Salesforce + CPI lab, monitor → OpsRamp, labctl
   api/           MI Cockpit (FastAPI, SSE, local auth, dashboard/workspace read models, war room, reports, tool gateway)
-  warroom.py     war room per MI · landscape.py  landscape health · history.py  synthetic MI history
-knowledge/       runbooks, known errors, PIRs, service docs, on-call roster, landscape (55 systems)
+  warroom.py     war room per MI · history.py  synthetic MI history
+knowledge/       runbooks, known errors, PIRs, service docs, on-call roster
 agents/          LOB agent repos (git submodules)
 docs/            blueprint and architecture
 config/          access.yaml: people, roles, approval domains, Entra ID mapping
@@ -273,7 +271,7 @@ make test        # platform unit tests + each LOB repo's tests
 | Milestone | Adds |
 |---|---|
 | **M1** | Walking skeleton: S3 end to end, A2A LOB repos, approvals, Cockpit, Teams no-admin |
-| **M1.1 (this)** | Command-centre Cockpit (dashboard, multi-MI workspaces, landscape, agents, history), war room + Scribe, RCA agent, S1 human-led scenario |
+| **M1.1 (this)** | Command-centre Cockpit (dashboard, multi-MI workspaces, agents, history), war room + Scribe, RCA agent, S1 human-led scenario |
 | M2 | Email lab with self-healing and S2 Internet (WAN/DNS lab); PDI CMDB seed by sys_id; local models via `make models` |
 | M3 | Keycloak broker (shared login for more apps), TOTP for MIM managers, PIR review workflow |
 | M4 | Resilience from `docs/11`: circuit breakers, bulkheads, chaos drills, adaptive concurrency, game-day script |

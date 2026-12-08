@@ -1,4 +1,4 @@
-"""MI Cockpit read models: dashboard, agent fleet, MI workspace, history, reports, landscape.
+"""MI Cockpit read models: dashboard, agent fleet, MI workspace, history, reports.
 
 Everything here is computed from the platform's own records (event log, approvals, war room, reports) plus live
 probes (A2A agent cards, Temporal pollers, lab health). No numbers are typed in by hand.
@@ -6,13 +6,12 @@ probes (A2A agent cards, Temporal pollers, lab health). No numbers are typed in 
 from __future__ import annotations
 
 import asyncio
-import os
 import datetime as dt
 import time
 
 import httpx
 
-from mi import access, db, landscape, warroom
+from mi import access, db, warroom
 from mi.config import settings
 
 ACTIVE = "mode='mi' AND NOT historical AND stage NOT IN ('RESOLVED','REJECTED')"
@@ -319,8 +318,7 @@ async def dashboard() -> dict:
         if _dash_cache["v"] is not None and time.time() - _dash_cache["t"] < 3:
             return _dash_cache["v"]
         ag = await agents()
-        ls = await asyncio.to_thread(landscape.snapshot)
-        v = await asyncio.to_thread(_dashboard_db, ag, ls)
+        v = await asyncio.to_thread(_dashboard_db, ag)
         _dash_cache.update(t=time.time(), v=v)
         return v
 
@@ -333,7 +331,7 @@ def _dash_cards() -> int:
         return 12
 
 
-def _dashboard_db(ag: dict, ls: dict) -> dict:
+def _dashboard_db(ag: dict) -> dict:
     """Built for hundreds of running MIs: counts and the stage × priority matrix are SQL aggregates; full cards are
     built only for a bounded set (P1s first, then any with a pending approval). Each viewer's own MIs are added per
     request by my_cards()."""
@@ -369,16 +367,13 @@ def _dashboard_db(ag: dict, ls: dict) -> dict:
                  "deciding": agg.get("deciding", 0), "pending_approvals": pend, "watching": nwatch,
                  "agents_up": ag["up"], "agents_total": ag["total"], "agents_busy": ag["busy"],
                  "mis_90d": stats.get("n", 0), "mttr_median_min": num(stats.get("mttr")),
-                 "time_to_declare_median_min": num(stats.get("ttd")), "rca_drafted_by_agent": auto,
-                 "landscape_issues": ls["counts"]["critical"] + ls["counts"]["warning"], "landscape_total": ls["total"]},
+                 "time_to_declare_median_min": num(stats.get("ttd")), "rca_drafted_by_agent": auto},
         "matrix": [{"stage": m["stage"], "priority": m["priority"], "n": m["n"]} for m in matrix],
         "active": cards, "active_truncated": agg.get("n", 0) > len(cards), "watch": watch,
         "recent": [{**{k: r[k] for k in ("number", "title", "priority", "root_cause", "historical", "resolved_at")},
                     "services": r["impacted_services"] or [r["service"]],
                     "duration_min": _mins(r["created_at"], r["resolved_at"])} for r in recent],
         "trend": weeks, "agents": ag,
-        "landscape": {k: ls[k] for k in ("total", "counts", "families", "sap_total", "salesforce_total")},
-        "landscape_hot": [s for s in ls["systems"] if s["status"] in ("critical", "warning")][:8],
     }
 
 

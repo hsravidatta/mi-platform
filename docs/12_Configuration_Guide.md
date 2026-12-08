@@ -2,7 +2,7 @@
 
 Everything runs with synthetic data and **no configuration** beyond `make bootstrap`. This guide covers what you
 set when you connect real things: ServiceNow, Teams (war room and exec channel), the agents, the on-call roster,
-the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it needs an **admin** (most don't).
+LiteLLM and sign-in. Every item says whether it needs an **admin** (most don't).
 
 > **Since v0.8 most of this is done in the MI Cockpit: Admin** (sign in as `admin` or `priya.nair`):
 > Connections (ServiceNow, OpsRamp, LiteLLM, Teams, Salesforce) with **Test connection**, Health, Sign-in (SSO and
@@ -22,11 +22,10 @@ the SAP/Salesforce landscape, LiteLLM and sign-in. Every item says whether it ne
 | 3c | The executive-leadership channel's link | Admin ▸ Integrations ▸ Microsoft Teams (default), or per MI on its Teams channels tab | No | Approved exec updates |
 | 4 | *Fallback:* 2 Workflows webhook URLs, trigger *Who can trigger* = **Anyone** | Admin ▸ Teams or `.env`: `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | No | Cards when no M365 token is connected |
 | 4a | ServiceNow modules: roles for Change (`change_request`), Problem (`problem`), ITOM (`cmdb_read`, `evt_mgmt_user` for `em_alert`) on the integration user | ServiceNow | PDI admin is you | Context agent and linked changes (read), problem records (docs/14 §2) |
-| 4b | Dynatrace API token · Splunk token · AppDynamics API client | Admin ▸ Integrations or `.env` (`DYNATRACE_*`, `SPLUNK_*`, `APPD_*`) | Read-only accounts in each tool | Context and investigating agents, Landscape |
+| 4b | Dynatrace API token · Splunk token · AppDynamics API client | Admin ▸ Integrations or `.env` (`DYNATRACE_*`, `SPLUNK_*`, `APPD_*`) | Read-only accounts in each tool | Context and investigating agents |
 | 5 | Outgoing webhook "MI" + its security token | `.env`: `TEAMS_OUTGOING_HMAC`, `TEAMS_APPROVERS`, `PUBLIC_BASE_URL` | No (team owner), if your tenant allows outgoing webhooks | `@MI` commands and war-room capture from Teams |
 | 6 | Public HTTPS URL for the outgoing webhook | tunnel or reverse proxy with a trusted certificate | Depends on your network | Teams → MI platform calls |
 | 7 | On-call roster | `knowledge/oncall/roster.yaml` | No | Who is invited to each war room |
-| 8 | Landscape (your SAP SIDs, Salesforce orgs, iFlows) | `knowledge/landscape/landscape.yaml` | No | Landscape page, dashboard health |
 | 9 | Agent endpoints and keys | `.env` (generated) + `docker-compose.yml` | No | LOB agents over A2A |
 | 10 | LiteLLM | `.env`: `LLM_MODE`, `LITELLM_*` | No | LLM wording (rules work without it) |
 | 11 | People, roles, Entra ID mapping | `config/access.yaml`; `.env`: `COCKPIT_USERS`, `AUTH_ENTRA_ENABLED`, `ENTRA_*` | Entra: the app registration may need an admin | Sign-in and approvals |
@@ -228,23 +227,9 @@ last 90 seconds.
 is engaged. Add `login:` (Cockpit user or Entra UPN) so that person's posts show their real name.
 Production option: replace the file with ServiceNow On-Call Scheduling (`GET /api/now/on_call_rota/whoisoncall`).
 
-## 5. Landscape (40+ SAP systems, Salesforce orgs, integrations)
+## 5. (removed) Landscape
 
-`knowledge/landscape/landscape.yaml` lists every monitored system: `id`, `name`, `family`, `product`, `sid`, `env`,
-`region`, `criticality`, `owner`, `ci` (must match the CMDB CI name, so systems light up when they're in an MI),
-`host` and `monitor`.
-
-`monitor` decides where health comes from:
-
-| monitor | Source in the prototype | Real source to wire later |
-|---|---|---|
-| `lab:sap`, `lab:sapdb` | the local SAP lab (S4P and its HANA DB) | SAP Cloud ALM health monitoring API, Focused Run, or Solution Manager |
-| `lab:cpi`, `lab:iflow` | the local Salesforce/CPI lab | Integration Suite message processing logs (`/api/v1/MessageProcessingLogs`) |
-| `lab:sfdc` | the local Salesforce lab (demo) | your monitoring of the org (Dynatrace / AppDynamics / Splunk) |
-| `synthetic` | generated, slowly moving values | any of the above |
-
-Replace the file with your real 40+ SIDs; the page groups and filters by family, environment, status and search.
-Standing synthetic warnings (so the demo isn't all green) are in `mi/landscape.py` `STANDING`.
+The Landscape page was removed (docs/17); there is nothing to configure. A CMDB-based *Service health* view may come later.
 
 ## 6. MI history
 

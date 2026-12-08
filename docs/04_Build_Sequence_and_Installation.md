@@ -43,7 +43,7 @@ After start-up, every integration, person, role, agent, workflow step, AI model 
 | B03 ServiceNow PDI | ✅ | Emulator by default; PDI with Basic auth from Admin → Integrations → ServiceNow (test checks roles, time zone, modules, numbers) |
 | B04 Teams and Copilot | ◐ | Teams through delegated Microsoft Graph (+ emulator), webhooks as fallback; Copilot Studio not started |
 | B05 lab services · B06 lab monitoring | ◐ | SAP + Salesforce/CPI lab, monitor → OpsRamp; email/internet lab and Prometheus/Alertmanager not built |
-| B07 knowledge · B08 synthetic data and memory | ◐ | Runbook, known error, PIR, service doc, landscape, on-call; seed + history; no pgvector memory |
+| B07 knowledge · B08 synthetic data and memory | ◐ | Runbook, known error, PIR, service doc, on-call; seed + history; no pgvector memory |
 | B09 shared libraries | ✅ | `mi/clients/*` (ServiceNow, OpsRamp, observability, Graph, LLM), events, db pool |
 | B10 MCP servers and policies | ◐ | Governed tool API (`POST /tools/{tool}`, agent key, allow-list, ledger) instead of MCP + OPA |
 | B11 API · B12 intake and ITSM sync · B13 first slice | ✅ | Plus ServiceNow MIM sweep, self-healing pollers |

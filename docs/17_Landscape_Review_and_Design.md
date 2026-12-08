@@ -1,7 +1,8 @@
 # 17 · Landscape: requirement review and target design
 
-Status: **proposal for review — nothing in this document is built yet.** Code is unchanged; the "As built" section
-describes commit `faabc71`.
+Status: **decided — the Landscape menu is removed** (it does not fit the MIM story): the page, the dashboard KPI and
+card, `GET /api/landscape`, `mi/landscape.py` and `knowledge/landscape/landscape.yaml` are gone. The *Service health*
+design in §6 is **deferred** (to be rebuilt later). The "As built" section describes the page as it was at `faabc71`.
 
 ## 1. Why this review
 
@@ -118,9 +119,11 @@ Status is computed in one module and pushed as `service_status` events; the page
 Metric charts, SLO dashboards, topology maps beyond two hops, a CMDB editor, alert acknowledgement (all stay in the
 customer's monitoring and ServiceNow).
 
-## 7. Decisions needed
+## 7. Decisions
 
-1. Option **A, B or C**? (recommendation: B)
+1. Option: **A now (menu removed, 2026-12-08); B later** (Service health, deferred).
+
+Still open for when Service health is picked up (items 2–7):
 2. **Scope source** for production: support groups, service criticality, or an explicit list of business services?
 3. **Signals to use first**: Dynatrace + ITOM + open P1/P2 (minimum), or all of them including OpsRamp and AppD?
 4. **"Degraded, no MI"**: show only, or also offer *Raise incident* / *Propose MI* to the MIM manager?

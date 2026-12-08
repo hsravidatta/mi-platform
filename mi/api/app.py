@@ -23,7 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from temporalio.client import Client
 from temporalio.service import RPCError
 
-from mi import access, db, events, landscape, warroom
+from mi import access, db, events, warroom
 from mi.api import cockpit as ck
 from mi.config import settings
 from mi.tools import registry
@@ -299,8 +299,7 @@ async def api_badges(request: Request) -> dict:
     r = await asyncio.to_thread(db.q1,
         f"SELECT count(*) FILTER (WHERE {ck.ACTIVE}) AS active_mis, "
         "(SELECT count(*) FROM mi_approval WHERE status='pending') AS pending_approvals FROM mi_incident")
-    d = ck._dash_cache.get("v")
-    return {**r, "landscape_critical": d["landscape"]["counts"]["critical"] if d else 0}
+    return r
 
 
 @app.get("/api/dashboard")
@@ -315,12 +314,6 @@ async def api_dashboard(request: Request) -> dict:
 async def api_agents(request: Request) -> dict:
     need_user(request)
     return await ck.agents()
-
-
-@app.get("/api/landscape")
-def api_landscape(request: Request) -> dict:
-    need_user(request)
-    return landscape.snapshot()
 
 
 def post_rights(u: dict, inc: dict | None) -> dict:
