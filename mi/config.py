@@ -161,7 +161,7 @@ class Settings:
     brand_show_name: bool = field(default_factory=lambda: _env("BRAND_SHOW_NAME", "true").lower() == "true")
     teams_hmac: str = field(default_factory=lambda: _env("TEAMS_OUTGOING_HMAC", ""))
     teams_approvers: dict[str, str] = field(default_factory=lambda: _pairs(_env(
-        "TEAMS_APPROVERS", "Priya Nair:priya.nair")))
+        "TEAMS_APPROVERS", "")))   # only for people whose Teams identity is not their Cockpit one
 
     def users(self) -> dict[str, tuple[str, str]]:
         out: dict[str, tuple[str, str]] = {}

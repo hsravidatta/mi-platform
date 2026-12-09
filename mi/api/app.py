@@ -1258,7 +1258,8 @@ async def teams_outgoing(request: Request, authorization: str = Header("")) -> d
             raise HTTPException(401, "bad HMAC")
     msg = json.loads(raw)
     text = re.sub(r"<at>.*?</at>", "", msg.get("text", "")).replace("&nbsp;", " ").strip()
-    who = (msg.get("from") or {}).get("name", "Teams user")
+    frm = msg.get("from") or {}
+    who = frm.get("name", "Teams user")
     parts = text.split()
     cmd = parts[0].lower() if parts else "help"
     if cmd == "status":
@@ -1268,9 +1269,11 @@ async def teams_outgoing(request: Request, authorization: str = Header("")) -> d
         row = db.q1("SELECT body FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (parts[1],))
         reply = row["body"]["exec"] if row else f"No summary for {parts[1]} yet."
     elif cmd in ("approve", "reject") and len(parts) > 1:
-        login = settings.teams_approvers.get(who)
+        from mi import m365
+        login, _how = m365.cockpit_login(who, frm.get("aadObjectId"))
         if not login:
-            reply = f"{who} is not mapped to an approver (TEAMS_APPROVERS)."
+            reply = (f"{who}: no Cockpit user with this Entra identity. Sign in to the Cockpit once with it, or add "
+                     f"'{who}:<cockpit login>' to Admin → Integrations → Teams → Teams name → Cockpit login.")
         else:
             role = access.by_login(login)["role"]
             try:

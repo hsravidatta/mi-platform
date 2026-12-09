@@ -426,7 +426,8 @@ def diag_email(deep: bool = True) -> dict:
     except Exception as exc:
         st.add("Allowed recipient domains", FAIL, str(exc)[:200])
     if mode == "graph":
-        n = (db.q1("SELECT count(*) AS n FROM mi_m365_token WHERE scopes LIKE '%%Mail.Send%%'") or {"n": 0})["n"]
+        from mi import m365
+        n = sum(1 for r in m365.tokens() if "Mail.Send" in (r["scopes"] or ""))
         st.add("Senders with Mail.Send", OK if n else WARN, f"{n} person(s) connected with Mail.Send",
                hint="" if n else "each sender connects Microsoft 365 from the profile menu (consents to Mail.Send)")
         return st.result()
@@ -567,7 +568,11 @@ def diag_teams_outgoing(deep: bool = True) -> dict:
            f"{pub.rstrip('/')}/teams/outgoing",
            hint="Teams needs a public HTTPS URL with a trusted certificate (tunnel or DMZ proxy)")
     n = len(settings.teams_approvers or {})
-    st.add("Approver mapping", OK if n else WARN, f"{n} Teams name(s) mapped to Cockpit logins")
+    linked = (db.q1("SELECT count(*) AS n FROM mi_aad_link") or {"n": 0})["n"]
+    st.add("Teams people → Cockpit users", OK,
+           f"{linked} matched by their Entra identity (signed in or connected once)"
+           + (f" · {n} exception(s) in Teams name → Cockpit login" if n else " · no exceptions needed"),
+           hint="people who sign in to the Cockpit with the Entra ID they use in Teams need no mapping")
     last = db.q1("SELECT ts FROM mi_event WHERE kind='teams_message' ORDER BY id DESC LIMIT 1")
     st.add("Last message from Teams", OK if last else SKIP, str(last["ts"])[:19] if last else "none yet")
     return st.result()
@@ -596,7 +601,13 @@ def diag_m365(deep: bool = True) -> dict:
     else:
         if not network_steps(st, m365.graph_url().removesuffix("/v1.0")):
             return st.result()
-    rows = db.q("SELECT login, display, scopes, expires_at, last_error FROM mi_m365_token")
+    rows = m365.tokens()                               # newest first; only tokens issued in this mode
+    stale = m365.foreign_tokens()
+    if stale:
+        st.add("Connections from another mode", WARN,
+               f"{len(stale)} ignored ({', '.join(r['display'] or r['login'] for r in stale[:4])}): made in "
+               f"{'emulator' if mode == 'live' else 'live'} mode",
+               hint="they connect again from their profile menu; the old token is never sent")
     senders = [r for r in rows if "ChannelMessage.Send" in (r["scopes"] or "")]
     st.add("Connected people", OK if senders else WARN,
            f"{len(rows)} connected, {len(senders)} can post" + (": " + ", ".join(r["display"] or r["login"] for r in senders[:5]) if senders else ""),
@@ -607,13 +618,16 @@ def diag_m365(deep: bool = True) -> dict:
                hint="that person connects again")
     if senders and deep:
         t = time.time()
+        who = senders[0]["display"] or senders[0]["login"]
         try:
             me = m365.graph_get(senders[0]["login"], "/me")
-            st.add("Graph /me with a stored token", OK, f"{me.get('displayName')} <{me.get('userPrincipalName')}>", _ms(t))
+            st.add("Graph /me with a stored token", OK, f"{me.get('displayName')} <{me.get('userPrincipalName')}> "
+                   f"(token of {who}, connected {str(senders[0]['connected_at'])[:16]})", _ms(t))
             teams_ = m365.graph_get(senders[0]["login"], "/me/joinedTeams").get("value", [])
             st.add("Teams visible", OK, f"{len(teams_)} team(s)")
         except Exception as exc:
-            st.add("Graph /me with a stored token", FAIL, str(exc)[:240], _ms(t), net_hint(exc))
+            st.add("Graph /me with a stored token", FAIL, f"token of {who}: {str(exc)[:220]}", _ms(t),
+                   net_hint(exc) or f"{who} connects Microsoft 365 again (profile menu)")
     fails = db.q1("SELECT count(*) AS n, max(error) AS e FROM mi_teams_outbox WHERE error IS NOT NULL "
                   "AND created_at > now() - interval '1 hour'")
     if fails and fails["n"]:

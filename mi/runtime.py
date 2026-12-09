@@ -328,7 +328,10 @@ DEFS: list[Def] = [
     Def("teams_url_warroom", "teams", "Fallback Workflows URL: war room", "secret", "teams_url_warroom", "TEAMS_WORKFLOW_URL_WARROOM", "the URL contains a signature: treated as a secret"),
     Def("teams_url_exec", "teams", "Fallback Workflows URL: exec", "secret", "teams_url_exec", "TEAMS_WORKFLOW_URL_EXEC"),
     Def("teams_hmac", "teams", "Outgoing webhook security token", "secret", "teams_hmac", "TEAMS_OUTGOING_HMAC"),
-    Def("teams_approvers", "teams", "Teams name → Cockpit login", "text", "teams_approvers", "TEAMS_APPROVERS", "Priya Nair:priya.nair, Ryan Mitchell:ryan.mitchell"),
+    Def("teams_approvers", "teams", "Teams name → Cockpit login (exceptions only)", "text", "teams_approvers", "TEAMS_APPROVERS",
+        "leave empty when people sign in to the Cockpit with the same Entra ID they use in Teams: they are matched by "
+        "their Entra identity. Only for someone with a different identity: Teams name:cockpit login, comma-separated, "
+        "e.g. Priya Nair:priya.nair"),
     # Salesforce
     # Sign-in
     Def("auth_entra_enabled", "signin", "Microsoft Entra ID sign-in", "bool", "auth_entra_enabled", "AUTH_ENTRA_ENABLED"),

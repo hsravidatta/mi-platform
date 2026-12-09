@@ -23,7 +23,7 @@ LiteLLM and sign-in. Every item says whether it needs an **admin** (most don't).
 | 4 | *Fallback:* 2 Workflows webhook URLs, trigger *Who can trigger* = **Anyone** | Admin ▸ Teams or `.env`: `TEAMS_WORKFLOW_URL_WARROOM`, `TEAMS_WORKFLOW_URL_EXEC` | No | Cards when no M365 token is connected |
 | 4a | ServiceNow modules: roles for Change (`change_request`), Problem (`problem`), ITOM (`cmdb_read`, `evt_mgmt_user` for `em_alert`) on the integration user | ServiceNow | PDI admin is you | Context agent and linked changes (read), problem records (docs/14 §2) |
 | 4b | Dynatrace API token · Splunk token · AppDynamics API client | Admin ▸ Integrations or `.env` (`DYNATRACE_*`, `SPLUNK_*`, `APPD_*`) | Read-only accounts in each tool | Context and investigating agents |
-| 5 | Outgoing webhook "MI" + its security token | `.env`: `TEAMS_OUTGOING_HMAC`, `TEAMS_APPROVERS`, `PUBLIC_BASE_URL` | No (team owner), if your tenant allows outgoing webhooks | `@MI` commands and war-room capture from Teams |
+| 5 | Outgoing webhook "MI" + its security token | `.env`: `TEAMS_OUTGOING_HMAC`, `PUBLIC_BASE_URL` (`TEAMS_APPROVERS` only for exceptions) | No (team owner), if your tenant allows outgoing webhooks | `@MI` commands and war-room capture from Teams |
 | 6 | Public HTTPS URL for the outgoing webhook | tunnel or reverse proxy with a trusted certificate | Depends on your network | Teams → MI platform calls |
 | 7 | On-call roster | `knowledge/oncall/roster.yaml` | No | Who is invited to each war room |
 | 9 | Agent endpoints and keys | `.env` (generated) + `docker-compose.yml` | No | LOB agents over A2A |
@@ -164,8 +164,14 @@ not to the team; if you leave, recreate it.
 1. Team **… → Manage team → Apps → Create an outgoing webhook**.
 2. Name: `MI` (people will type `@MI`). Callback URL: `https://<public host>/teams/outgoing`.
 3. Copy the **security token**; Teams shows it only once. Put it in `.env` as `TEAMS_OUTGOING_HMAC`.
-4. Map Teams display names to Cockpit logins, so Teams approvals are checked against the right role:
-   `TEAMS_APPROVERS="Priya Nair:priya.nair,Arjun Mehta:arjun.mehta"`.
+4. Nothing to map for people who sign in to the Cockpit with the same Entra ID they use in Teams: their Entra object
+   id is recorded at sign-in (or when they connect Microsoft 365) and Teams commands and channel messages are matched
+   to their Cockpit login by it; a name that matches exactly one Cockpit user also works. Only someone whose Teams
+   identity differs needs an entry in Admin → Integrations → Teams → *Teams name → Cockpit login (exceptions only)*
+   (or `TEAMS_APPROVERS="Teams name:cockpit.login,…"`).
+
+Microsoft 365 connections are kept per mode: a connection made against the Teams emulator is never used (or refreshed
+against Entra) in live mode — after switching to live, people connect again; *Test & health* lists any left over.
 
 What people can type in any channel of that team:
 

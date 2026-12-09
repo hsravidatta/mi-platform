@@ -21,7 +21,6 @@ import html
 import logging
 import re
 import secrets
-import time
 import urllib.parse
 from typing import Any
 
@@ -84,6 +83,15 @@ CREATE TABLE IF NOT EXISTS mi_teams_outbox (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS mi_teams_outbox_pending ON mi_teams_outbox (sent_at) WHERE sent_at IS NULL;
+ALTER TABLE mi_m365_token ADD COLUMN IF NOT EXISTS issued_by TEXT;     -- emulator | live: never mixed
+ALTER TABLE mi_m365_token ADD COLUMN IF NOT EXISTS aad_oid TEXT;
+CREATE TABLE IF NOT EXISTS mi_aad_link (       -- Entra object id ↔ Cockpit login (from sign-in or Connect)
+  oid TEXT PRIMARY KEY,
+  login TEXT NOT NULL,
+  upn TEXT,
+  name TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS mi_transcript (
   id BIGSERIAL PRIMARY KEY,
   incident TEXT NOT NULL,
@@ -193,16 +201,81 @@ def _aad_error(r) -> str:
 def store_tokens(login: str, tok: dict, source: str) -> dict:
     me = graph_get(None, "/me", access_token=tok["access_token"])
     exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(tok.get("expires_in", 3600)) - 60)
+    issued = "emulator" if mode() == "emulator" else "live"
     db.q("INSERT INTO mi_m365_token (login, upn, display, access_token, refresh_token, expires_at, scopes, source, "
-         "connected_at, last_error) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),NULL) ON CONFLICT (login) DO UPDATE SET "
+         "connected_at, last_error, issued_by, aad_oid) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,now(),NULL,%s,%s) "
+         "ON CONFLICT (login) DO UPDATE SET "
          "upn=EXCLUDED.upn, display=EXCLUDED.display, access_token=EXCLUDED.access_token, "
-         "refresh_token=COALESCE(EXCLUDED.refresh_token, mi_m365_token.refresh_token), expires_at=EXCLUDED.expires_at, "
-         "scopes=EXCLUDED.scopes, source=EXCLUDED.source, connected_at=now(), last_error=NULL",
+         # a refresh token from the other mode must never survive a reconnect
+         "refresh_token=CASE WHEN mi_m365_token.issued_by IS DISTINCT FROM EXCLUDED.issued_by THEN EXCLUDED.refresh_token "
+         "ELSE COALESCE(EXCLUDED.refresh_token, mi_m365_token.refresh_token) END, expires_at=EXCLUDED.expires_at, "
+         "scopes=EXCLUDED.scopes, source=EXCLUDED.source, connected_at=now(), last_error=NULL, "
+         "issued_by=EXCLUDED.issued_by, aad_oid=EXCLUDED.aad_oid",
          (login, me.get("userPrincipalName"), me.get("displayName"), runtime.encrypt(tok["access_token"]),
-          runtime.encrypt(tok["refresh_token"]) if tok.get("refresh_token") else None, exp, tok.get("scope", ""), source))
+          runtime.encrypt(tok["refresh_token"]) if tok.get("refresh_token") else None, exp, tok.get("scope", ""), source,
+          issued, me.get("id")))
+    link_identity(me.get("id"), login, me.get("userPrincipalName"), me.get("displayName"))
     events.emit(None, login, "m365_connected", f"{me.get('displayName')} connected Microsoft 365 ({source})",
                 actor_type="human")
     return me
+
+
+def _issuer(r: dict) -> str:
+    """Which mode issued a stored token: the emulator's tokens start with 'emu.'. Backfills the column."""
+    if r.get("issued_by"):
+        return r["issued_by"]
+    raw = ""
+    for k in ("refresh_token", "access_token"):
+        if r.get(k):
+            try:
+                raw = runtime.decrypt(r[k]) or ""
+            except Exception:
+                raw = ""
+            if raw:
+                break
+    who = "emulator" if raw.startswith("emu.") else "live"
+    db.q("UPDATE mi_m365_token SET issued_by=%s WHERE login=%s", (who, r["login"]))
+    return who
+
+
+def tokens() -> list[dict]:
+    """Stored connections usable in the current mode. A connection made against the emulator is ignored in live mode
+    (and the other way round): sending an emulator token to Entra fails as a malformed request (AADSTS9002313)."""
+    m = "emulator" if mode() == "emulator" else "live"
+    return [r for r in db.q("SELECT * FROM mi_m365_token ORDER BY connected_at DESC") if _issuer(r) == m]
+
+
+def foreign_tokens() -> list[dict]:
+    m = "emulator" if mode() == "emulator" else "live"
+    return [r for r in db.q("SELECT * FROM mi_m365_token") if _issuer(r) != m]
+
+
+def link_identity(oid: str | None, login: str, upn: str | None = None, name: str | None = None) -> None:
+    """Remember a person's Entra object id, so Teams messages and commands map to their Cockpit login by themselves."""
+    if oid and login:
+        db.q("INSERT INTO mi_aad_link (oid, login, upn, name) VALUES (%s,%s,%s,%s) ON CONFLICT (oid) DO UPDATE SET "
+             "login=EXCLUDED.login, upn=EXCLUDED.upn, name=EXCLUDED.name, updated_at=now()", (oid, login, upn, name))
+
+
+def cockpit_login(name: str | None, oid: str | None = None) -> tuple[str | None, str]:
+    """The Cockpit login of a Teams user. Only people whose Teams identity is *not* their Cockpit identity need the
+    explicit "Teams name → Cockpit login" setting. Order: the setting, their Entra object id (seen at sign-in or
+    Connect), their name matching exactly one Cockpit user or connected person. Returns (login, how)."""
+    explicit = settings.teams_approvers or {}
+    if name and name in explicit:
+        return explicit[name], "Teams name → Cockpit login setting"
+    if oid:
+        r = db.q1("SELECT login FROM mi_aad_link WHERE oid=%s", (oid,))
+        if r:
+            return r["login"], "same Entra identity"
+    if name:
+        n = name.strip().lower()
+        hits = {r["login"] for r in db.q("SELECT login FROM mi_user WHERE enabled AND lower(name)=%s", (n,))}
+        hits |= {r["login"] for r in db.q("SELECT login FROM mi_aad_link WHERE lower(name)=%s", (n,))}
+        hits |= {r["login"] for r in tokens() if (r.get("display") or "").strip().lower() == n}
+        if len(hits) == 1:
+            return hits.pop(), "same name"
+    return None, "no Cockpit user with this Entra identity or name"
 
 
 def disconnect(login: str) -> None:
@@ -210,18 +283,23 @@ def disconnect(login: str) -> None:
 
 
 def status(login: str) -> dict:
-    r = db.q1("SELECT login, upn, display, expires_at, scopes, source, connected_at, last_error FROM mi_m365_token "
-              "WHERE login=%s", (login,))
+    r = next((x for x in tokens() if x["login"] == login), None)
     if not r:
-        return {"connected": False, "mode": mode()}
+        other = next((x for x in foreign_tokens() if x["login"] == login), None)
+        return {"connected": False, "mode": mode(),
+                **({"note": f"connected earlier in {_issuer(other)} mode: connect again"} if other else {})}
+    r = {k: r[k] for k in ("login", "upn", "display", "expires_at", "scopes", "source", "connected_at", "last_error")}
     sc = set((r["scopes"] or "").split())
     return {"connected": True, "mode": mode(), **r, "can_send": "ChannelMessage.Send" in sc,
             "can_read": READ_SCOPE in sc, "can_transcripts": TRANSCRIPT_SCOPE in sc}
 
 
 def access_token(login: str) -> str:
-    r = db.q1("SELECT * FROM mi_m365_token WHERE login=%s", (login,))
+    r = next((x for x in tokens() if x["login"] == login), None)
     if not r:
+        if any(x["login"] == login for x in foreign_tokens()):
+            raise RuntimeError(f"{login} connected Microsoft 365 in {'live' if mode() == 'emulator' else 'emulator'} mode: "
+                               "connect again in this mode")
         raise RuntimeError(f"{login} has not connected Microsoft 365")
     if r["expires_at"] and r["expires_at"] > dt.datetime.now(dt.timezone.utc) and r["access_token"]:
         return runtime.decrypt(r["access_token"])
@@ -460,7 +538,7 @@ def _poster(incident: str, binding: dict) -> str | None:
     dec = db.q1("SELECT decided_by FROM mi_approval WHERE id=%s", (f"{incident}-declare",))
     if dec and dec["decided_by"]:
         cands.append(dec["decided_by"].split(" (")[0])
-    tokens = {r["login"]: r for r in db.q("SELECT login, display, scopes FROM mi_m365_token")}
+    tokens = {r["login"]: r for r in globals()["tokens"]()}
     by_display = {r["display"]: r["login"] for r in tokens.values() if r["display"]}
     for c in cands:
         if not c:
@@ -647,7 +725,13 @@ def pull_messages(incident: str) -> int:
             text = _strip_html(raw)
             if not text or text.startswith("[MI Agent]"):
                 continue
-            who = ((m.get("from") or {}).get("user") or {}).get("displayName") or "Teams user"
+            u = (m.get("from") or {}).get("user") or {}
+            who = u.get("displayName") or "Teams user"
+            login, _how = cockpit_login(who, u.get("id"))
+            if login:                                  # shown as the Cockpit person, e.g. for @mentions and ownership
+                from mi import access
+                d = access.by_login(login).get("display")
+                who = d if d and d != login else who
             warroom.post(incident, who, "teams", text[:2000], team="Teams")
             n += 1
             newest = max(newest or ts, ts)

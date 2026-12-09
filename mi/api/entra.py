@@ -107,6 +107,11 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
     if not ident:
         return RedirectResponse("/login?err=Your+Entra+account+has+no+MI+Cockpit+role", 303)
     _sign_in(request, ident)
+    try:                                           # their Entra object id: Teams messages from them map to this login
+        from mi import m365
+        m365.link_identity(claims.get("oid"), ident["name"], ident.get("upn"), claims.get("name"))
+    except Exception as exc:
+        log.warning("could not link the Entra identity: %s", exc)
     tok = r.json()
     if tok.get("refresh_token") and "ChannelMessage.Send" in tok.get("scope", ""):
         try:                                       # same token, kept for Teams (delegated Graph)
