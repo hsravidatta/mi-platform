@@ -596,6 +596,15 @@ def diag_m365(deep: bool = True) -> dict:
                hint="Authentication → Web → add this URI next to the sign-in one")
         st.add("Delegated permissions to add", OK, ", ".join(m365.scopes()),
                hint="ChannelMessage.Read.All and OnlineMeetingTranscript.Read.All need an admin to grant consent once")
+        need_admin = [x for x in m365.scopes() if x in m365.ADMIN_CONSENT_SCOPES]
+        if settings.m365_scopes_at_signin:
+            st.add("Asked at Cockpit sign-in", OK, ", ".join(m365.scopes(admin_consent=False)),
+                   hint=("never the admin-only ones (" + ", ".join(need_admin) + "): sign-in is not blocked while consent "
+                         "is missing; if Entra still refuses, sign-in retries without Teams") if need_admin else "")
+        if need_admin:
+            st.add("Needs admin consent", WARN, ", ".join(need_admin),
+                   hint="Entra admin center → App registrations → this app → API permissions → Grant admin consent. "
+                        "Until then Connect falls back to posting only; reconnect after consent")
         if not network_steps(st, "https://graph.microsoft.com"):
             return st.result()
     else:

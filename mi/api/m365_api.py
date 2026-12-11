@@ -29,7 +29,7 @@ def _can_bind(u: dict) -> bool:
 
 # ------------------------------------------------------------------ connect
 @router.get("/auth/m365/connect")
-def connect(request: Request, login_hint: str = "", next: str = "/"):
+def connect(request: Request, login_hint: str = "", next: str = "/", basic: int = 0):
     u = _user(request)
     _no_impersonation(u)
     if m365.mode() == "off":
@@ -41,7 +41,8 @@ def connect(request: Request, login_hint: str = "", next: str = "/"):
                             .replace("%TR%", "checked" if settings.m365_read_transcripts else ""))
     if not (settings.entra_tenant_id and settings.entra_client_id):
         raise HTTPException(400, "Set the Entra ID app (tenant ID and client ID) in Admin → Sign-in first")
-    return RedirectResponse(m365.authorize_url(request.session, login_hint or u.get("upn") or "", next), 303)
+    return RedirectResponse(m365.authorize_url(request.session, login_hint or u.get("upn") or "", next,
+                                               admin_consent=not basic), 303)
 
 
 EMU = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -86,11 +87,17 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "",
     u = _user(request)
     pending = request.session.pop("m365", None)
     if error:
+        from mi.api.entra import CONSENT_ERRORS
+        asked_admin = bool(pending) and any(s in pending.get("scope", "") for s in m365.ADMIN_CONSENT_SCOPES)
+        if asked_admin and any(e in f"{error} {error_description}" for e in CONSENT_ERRORS):
+            # reading channels / transcripts needs an admin's consent that isn't there yet: connect without them
+            from urllib.parse import quote
+            return RedirectResponse(f"/auth/m365/connect?basic=1&next={quote(pending.get('next') or '/')}", 303)
         return RedirectResponse(f"/#/m365?err={html.escape((error_description or error)[:200])}", 303)
     if not pending or state != pending["state"]:
         return RedirectResponse("/#/m365?err=expired", 303)
     try:
-        tok = m365.exchange_code(code, pending["verifier"])
+        tok = m365.exchange_code(code, pending["verifier"], pending.get("scope"))
         m365.store_tokens(u["name"], tok, "connect")
         _first_photo(u["name"])
     except Exception as exc:

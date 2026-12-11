@@ -57,24 +57,33 @@ def _sign_in(request: Request, ident: dict) -> None:
                 actor_type="human")
 
 
-def _signin_scopes() -> str:
+BASIC_SCOPES = "openid profile email"
+# Entra answers these when the user may not approve what was asked (e.g. "Need admin approval", user consent off)
+CONSENT_ERRORS = ("access_denied", "consent_required", "interaction_required", "AADSTS65001", "AADSTS90094", "AADSTS90095")
+
+
+def _signin_scopes(teams: bool = True) -> str:
+    """Plain sign-in, or sign-in that also connects Teams. Never asks for permissions only an admin can approve
+    (ChannelMessage.Read.All, OnlineMeetingTranscript.Read.All): those would block everyone's sign-in until consent
+    is granted. People get them with Connect Microsoft 365 once the admin has consented."""
     from mi import m365
-    if settings.m365_scopes_at_signin and m365.mode() == "live":
-        return " ".join(m365.scopes())          # one sign-in also connects Teams (needs consent for these)
-    return "openid profile email"
+    if teams and settings.m365_scopes_at_signin and m365.mode() == "live":
+        return " ".join(m365.scopes(admin_consent=False))
+    return BASIC_SCOPES
 
 
 @router.get("/auth/entra/login")
-def entra_login(request: Request, next: str = "/"):
+def entra_login(request: Request, next: str = "/", basic: int = 0):
     if not (settings.auth_entra_enabled and settings.entra_tenant_id and settings.entra_client_id):
         raise HTTPException(404, "Entra ID sign-in is not configured (AUTH_ENTRA_ENABLED, ENTRA_TENANT_ID, ENTRA_CLIENT_ID)")
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
-    request.session["entra"] = {"state": state, "nonce": nonce, "verifier": verifier,
+    scope = _signin_scopes(teams=not basic)
+    request.session["entra"] = {"state": state, "nonce": nonce, "verifier": verifier, "scope": scope,
                                 "next": next if next.startswith("/") else "/"}
     q = {"client_id": settings.entra_client_id, "response_type": "code", "redirect_uri": _redirect_uri(),
-         "response_mode": "query", "scope": _signin_scopes(), "state": state, "nonce": nonce,
+         "response_mode": "query", "scope": scope, "state": state, "nonce": nonce,
          "code_challenge": challenge, "code_challenge_method": "S256"}
     return RedirectResponse(f"{_authority()}/oauth2/v2.0/authorize?{urlencode(q)}", 303)
 
@@ -83,6 +92,13 @@ def entra_login(request: Request, next: str = "/"):
 async def entra_callback(request: Request, code: str = "", state: str = "", error: str = "", error_description: str = ""):
     pending = request.session.pop("entra", None)
     if error:
+        asked_teams = bool(pending) and pending.get("scope", BASIC_SCOPES) != BASIC_SCOPES
+        if asked_teams and any(e in f"{error} {error_description}" for e in CONSENT_ERRORS):
+            # the Teams permissions were refused (or need an admin): sign in without them, connect Teams later
+            log.warning("Entra refused the Teams permissions at sign-in (%s: %s); retrying a plain sign-in",
+                        error, error_description[:200])
+            from urllib.parse import quote
+            return RedirectResponse(f"/auth/entra/login?basic=1&next={quote(pending.get('next') or '/')}", 303)
         return RedirectResponse(f"/login?err={html.escape(error_description or error)[:200]}", 303)
     if not pending or not secrets.compare_digest(state, pending["state"]):
         return RedirectResponse("/login?err=Sign-in+expired,+please+try+again", 303)
@@ -92,7 +108,7 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
             "client_id": settings.entra_client_id,
             **({"client_secret": settings.entra_client_secret} if settings.entra_client_secret else {}),
             "grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
-            "code_verifier": pending["verifier"], "scope": _signin_scopes()})
+            "code_verifier": pending["verifier"], "scope": pending.get("scope") or BASIC_SCOPES})
     if r.status_code != 200:
         log.warning("Entra token exchange failed: %s %s", r.status_code, r.text[:300])
         return RedirectResponse("/login?err=Entra+ID+token+exchange+failed", 303)

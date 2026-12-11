@@ -60,3 +60,35 @@ def test_teams_people_map_without_explicit_setting(monkeypatch):
     assert m365.cockpit_login("Same Name")[0] is None                       # ambiguous: never guessed
     monkeypatch.setattr(m365.settings, "teams_approvers", {"Same Name": "p.n3"})
     assert m365.cockpit_login("Same Name") == ("p.n3", "Teams name → Cockpit login setting")
+
+
+def test_sign_in_never_asks_for_admin_only_permissions(monkeypatch):
+    from mi.api import entra
+    monkeypatch.setattr(m365, "mode", lambda: "live")
+    for k, v in {"m365_scopes_at_signin": True, "m365_read_messages": True, "m365_read_transcripts": True,
+                 "email_mode": "graph"}.items():
+        monkeypatch.setattr(m365.settings, k, v, raising=False)
+    full = m365.scopes()
+    signin = entra._signin_scopes().split()
+    assert "ChannelMessage.Read.All" in full and "OnlineMeetingTranscript.Read.All" in full
+    assert not set(signin) & set(m365.ADMIN_CONSENT_SCOPES)
+    assert {"ChannelMessage.Send", "Mail.Send", "offline_access"} <= set(signin)
+    assert entra._signin_scopes(teams=False) == "openid profile email"
+    monkeypatch.setattr(m365.settings, "m365_scopes_at_signin", False)
+    assert entra._signin_scopes() == "openid profile email"
+
+
+def test_refused_consent_at_sign_in_retries_plain(monkeypatch):
+    import asyncio
+
+    from mi.api import entra
+
+    class Req:
+        session = {"entra": {"state": "s", "scope": "openid profile email offline_access ChannelMessage.Send", "next": "/#/mi"}}
+    r = asyncio.run(entra.entra_callback(Req(), error="access_denied", error_description="AADSTS65004: User declined"))
+    assert r.headers["location"].startswith("/auth/entra/login?basic=1&next=/%23/mi")
+
+    class Plain:
+        session = {"entra": {"state": "s", "scope": "openid profile email", "next": "/"}}
+    r = asyncio.run(entra.entra_callback(Plain(), error="access_denied", error_description="AADSTS65004"))
+    assert r.headers["location"].startswith("/login?err=")                    # a plain sign-in is never retried

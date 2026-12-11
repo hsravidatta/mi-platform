@@ -170,6 +170,13 @@ not to the team; if you leave, recreate it.
    identity differs needs an entry in Admin → Integrations → Teams → *Teams name → Cockpit login (exceptions only)*
    (or `TEAMS_APPROVERS="Teams name:cockpit.login,…"`).
 
+**Admin consent and sign-in.** *Ask for Teams permissions at Cockpit sign-in* asks only for permissions people can
+approve themselves; `ChannelMessage.Read.All` and `OnlineMeetingTranscript.Read.All` are never asked at sign-in, so a
+missing admin consent cannot block anyone from signing in. If Entra still refuses (e.g. user consent is turned off in
+the tenant: "Need admin approval"), the sign-in is retried without Teams permissions, and Connect Microsoft 365 falls
+back to posting only. Grant admin consent once (App registrations → API permissions → Grant admin consent), then
+people reconnect to get reading as well.
+
 Microsoft 365 connections are kept per mode: a connection made against the Teams emulator is never used (or refreshed
 against Entra) in live mode — after switching to live, people connect again; *Test & health* lists any left over.
 

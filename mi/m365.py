@@ -129,7 +129,12 @@ def authority() -> str:
     return f"https://login.microsoftonline.com/{settings.entra_tenant_id or 'organizations'}"
 
 
-def scopes() -> list[str]:
+ADMIN_CONSENT_SCOPES = (READ_SCOPE, TRANSCRIPT_SCOPE)    # only an admin can approve these
+
+
+def scopes(admin_consent: bool = True) -> list[str]:
+    """What Connect asks for. admin_consent=False: only what people can approve themselves (used at Cockpit sign-in,
+    so a missing admin consent never blocks signing in)."""
     s = list(BASE_SCOPES)
     if getattr(settings, "m365_read_messages", False):
         s.append(READ_SCOPE)
@@ -137,7 +142,7 @@ def scopes() -> list[str]:
         s.append(TRANSCRIPT_SCOPE)
     if getattr(settings, "email_mode", "") == "graph":
         s.append("Mail.Send")               # share RCA reports from the sender's own mailbox
-    return s
+    return s if admin_consent else [x for x in s if x not in ADMIN_CONSENT_SCOPES]
 
 
 def redirect_uri() -> str:
@@ -154,25 +159,26 @@ def _secret() -> dict:
     return {"client_secret": settings.entra_client_secret} if settings.entra_client_secret else {}
 
 
-def authorize_url(session: dict, login_hint: str = "", nxt: str = "/") -> str:
+def authorize_url(session: dict, login_hint: str = "", nxt: str = "/", admin_consent: bool = True) -> str:
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(24)
-    session["m365"] = {"state": state, "verifier": verifier, "next": nxt if nxt.startswith("/") else "/"}
+    scope = " ".join(scopes(admin_consent))
+    session["m365"] = {"state": state, "verifier": verifier, "next": nxt if nxt.startswith("/") else "/", "scope": scope}
     q = {"client_id": settings.entra_client_id, "response_type": "code", "redirect_uri": redirect_uri(),
-         "response_mode": "query", "scope": " ".join(scopes()), "state": state, "code_challenge": challenge,
+         "response_mode": "query", "scope": scope, "state": state, "code_challenge": challenge,
          "code_challenge_method": "S256", "prompt": "select_account"}
     if login_hint:
         q["login_hint"] = login_hint
     return f"{authority()}/oauth2/v2.0/authorize?{urllib.parse.urlencode(q)}"
 
 
-def exchange_code(code: str, verifier: str) -> dict:
+def exchange_code(code: str, verifier: str, scope: str | None = None) -> dict:
     with _client() as c:
         r = c.post(f"{authority()}/oauth2/v2.0/token", data={
             "client_id": settings.entra_client_id, **_secret(),
             "grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri(),
-            "code_verifier": verifier, "scope": " ".join(scopes())})
+            "code_verifier": verifier, "scope": scope or " ".join(scopes())})
     if r.status_code != 200:
         raise RuntimeError(_aad_error(r))
     return r.json()
