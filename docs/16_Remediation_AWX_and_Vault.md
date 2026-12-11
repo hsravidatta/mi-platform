@@ -206,3 +206,63 @@ makes the AWX emulator carry a change number the way your AWX would.
 1. Canary, batches and verification stay sequenced by the platform (not an AWX workflow template).
 2. Lab vs production hosts: the host's `mi_env` variable (Lab / Real), with Real off by the master switch.
 3. Change control stays in ServiceNow (and AWX); the platform reads and links change records only.
+
+## 10. Test it end to end with your own nginx host (lab/dev, AWX emulator)
+
+What happens: nginx stops → a ticket arrives → the MI is declared (human) → an AWX *Check service* job confirms
+nginx is down → the runbook matches → dry run → restart approved (human) → restart job → check job → monitoring →
+**resolved automatically**, with the check output in the ServiceNow close notes and the RCA. Declaration is always a
+human decision; nothing else needs a click.
+
+**On the device** (Linux with systemd and nginx): a user for automation (e.g. `mi-automation`) with your SSH public
+key in `~/.ssh/authorized_keys`, `python3`, and sudo for Ansible's privilege escalation (`NOPASSWD: ALL` for that user
+on a lab box, or put its sudo password in the vault secret). The machine running the AWX emulator must reach it on
+port 22.
+
+**In the Cockpit**
+1. Admin → Remediation → **AWX**: mode *emulator*.
+2. **Vault & credentials**: add a vault secret (user, SSH private key, sudo password if needed), then an AWX
+   credential (OS Linux, source = that secret, privilege escalation *sudo*). Jobs use the credential mapped on the
+   action (Action mapping → `linux.service.restart`), else the first Linux credential: set your credential there,
+   or authorise the existing lab key on your device.
+3. **Hosts & target groups → Add host**: name (e.g. `dev-web-01`), OS Linux, **Lab**, address (IP or DNS), CMDB CI
+   optional (Lab hosts skip the CMDB check), **Health URL** e.g. `http://10.0.0.5/` (optional; without it the check
+   is `systemctl is-active nginx` only). Then **Add to AWX inventory**, **Trace…** (every step green) and
+   **Test… → ping**. Hosts you add are always reached over real SSH.
+4. **Runbooks → New service runbook…**: service `nginx`, host `dev-web-01`, tier 2. It writes the symptoms ("nginx
+   down on dev-web-01"…), the AWX check, the restart with approval and the verification, and puts the host in the
+   restart action's target group. With Runbooks in Git on: *Commit to Git*.
+5. For a quick test: Admin → **Workflow editor → Verify and monitor** → monitoring minutes 1 (default 10).
+
+**Run it**
+1. On the device: `sudo systemctl stop nginx`.
+2. Runbooks → the new runbook → **Raise test incident…** (P1). It creates the ServiceNow ticket a monitoring tool
+   would raise (in production Dynatrace / OpsRamp / ITOM does this; the platform does not watch hosts itself).
+3. **Approvals**: declare the MI. The Runbook agent runs the check job (nginx stopped → match), the approval card shows
+   the target host, the dry-run result and the plan. Approve.
+4. Watch the MI: **Remediation jobs** tab (dry run, restart, check, with output), timeline, then *Monitoring* and
+   *Resolved*. In ServiceNow the incident's close notes carry the fix job, the check job and its output.
+
+**If something fails**: Trace (SSH, key, python3, sudo); "not checked (Real host)" means the host is marked Real;
+a failed check after a good restart usually means a wrong Health URL.
+
+## 11. Finding the right job template in your AWX (production)
+
+The platform decides *what* to do (runbook → action, e.g. `linux.service.restart` with `service: nginx`); AWX holds
+*how* (job templates, playbooks, inventories, credentials). Today the link is **Action mapping**: action → job
+template **name** per OS, resolved with `GET /api/v2/job_templates/?name=<name>`, launched with `limit` (the approved
+hosts) and `extra_vars` (`service`, `mi_incident`, `mi_step`); hosts come from `GET /inventories/{id}/hosts/`.
+
+Proposed for a real AWX estate (not built):
+- **A labelled catalog.** Templates the platform may launch carry the label `mi-remediation` plus `mi-action:<action>`,
+  `mi-os:<linux|windows>` and, for service-specific ones, `mi-service:<name>`. The platform lists them with
+  `GET /api/v2/job_templates/?labels__name=mi-remediation` (hourly and on demand) and Action mapping offers them in a
+  list instead of a typed name.
+- **Resolution at run time:** action + host OS (+ service) → the most specific template: `mi-service:nginx` first,
+  else the generic restart template with `service` as a variable. A runbook may also name one explicitly
+  (`awx_template:`).
+- **Validation before the approval card:** `GET /job_templates/{id}/launch/` and `/survey_spec/` (does it accept
+  `limit` and `service`?), the host is in its inventory (`GET /inventories/{id}/hosts/?name=web-01`), the platform's
+  AWX user may execute it, and the project's last update succeeded.
+- **Audit:** the template id, playbook and the project's `scm_revision` are recorded with each job and shown in the
+  RCA, so "which playbook version fixed it" is answerable later.
