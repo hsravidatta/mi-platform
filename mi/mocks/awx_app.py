@@ -479,7 +479,7 @@ def _real(jid: int, hosts: list[dict], playbook: str, xv: dict, check: bool) -> 
         inv = {"all": {"hosts": {}}}
         for h in hosts:
             v = json.loads(h["variables"])
-            hv = {k: v[k] for k in v if k.startswith("ansible_") or k in ("mi_lab_svc",)}
+            hv = {k: v[k] for k in v if k.startswith("ansible_") or k in ("mi_lab_svc", "mi_health_url")}
             hv["ansible_user"] = ci.get("username", "")
             if v.get("ansible_connection") in ("winrm", "psrp"):
                 hv["ansible_password"] = ci.get("password", "")
