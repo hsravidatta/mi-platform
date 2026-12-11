@@ -480,6 +480,12 @@ changes linked to an MI); the integration user needs `itil` read access.
 *Test RAG agent* and a search box show what the agents would get. Env: `RAG_URL`. Confluence, SharePoint and other
 documentation are indexed by your RAG agent; the platform has no connection to them.
 
+## 12d. AWX catalog (Admin → Remediation → AWX catalog)
+`awx_catalog_label` (mi-remediation; empty = every readable template), `awx_catalog_delta_s` (60: activity stream),
+`awx_catalog_full_hours` (24: full pass), `awx_catalog_webhook_secret` (the `X-MI-Token` AWX's webhook notification
+sends; required with a real AWX). The AWX user needs read on job templates, projects and the activity stream
+(auditor on the organization is enough) and execute on the templates it launches.
+
 ## 12c. Runbooks in Git (Admin → Connections → Runbooks in Git)
 `rbgit_mode` (off · **emulator** · live), `rbgit_url`, `rbgit_branch` (main), `rbgit_path` (runbooks),
 `rbgit_username`, `rbgit_token` or `rbgit_token_vault`, `rbgit_ssh_vault`, `rbgit_push` (direct · branch),

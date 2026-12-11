@@ -246,23 +246,49 @@ port 22.
 **If something fails**: Trace (SSH, key, python3, sudo); "not checked (Real host)" means the host is marked Real;
 a failed check after a good restart usually means a wrong Health URL.
 
-## 11. Finding the right job template in your AWX (production)
+## 11. AWX catalog: finding the right job template fast (Admin → Remediation → AWX catalog)
 
 The platform decides *what* to do (runbook → action, e.g. `linux.service.restart` with `service: nginx`); AWX holds
-*how* (job templates, playbooks, inventories, credentials). Today the link is **Action mapping**: action → job
-template **name** per OS, resolved with `GET /api/v2/job_templates/?name=<name>`, launched with `limit` (the approved
-hosts) and `extra_vars` (`service`, `mi_incident`, `mi_step`); hosts come from `GET /inventories/{id}/hosts/`.
+*how* (job templates, playbooks, inventories, credentials). With thousands of templates and runbooks, nothing is
+searched in AWX at incident time: a **local catalog** of the templates' metadata (the playbooks stay in AWX and run
+there) and a **runbook index** are searched in milliseconds (measured: 5,000 templates ≈ 8 ms, 5,000 runbooks ≈ 3 ms).
 
-Proposed for a real AWX estate (not built):
-- **A labelled catalog.** Templates the platform may launch carry the label `mi-remediation` plus `mi-action:<action>`,
-  `mi-os:<linux|windows>` and, for service-specific ones, `mi-service:<name>`. The platform lists them with
-  `GET /api/v2/job_templates/?labels__name=mi-remediation` (hourly and on demand) and Action mapping offers them in a
-  list instead of a typed name.
-- **Resolution at run time:** action + host OS (+ service) → the most specific template: `mi-service:nginx` first,
-  else the generic restart template with `service` as a variable. A runbook may also name one explicitly
-  (`awx_template:`).
-- **Validation before the approval card:** `GET /job_templates/{id}/launch/` and `/survey_spec/` (does it accept
-  `limit` and `service`?), the host is in its inventory (`GET /inventories/{id}/hosts/?name=web-01`), the platform's
-  AWX user may execute it, and the project's last update succeeded.
-- **Audit:** the template id, playbook and the project's `scm_revision` are recorded with each job and shown in the
-  RCA, so "which playbook version fixed it" is answerable later.
+**What is catalogued.** Every job template with the label `mi-remediation` (setting; empty = every template the AWX
+user can read): name, description, labels, survey, inventory, project and its Git revision (`scm_revision`), playbook.
+Structured fields come from labels — `mi-action:<action>`, `mi-os:<linux|windows|sap>`, `mi-service:<name>`,
+`mi-tier:<n>`, `mi-read-only` — else from the template named in Action mapping, else from the name
+("Windows - Restart service").
+
+**Kept current, three ways**
+| Way | When | Cost |
+|---|---|---|
+| Webhook `POST /api/hooks/awx` (header `X-MI-Token`) | AWX notification of type Webhook on project-update success (Notifications → Add; then on each project: Notifications → Success) | immediate |
+| Activity stream `GET /activity_stream/?id__gt=<last>&order_by=id` | every *Check AWX for changes every* seconds (60) — catches edits in the AWX UI too | one small call |
+| Full pass (all templates and surveys) | every *Full comparison every* hours (24), when the watermark is lost, or *Full sync* | ≈ 20 s for 5,000 templates |
+
+A template created, changed or deleted in AWX, or a project update (new playbook revision), is in the catalog within a
+second (webhook) or a minute (activity stream).
+
+**How the Runbook agent uses it**
+1. From the ticket and the MI it reads the **CIs**, the **service** (one a runbook or template knows, else
+   "*word* down / not running") and the **hosts** (Admin → Hosts names or their CI).
+2. **Runbook index** (Postgres full text + structured fields, rebuilt when runbooks change): a runbook bound to other
+   CIs, written for other hosts than the ones named, or for another service is never chosen.
+3. No written runbook fits, but the service and hosts are known and the hosts are in the restart action's target group:
+   it **proposes a runbook from the catalog** (marked "from the AWX catalog": read-only check first, restart with
+   approval, verification by the check) — same safety as a written one.
+4. **Planning a step** (approval card): the template is taken from the catalog — one **made for the service**
+   (`mi-service:nginx`) before the generic one for the action — and read live from AWX before anyone approves (a stale
+   catalog entry falls back to the Action mapping's template, with a note). The card says which template and why.
+
+Action mapping stays the rule for *whether* an action may run, on which target group and with which credential; the
+catalog only chooses *which* template does it. Lab: the AWX emulator has labels, surveys, projects, the activity
+stream, `POST /projects/{id}/update/`, notifications (`POST /_lab/notify {url, headers}`) and
+`POST /_lab/catalog/generate {count}` for scale tests.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/admin/awx-catalog?q=` | status and templates |
+| POST | `/api/admin/awx-catalog/sync?full=0\|1` | change sync / full sync |
+| POST | `/api/admin/awx-catalog/search {text, action, os, service}` | what the agent would find and launch |
+| POST | `/api/hooks/awx` | AWX notification webhook |

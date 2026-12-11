@@ -393,6 +393,24 @@ class TeamsSyncWorkflow:
         workflow.continue_as_new()
 
 
+@workflow.defn(name="AwxCatalogWorkflow")
+class AwxCatalogWorkflow:
+    """Keeps the local AWX job template catalog current: AWX's activity stream every N seconds (one small call), a
+    full pass every N hours. The AWX webhook (/api/hooks/awx) syncs at once in between."""
+
+    @workflow.run
+    async def run(self) -> None:
+        for _ in range(500):
+            wait = 60
+            try:
+                wait = await workflow.execute_activity("awx_catalog_tick", start_to_close_timeout=timedelta(minutes=10),
+                                                       retry_policy=RetryPolicy(maximum_attempts=1))
+            except ActivityError:
+                pass
+            await workflow.sleep(timedelta(seconds=int(wait or 60)))
+        workflow.continue_as_new()
+
+
 @workflow.defn
 class CommsWorkflow:
     """Comms agent cadence for every open MI (every 20 s): drafts initial / scheduled / milestone / final updates,
@@ -410,4 +428,4 @@ class CommsWorkflow:
         workflow.continue_as_new()
 
 
-ALL = [CommsWorkflow, TeamsSyncWorkflow, HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]
+ALL = [CommsWorkflow, AwxCatalogWorkflow, TeamsSyncWorkflow, HealthCheckWorkflow, ApprovalWorkflow, MajorIncidentWorkflow, ITSMSyncWorkflow, OpsRampPollWorkflow]

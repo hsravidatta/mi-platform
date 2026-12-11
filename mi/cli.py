@@ -21,7 +21,8 @@ from mi.config import settings
 
 
 POLLERS = (("ITSMSyncWorkflow", "itsm-sync"), ("OpsRampPollWorkflow", "opsramp-poll"),
-           ("HealthCheckWorkflow", "health-check"), ("TeamsSyncWorkflow", "teams-sync"), ("CommsWorkflow", "comms-cadence"))
+           ("HealthCheckWorkflow", "health-check"), ("TeamsSyncWorkflow", "teams-sync"), ("CommsWorkflow", "comms-cadence"),
+           ("AwxCatalogWorkflow", "awx-catalog"))
 
 
 async def ensure_pollers(client: Client | None = None, quiet: bool = False) -> dict[str, str]:

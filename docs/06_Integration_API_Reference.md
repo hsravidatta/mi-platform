@@ -213,6 +213,9 @@ organizations/?name= credentials/?name=`, `POST job_templates/{id}/launch/ {limi
 Vault: HashiCorp Vault / OpenBao KV v2 (`/v1/auth/approle/login`, `/v1/<mount>/data|metadata/<prefix><name>`,
 `/v1/sys/health`) or Azure Key Vault (`/secrets/{name}?api-version=7.4`, client-credentials token). docs/16.
 
+AWX catalog sync: `GET job_templates/?labels__name=mi-remediation`, `job_templates/{id}/survey_spec/`, `projects/`
+(`scm_revision`), `activity_stream/?id__gt=<watermark>&order_by=id`; inbound webhook `POST /api/hooks/awx` with
+`X-MI-Token` (AWX notification template of type Webhook on project-update success).
 AWX job results: `GET jobs/{id}/stdout/?format=txt` (output in the Cockpit drawer and RCA), host summaries per job.
 
 ### 3.y ServiceNow change records (read only)

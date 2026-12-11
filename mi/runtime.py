@@ -255,6 +255,17 @@ DEFS: list[Def] = [
     Def("awx_job_timeout_min", "awx", "Job timeout (minutes)", "int", None, "AWX_JOB_TIMEOUT_MIN",
         "a job still running after this is cancelled and the step fails", default=15),
     # Remediation guard rails
+    # AWX job template catalog, kept locally for the Runbook agent (docs/16 §11)
+    Def("awx_catalog_label", "awxcatalog", "Templates the platform may use: label", "str", None, "AWX_CATALOG_LABEL",
+        "only job templates with this label are catalogued (empty = every template the AWX user can read)",
+        default="mi-remediation"),
+    Def("awx_catalog_delta_s", "awxcatalog", "Check AWX for changes every (seconds)", "int", None, "AWX_CATALOG_DELTA_S",
+        "reads AWX's activity stream since the last change seen: one small call", default=60),
+    Def("awx_catalog_full_hours", "awxcatalog", "Full comparison every (hours)", "int", None, "AWX_CATALOG_FULL_HOURS",
+        "safety net: re-reads every template", default=24),
+    Def("awx_catalog_webhook_secret", "awxcatalog", "Webhook token", "secret", None, "AWX_CATALOG_WEBHOOK_SECRET",
+        "AWX notification (webhook) on project update success sends it as the X-MI-Token header; the platform then "
+        "syncs at once"),
     Def("rem_check_mode", "remediation", "Dry run (check mode) before approval", "bool", None, "REM_CHECK_MODE",
         "AWX runs the job in check mode on the targets; the approver sees what would change", default=True),
     Def("rem_canary", "remediation", "Canary host first", "bool", None, "REM_CANARY",

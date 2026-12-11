@@ -61,17 +61,58 @@ def _interpret(action: str, out: Any) -> tuple[bool, str]:
     return False, str(out)[:160]
 
 
+DOWN = r"(?:is\s+)?(?:down|stopped|not running|not responding|failed|crash(?:ed|ing)?|unavailable|dead)"
+
+
+def slots(number: str, text: str) -> dict:
+    """What the incident names: its CIs (scope), the service, the hosts. Hosts are Admin → Hosts names (or their CI)
+    found in the text or on the incident; the service is one a runbook or AWX template knows, else '<word> down'."""
+    import re
+
+    from mi import db, runbook_index
+    row = db.q1("SELECT impacted_cis, ci FROM mi_incident WHERE number=%s", (number,)) or {}
+    scope = sorted(set(row.get("impacted_cis") or []) | ({row["ci"]} if row.get("ci") else set()))
+    low = (text or "").lower()
+    hosts = []
+    for h in db.q("SELECT name, ci FROM mi_rem_host"):
+        names = {h["name"].lower()} | ({h["ci"].lower()} if h.get("ci") else set())
+        if any(re.search(rf"(?<![\w.-]){re.escape(n)}(?![\w-])", low) for n in names) or names & {c.lower() for c in scope}:
+            hosts.append(h["name"])
+    service = None
+    known = runbook_index.known_services()
+    for sv in sorted(known, key=len, reverse=True):
+        if re.search(rf"(?<![\w.-]){re.escape(sv)}(?![\w-])", low):
+            service = sv
+            break
+    if not service:
+        m = re.search(rf"\b([a-z][a-z0-9@._-]{{1,40}})\s+(?:service\s+)?{DOWN}", low)
+        if m and m.group(1) not in ("service", "server", "host", "system", "site", "application", "app", "the"):
+            service = m.group(1)
+    return {"scope": scope, "service": service, "hosts": hosts}
+
+
 def find(s: RB) -> RB:
-    """Best keyword match, accepted only if the runbook covers one of this incident's impacted CIs: a runbook for
-    another system must never be run (or proposed) for this incident, even when that other system is also down."""
-    from mi import db
-    hits = registry.call(AGENT, "kb.search", {"q": s["symptoms"], "type": "runbook"}, incident=s["number"])["results"]
-    row = db.q1("SELECT impacted_cis, ci FROM mi_incident WHERE number=%s", (s["number"],)) or {}
-    scope = set(row.get("impacted_cis") or []) | ({row["ci"]} if row.get("ci") else set())
-    for h in hits:
+    """Indexed search (structured fields, then full text), accepted only if the runbook covers one of this incident's
+    CIs: a runbook for another system must never be run (or proposed) for this incident, even when that other system
+    is also down. No written runbook: a proposal from the AWX catalog when the service and hosts are known."""
+    sl = slots(s["number"], s["symptoms"])
+    res = registry.call(AGENT, "runbook.search", {"q": s["symptoms"], "cis": sl["scope"], "service": sl["service"],
+                                                  "hosts": sl["hosts"]}, incident=s["number"])
+    scope = set(sl["scope"])
+    named = set(sl["hosts"])
+    for h in res.get("results") or []:
         doc = knowledge.get(h["id"]) or {}
+        if named and h.get("hosts") and not named & set(h["hosts"]):
+            continue                                   # written for other hosts than the ones this incident names
+        if sl["service"] and h.get("services") and sl["service"] not in h["services"]:
+            continue                                   # written for other services than the one this incident names
         if not doc.get("cis") or not scope or scope & set(doc["cis"]):
             return {"runbook_id": h["id"], "doc": doc}
+    if sl["service"] and sl["hosts"]:
+        res = registry.call(AGENT, "awx.catalog.propose", {"service": sl["service"], "hosts": sl["hosts"], "incident": s["number"]},
+                            incident=s["number"])
+        if res.get("runbook_id"):
+            return {"runbook_id": res["runbook_id"], "doc": knowledge.get(res["runbook_id"]) or {}}
     return {"runbook_id": None, "doc": {}}
 
 

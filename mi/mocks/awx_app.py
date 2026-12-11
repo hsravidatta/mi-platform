@@ -14,7 +14,10 @@ Hosts in the "MI Lab" inventory are either
             with the machine credential given at launch (the lab-linux containers in docker compose).
 
 Lab controls (presenter / scenario): GET /_lab/services, POST /_lab/break {host, service}, POST /_lab/fail-next {host},
-POST /_lab/template-vars {template, extra_vars}, POST /_lab/reset. Run: uvicorn mi.mocks.awx_app:app --port 8900
+POST /_lab/template-vars {template, extra_vars}, POST /_lab/reset.
+Catalog: job templates carry labels (mi-remediation, mi-action:…, mi-os:…, mi-service:…) and surveys; projects have an
+scm_revision; POST /projects/{id}/update/ changes it, writes the activity stream and calls the notification webhook
+(POST /_lab/notify {url, headers}); POST /_lab/catalog/generate {count} adds templates for a scale test. Run: uvicorn mi.mocks.awx_app:app --port 8900
 """
 from __future__ import annotations
 
@@ -77,30 +80,76 @@ def _hosts() -> list[dict]:
     ] + [_host(h["id"], h["name"], h["variables"]) for h in S["extra_hosts"]]   # added through the API (your own hosts)
 
 
-def _tpl(i: int, name: str, playbook: str, desc: str) -> dict:
+LABEL_IDS: dict[str, int] = {}
+
+
+def _labels(names: list[str]) -> dict:
+    out = []
+    for n in names:
+        LABEL_IDS.setdefault(n, len(LABEL_IDS) + 1)
+        out.append({"id": LABEL_IDS[n], "name": n})
+    return {"count": len(out), "results": out}
+
+
+def _survey(service: str = "", extra: list | None = None) -> dict:
+    spec = [{"variable": "service", "question_name": "Service", "type": "text", "required": not service,
+             "default": service}] if service is not None else []
+    return {"name": "", "description": "", "spec": spec + (extra or [])}
+
+
+T0 = "2026-11-02T09:00:00Z"
+
+
+def _tpl(i: int, name: str, playbook: str, desc: str, labels: list[str] | None = None, survey: dict | None = None,
+         project: tuple[int, str] = (1, "mi-runbooks")) -> dict:
     return {"id": i, "type": "job_template", "name": name, "description": desc, "playbook": playbook, "inventory": 1,
-            "project": 1, "job_type": "run", "ask_limit_on_launch": True, "ask_variables_on_launch": True,
+            "project": project[0], "job_type": "run", "ask_limit_on_launch": True, "ask_variables_on_launch": True,
             "ask_job_type_on_launch": True, "ask_credential_on_launch": True, "become_enabled": True,
-            "summary_fields": {"inventory": {"id": 1, "name": "MI Lab"}, "project": {"id": 1, "name": "mi-runbooks"}}}
+            "survey_enabled": survey is not None, "_survey": survey, "created": T0, "modified": T0,
+            "summary_fields": {"inventory": {"id": 1, "name": "MI Lab"}, "project": {"id": project[0], "name": project[1]},
+                               "labels": _labels(labels or [])}}
+
+
+R, L, W = "mi-remediation", "mi-os:linux", "mi-os:windows"
 
 
 TEMPLATES = [
-    _tpl(1, "SAP - Cancel background job", "sap_cancel_job.yml", "SM37 cancel via sapcontrol/RFC"),
-    _tpl(2, "SAP - Restart dialog work processes", "sap_restart_dialog_wps.yml", "SM50 restart dialog WPs"),
-    _tpl(3, "SAP - Reschedule background job", "sap_reschedule_job.yml", "Reschedule off-peak, lower parallelism"),
-    _tpl(4, "Linux - Restart service", "linux_restart_service.yml", "systemd restart (or lab service manager)"),
-    _tpl(5, "Linux - Check service", "linux_check_service.yml", "Fails unless the service is active and healthy"),
-    _tpl(6, "Linux - Start service", "linux_start_service.yml", "Rollback: make sure the service is started"),
-    _tpl(7, "Linux - Stop service", "linux_stop_service.yml", "Lab fault injection: stop a service"),
-    _tpl(8, "Windows - Restart service", "win_restart_service.yml", "win_service restart over WinRM"),
-    _tpl(9, "Windows - Check service", "win_check_service.yml", "Fails unless the Windows service is running"),
-    _tpl(10, "Linux - Ping", "linux_ping.yml", "Connection test: SSH, Python, sudo"),
-    _tpl(11, "Windows - Ping", "win_ping.yml", "Connection test: WinRM"),
+    _tpl(1, "SAP - Cancel background job", "sap_cancel_job.yml", "SM37 cancel via sapcontrol/RFC",
+         [R, "mi-action:sap.job.cancel", "mi-os:sap", "mi-tier:3"]),
+    _tpl(2, "SAP - Restart dialog work processes", "sap_restart_dialog_wps.yml", "SM50 restart dialog WPs",
+         [R, "mi-action:sap.wp.restart_dialog", "mi-os:sap"]),
+    _tpl(3, "SAP - Reschedule background job", "sap_reschedule_job.yml", "Reschedule off-peak, lower parallelism",
+         [R, "mi-action:sap.job.reschedule", "mi-os:sap"]),
+    _tpl(4, "Linux - Restart service", "linux_restart_service.yml", "systemd restart (or lab service manager)",
+         [R, "mi-action:linux.service.restart", L], _survey()),
+    _tpl(5, "Linux - Check service", "linux_check_service.yml", "Fails unless the service is active and healthy",
+         [R, "mi-action:host.service.status", L, "mi-read-only"], _survey()),
+    _tpl(6, "Linux - Start service", "linux_start_service.yml", "Rollback: make sure the service is started",
+         [R, "mi-action:linux.service.start", L], _survey()),
+    _tpl(7, "Linux - Stop service", "linux_stop_service.yml", "Lab fault injection: stop a service", ["mi-lab-fault", L]),
+    _tpl(8, "Windows - Restart service", "win_restart_service.yml", "win_service restart over WinRM",
+         [R, "mi-action:windows.service.restart", W], _survey()),
+    _tpl(9, "Windows - Check service", "win_check_service.yml", "Fails unless the Windows service is running",
+         [R, "mi-action:host.service.status", W, "mi-read-only"], _survey()),
+    _tpl(10, "Linux - Ping", "linux_ping.yml", "Connection test: SSH, Python, sudo", ["mi-connection-test", L]),
+    _tpl(11, "Windows - Ping", "win_ping.yml", "Connection test: WinRM", ["mi-connection-test", W]),
+    _tpl(12, "Web - Restart nginx", "linux_restart_service.yml",
+         "nginx only: restart, then the platform's check. Owned by Web Platform team",
+         [R, "mi-action:linux.service.restart", L, "mi-service:nginx"], _survey("nginx"), (2, "web-platform")),
 ]
+PROJECTS = {1: {"id": 1, "type": "project", "name": "mi-runbooks", "scm_type": "git",
+                "scm_url": "https://git.northwind.example/ops/mi-runbooks.git", "scm_branch": "main",
+                "scm_revision": "4f1c2ab9e07d3c55a1b2c3d4e5f60718293a4b5c", "status": "successful", "modified": T0,
+                "last_updated": T0},
+            2: {"id": 2, "type": "project", "name": "web-platform", "scm_type": "git",
+                "scm_url": "https://git.northwind.example/web/playbooks.git", "scm_branch": "main",
+                "scm_revision": "9a8b7c6d5e4f30211234567890abcdef12345678", "status": "successful", "modified": T0,
+                "last_updated": T0}}
 CRED_TYPES = [{"id": 1, "name": "Machine", "kind": "ssh", "managed": True},
               {"id": 2, "name": "Source Control", "kind": "scm", "managed": True}]
 S: dict[str, Any] = {"credentials": {}, "jobs": {}, "events": {}, "services": {}, "fail_next": [], "next_job": 1, "next_cred": 1,
-                    "extra_hosts": []}
+                    "extra_hosts": [], "extra_templates": [], "removed_templates": [], "activity": [], "next_activity": 1,
+                    "notify": {}, "projects": {}}
 
 
 def _load() -> None:
@@ -111,6 +160,12 @@ def _load() -> None:
         S["next_cred"] = d.get("next_cred", 1)
         S["next_job"] = d.get("next_job", 1)
         S["extra_hosts"] = d.get("extra_hosts", [])
+        for k in ("extra_templates", "removed_templates", "activity", "notify", "projects"):
+            S[k] = d.get(k, S[k])
+        S["next_activity"] = d.get("next_activity", 1)
+        for t in S["extra_templates"]:
+            for lb in t["summary_fields"]["labels"]["results"]:
+                LABEL_IDS.setdefault(lb["name"], lb["id"])
     except Exception:
         pass
 
@@ -119,12 +174,54 @@ def _save() -> None:
     try:
         STATE_FILE.write_text(json.dumps({"credentials": S["credentials"], "services": S["services"],
                                           "next_cred": S["next_cred"], "next_job": S["next_job"],
-                                          "extra_hosts": S["extra_hosts"]}))
+                                          "extra_hosts": S["extra_hosts"], "extra_templates": S["extra_templates"],
+                                          "removed_templates": S["removed_templates"], "activity": S["activity"][-3000:],
+                                          "next_activity": S["next_activity"], "notify": S["notify"],
+                                          "projects": S["projects"]}))
     except Exception:
         pass
 
 
 _load()
+
+
+def _templates() -> list[dict]:
+    gone = set(S["removed_templates"])
+    return [t for t in TEMPLATES if t["id"] not in gone] + S["extra_templates"]
+
+
+def _projects() -> dict[int, dict]:
+    return {**PROJECTS, **{int(k): v for k, v in S["projects"].items()}}
+
+
+def _public(t: dict) -> dict:
+    return {k: v for k, v in t.items() if not k.startswith("_")}
+
+
+def _activity(operation: str, obj: str, ref: dict, changes: dict | None = None) -> None:
+    """The controller's activity stream: every create / update / delete of a template, project or label."""
+    with LOCK:
+        aid = S["next_activity"]
+        S["next_activity"] += 1
+        S["activity"].append({"id": aid, "type": "activity_stream", "timestamp": _now(), "operation": operation,
+                              "object1": obj, "object2": "", "changes": changes or {},
+                              "summary_fields": {obj: [{"id": ref["id"], "name": ref.get("name", "")}],
+                                                 "actor": {"id": 7, "username": "ops-admin"}}})
+        S["activity"] = S["activity"][-3000:]
+
+
+def _notify(kind: str, payload: dict) -> None:
+    """A notification template of type webhook on 'success' (here: one URL for every project update), as AWX sends it."""
+    n = S.get("notify") or {}
+    if not n.get("url"):
+        return
+    def go():
+        try:
+            httpx.post(n["url"], json=payload, headers={"Content-Type": "application/json", **(n.get("headers") or {})},
+                       timeout=10)
+        except Exception:
+            pass
+    threading.Thread(target=go, daemon=True).start()
 
 
 def _svc(host: str, service: str) -> str:
@@ -246,16 +343,173 @@ def host_delete(hid: int, request: Request):
 @r.get("/job_templates/")
 def templates(request: Request) -> dict:
     _auth(request)
-    return _page(TEMPLATES, request)
+    rows = [_public(t) for t in _templates()]
+    lab = request.query_params.get("labels__name")
+    if lab:                                           # as AWX: ?labels__name=mi-remediation
+        rows = [t for t in rows if any(x["name"] == lab for x in t["summary_fields"]["labels"]["results"])]
+    q = request.query_params.get("search")
+    if q:
+        rows = [t for t in rows if q.lower() in (t["name"] + " " + t["description"]).lower()]
+    keep = {k: v for k, v in request.query_params.items() if k not in ("labels__name", "search")}
+    from starlette.datastructures import QueryParams
+    request._query_params = QueryParams(keep)
+    out = _page(rows, request)
+    size = int(request.query_params.get("page_size") or 25)
+    page = int(dict(request.query_params).get("page") or 1)
+    res = out["results"]
+    out["results"] = res[(page - 1) * size: page * size]
+    out["next"] = (f"{request.url.path}?page={page + 1}&page_size={size}" + (f"&labels__name={lab}" if lab else "")) \
+        if page * size < len(res) else None
+    return out
 
 
 @r.get("/job_templates/{tid}/")
 def template(tid: int, request: Request) -> dict:
     _auth(request)
-    t = next((t for t in TEMPLATES if t["id"] == tid), None)
+    t = next((t for t in _templates() if t["id"] == tid), None)
     if not t:
         raise HTTPException(404, {"detail": "Not found."})
-    return t
+    return _public(t)
+
+
+@r.get("/job_templates/{tid}/survey_spec/")
+def template_survey(tid: int, request: Request) -> dict:
+    _auth(request)
+    t = next((t for t in _templates() if t["id"] == tid), None)
+    if not t:
+        raise HTTPException(404, {"detail": "Not found."})
+    return t.get("_survey") or {}
+
+
+@r.get("/job_templates/{tid}/launch/")
+def template_launch_info(tid: int, request: Request) -> dict:
+    """What a launch needs (as AWX): which prompts are allowed, which survey variables are required."""
+    _auth(request)
+    t = next((t for t in _templates() if t["id"] == tid), None)
+    if not t:
+        raise HTTPException(404, {"detail": "Not found."})
+    req = [q["variable"] for q in (t.get("_survey") or {}).get("spec", []) if q.get("required")]
+    return {"can_start_without_user_input": not req, "ask_limit_on_launch": t["ask_limit_on_launch"],
+            "ask_variables_on_launch": t["ask_variables_on_launch"], "ask_job_type_on_launch": t["ask_job_type_on_launch"],
+            "ask_credential_on_launch": t["ask_credential_on_launch"], "survey_enabled": t["survey_enabled"],
+            "variables_needed_to_start": req, "job_template_data": {"id": t["id"], "name": t["name"]}}
+
+
+@r.post("/job_templates/")
+async def template_create(request: Request) -> dict:
+    """Create a job template (as AWX). Labels: {"labels": ["mi-remediation", "mi-service:redis"]} (AWX attaches them
+    with POST /job_templates/{id}/labels/; one call here). Survey: {"survey_spec": {...}}."""
+    _auth(request)
+    b = await request.json()
+    if not b.get("name") or not b.get("playbook"):
+        raise HTTPException(400, {"name": ["This field is required."]})
+    if any(t["name"] == b["name"] for t in _templates()):
+        raise HTTPException(400, {"__all__": ["Job Template with this Name and Organization already exists."]})
+    pid = int(b.get("project") or 1)
+    proj = _projects().get(pid) or PROJECTS[1]
+    with LOCK:
+        tid = max([t["id"] for t in TEMPLATES + S["extra_templates"]] + [1000]) + 1
+        t = _tpl(tid, b["name"], b["playbook"], b.get("description", ""), b.get("labels") or [], b.get("survey_spec"),
+                 (proj["id"], proj["name"]))
+        t["created"] = t["modified"] = _now()
+        S["extra_templates"].append(t)
+        _activity("create", "job_template", t)
+        _save()
+    return _public(t)
+
+
+@r.patch("/job_templates/{tid}/")
+async def template_update(tid: int, request: Request) -> dict:
+    _auth(request)
+    b = await request.json()
+    t = next((t for t in S["extra_templates"] if t["id"] == tid), None)
+    if not t:
+        raise HTTPException(403 if tid < 1000 else 404, {"detail": "The built-in templates can't be changed." if tid < 1000 else "Not found."})
+    with LOCK:
+        changes = {}
+        for k in ("name", "description", "playbook"):
+            if k in b and b[k] != t[k]:
+                changes[k] = [t[k], b[k]]
+                t[k] = b[k]
+        if "labels" in b:
+            changes["labels"] = [[x["name"] for x in t["summary_fields"]["labels"]["results"]], b["labels"]]
+            t["summary_fields"]["labels"] = _labels(b["labels"])
+        if "survey_spec" in b:
+            t["_survey"], t["survey_enabled"] = b["survey_spec"], bool(b["survey_spec"])
+        t["modified"] = _now()
+        _activity("update", "job_template", t, changes)
+        _save()
+    return _public(t)
+
+
+@r.delete("/job_templates/{tid}/")
+def template_delete(tid: int, request: Request):
+    _auth(request)
+    from fastapi.responses import Response
+    with LOCK:
+        t = next((t for t in _templates() if t["id"] == tid), None)
+        if not t:
+            raise HTTPException(404, {"detail": "Not found."})
+        if tid < 1000:
+            S["removed_templates"].append(tid)
+        else:
+            S["extra_templates"] = [x for x in S["extra_templates"] if x["id"] != tid]
+        _activity("delete", "job_template", t)
+        _save()
+    return Response(status_code=204)
+
+
+@r.get("/projects/")
+def projects(request: Request) -> dict:
+    _auth(request)
+    return _page(list(_projects().values()), request)
+
+
+@r.get("/projects/{pid}/")
+def project(pid: int, request: Request) -> dict:
+    _auth(request)
+    p = _projects().get(pid)
+    if not p:
+        raise HTTPException(404, {"detail": "Not found."})
+    return p
+
+
+@r.post("/projects/{pid}/update/")
+def project_update(pid: int, request: Request) -> dict:
+    """A project update (SCM sync), as after a push to the playbook repository: new revision, activity stream entry
+    and the success notification (webhook) to whoever subscribed."""
+    _auth(request)
+    p = dict(_projects().get(pid) or {})
+    if not p:
+        raise HTTPException(404, {"detail": "Not found."})
+    import hashlib
+    with LOCK:
+        old = p["scm_revision"]
+        p["scm_revision"] = hashlib.sha1(f"{old}{time.time()}".encode()).hexdigest()
+        p["modified"] = p["last_updated"] = _now()
+        S["projects"][str(pid)] = p
+        uid = 9000 + S["next_activity"]
+        _activity("update", "project", p, {"scm_revision": [old, p["scm_revision"]]})
+        _save()
+    _notify("project_update", {"id": uid, "name": p["name"], "url": f"{SELF}/#/jobs/project/{uid}", "status": "successful",
+                               "project": p["name"], "project_id": pid, "scm_revision": p["scm_revision"],
+                               "friendly_name": "Project Update", "started": _now(), "finished": _now()})
+    return {"project_update": uid, "id": uid, "scm_revision": p["scm_revision"]}
+
+
+@r.get("/activity_stream/")
+def activity_stream(request: Request) -> dict:
+    """?id__gt=<last seen>&order_by=id (the platform's watermark), or order_by=-id&page_size=1 for the latest."""
+    _auth(request)
+    q = dict(request.query_params)
+    rows = list(S["activity"])
+    if q.get("id__gt"):
+        rows = [a for a in rows if a["id"] > int(q["id__gt"])]
+    if q.get("object1"):
+        rows = [a for a in rows if a["object1"] == q["object1"]]
+    rows.sort(key=lambda a: a["id"], reverse=q.get("order_by", "id").startswith("-"))
+    size = int(q.get("page_size") or 200)
+    return {"count": len(rows), "next": None, "previous": None, "results": rows[:size]}
 
 
 @r.get("/credential_types/")
@@ -317,7 +571,7 @@ async def cred_update(cid: int, request: Request) -> dict:
 @r.post("/job_templates/{tid}/launch/")
 async def launch(tid: int, request: Request) -> dict:
     _auth(request)
-    t = next((t for t in TEMPLATES if t["id"] == tid), None)
+    t = next((t for t in _templates() if t["id"] == tid), None)
     if not t:
         raise HTTPException(404, {"detail": "Not found."})
     b = await request.json()
@@ -617,6 +871,50 @@ async def lab_template_vars(request: Request) -> dict:
     else:
         tv.pop(b["template"], None)
     return {"ok": True, "template_vars": tv}
+
+
+@app.post("/_lab/notify")
+async def lab_notify(request: Request) -> dict:
+    """Where project-update notifications go: {"url": ".../api/hooks/awx", "headers": {"X-MI-Token": "…"}}. In a real
+    AWX: Notifications → Add → type Webhook (target URL, HTTP headers), then on each project: Notifications → Success."""
+    b = await request.json()
+    S["notify"] = {"url": b.get("url", ""), "headers": b.get("headers") or {}}
+    _save()
+    return {"ok": True, "notify": {"url": S["notify"]["url"], "headers": list(S["notify"]["headers"])}}
+
+
+@app.post("/_lab/catalog/generate")
+async def lab_catalog_generate(request: Request) -> dict:
+    """Scale test: add N job templates like a large estate has (per team and service), e.g. {"count": 3000}."""
+    b = await request.json()
+    n = max(1, min(int(b.get("count", 100)), 20000))
+    teams = ["web", "payments", "orders", "identity", "search", "billing", "crm", "logistics", "hr", "data"]
+    verbs = [("Restart", "linux.service.restart", "linux_restart_service.yml"),
+             ("Start", "linux.service.start", "linux_start_service.yml"),
+             ("Check", "host.service.status", "linux_check_service.yml")]
+    with LOCK:
+        base = max([t["id"] for t in TEMPLATES + S["extra_templates"]] + [1000])
+        for i in range(n):
+            team = teams[i % len(teams)]
+            svc = f"{team}-svc{i // len(teams):04d}"
+            verb, action, pb = verbs[i % len(verbs)]
+            labels = [R, f"mi-action:{action}", L, f"mi-service:{svc}", f"mi-team:{team}"]
+            t = _tpl(base + i + 1, f"{team.title()} - {verb} {svc}", pb, f"{verb} {svc} for the {team} team",
+                     labels, _survey(svc), (2, "web-platform"))
+            t["created"] = t["modified"] = _now()
+            S["extra_templates"].append(t)
+        _activity("create", "job_template", {"id": base + n, "name": f"{n} generated templates"})
+        _save()
+    return {"ok": True, "added": n, "total": len(_templates())}
+
+
+@app.post("/_lab/catalog/reset")
+def lab_catalog_reset() -> dict:
+    with LOCK:
+        S["extra_templates"], S["removed_templates"], S["projects"] = [], [], {}
+        _activity("update", "job_template", {"id": 0, "name": "catalog reset"})
+        _save()
+    return {"ok": True, "total": len(_templates())}
 
 
 @app.post("/_lab/fail-next")

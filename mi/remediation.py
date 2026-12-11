@@ -428,6 +428,32 @@ def _impact(number: str) -> set[str]:
     return {x for x in out if x}
 
 
+def _catalog_pick(a: dict, step: dict) -> dict | None:
+    """The job template for this step from the local AWX catalog: one labelled for the step's service first, else the
+    generic one for the action. None when the catalog is empty or has nothing for the action (the Action mapping's
+    template is used, as before)."""
+    try:
+        from mi import awx_catalog
+        p = step.get("params") or {}
+        hosts = [str(h) for h in p.get("hosts") or []]
+        os_ = None
+        if hosts:
+            r = db.q1("SELECT os FROM mi_rem_host WHERE name = ANY(%s) LIMIT 1", (hosts,))
+            os_ = (r or {}).get("os")
+        os_ = os_ or {"linux": "linux", "windows": "windows", "sap": "sap"}.get(a["action"].split(".")[0])
+        row = awx_catalog.resolve(a["action"], os_, p.get("service"))
+        if not row:
+            return None
+        svc = str(p.get("service") or "").lower()
+        why = (f"AWX catalog: made for {svc} (label mi-service:{svc})" if svc and svc in (row.get("services") or [])
+               else f"AWX catalog: generic template for {a['action']}" + (f" (none labelled for {svc})" if svc else ""))
+        return {"template_id": int(row["template_id"]), "name": row["name"], "why": why,
+                "scm_revision": row.get("scm_revision"), "project": row.get("project")}
+    except Exception as exc:                        # no catalog yet: the mapped template, as before
+        log.info("catalog pick failed: %s", exc)
+        return None
+
+
 def _vars(a: dict, step: dict, number: str) -> dict:
     allowed = set(a.get("allowed_vars") or [])
     params = {k: v for k, v in (step.get("params") or {}).items() if k in allowed}
@@ -443,15 +469,26 @@ def evaluate(number: str, step: dict, cli=None) -> dict:
         return {"mapped": False}
     out: dict = {"mapped": True, "action": a["action"], "template": a["template"], "checks": [], "hosts": [],
                  "targets": [], "ok": False, "run_once": a["run_once"], "group": a["target_group"]}
+    pick = _catalog_pick(a, step)
+    if pick:
+        out["template"] = pick["name"]
+        out["template_source"] = pick["why"]
     try:
         cli = cli or _awx()
-        t = cli.template(a["template"])
+        # read live from AWX either way: a catalog entry that is out of date is caught here, before anyone approves
+        t = cli.template(pick["template_id"]) if pick else cli.template(a["template"])
+        if pick and not t:
+            out["checks"].append({"name": "AWX catalog", "ok": False,
+                                  "detail": f"'{pick['name']}' is in the catalog but no longer in AWX: using the mapped "
+                                            f"template '{a['template']}'"})
+            out["template"], out["template_source"] = a["template"], "Action mapping (catalog entry was stale)"
+            t = cli.template(a["template"])
     except (AwxError, Exception) as exc:
         out["checks"].append({"name": "Job template", "ok": False, "detail": f"AWX: {exc}"[:240]})
         out["reason"] = "AWX is not reachable or refused the request"
         return out
     if not t:
-        out["checks"].append({"name": "Job template", "ok": False, "detail": f"'{a['template']}' not found in AWX"})
+        out["checks"].append({"name": "Job template", "ok": False, "detail": f"'{out['template']}' not found in AWX"})
         out["reason"] = "the mapped job template does not exist"
         return out
     missing = Awx.template_check(t)
@@ -671,7 +708,8 @@ def execute(number: str, step: dict, approval_id: str | None, heartbeat: Callabl
     for i, b in enumerate(batches, 1):
         phase = "canary" if i == 1 and len(batches) > 1 and len(b) == 1 and _set("rem_canary", True) else "batch"
         label = f"{'canary ' if phase == 'canary' else ''}batch {i}/{len(batches)} ({', '.join(b)})"
-        res = _run_job(number, step, approval_id, phase, fresh["template_id"], b, xv, cred, "run", heartbeat, a["template"])
+        res = _run_job(number, step, approval_id, phase, fresh["template_id"], b, xv, cred, "run", heartbeat,
+                       fresh.get("template") or a["template"])
         jobs.append(res)
         lines.append(_job_line(res, phase, a["template"], b))
         _note(number, lines[-1])

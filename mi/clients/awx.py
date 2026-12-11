@@ -65,7 +65,7 @@ class Awx:
             raise AwxError(f"AWX HTTP {r.status_code} on {method} {path}: {r.text[:240]}")
         return r.json() if r.content else {}
 
-    def _all(self, path: str, **params) -> list[dict]:
+    def _all(self, path: str, max_items: int = 5000, **params) -> list[dict]:
         out, nxt = [], path
         params.setdefault("page_size", 200)
         while nxt:
@@ -74,7 +74,7 @@ class Awx:
             nxt = j.get("next")
             if nxt and nxt.startswith("/"):
                 nxt = self.base.split("/api/")[0] + nxt
-            if len(out) > 5000:
+            if len(out) >= max_items:
                 break
         return out
 

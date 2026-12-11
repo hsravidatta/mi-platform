@@ -395,3 +395,62 @@ async def mi_change_unlink(number: str, chg: str, request: Request) -> dict:
     from mi import change_links
     u = _may_link(request, number)
     return {"unlinked": await asyncio.to_thread(change_links.unlink, number, chg, actor(u))}
+
+
+# ------------------------------------------------------------------ AWX job template catalog (local, for the Runbook agent)
+@router.get("/api/admin/awx-catalog")
+async def awx_catalog_status(request: Request, q: str = "", limit: int = 200) -> dict:
+    admin(request)
+    from mi import awx_catalog
+    st = await asyncio.to_thread(awx_catalog.status)
+    rows = await asyncio.to_thread(awx_catalog.entries, q, max(1, min(limit, 1000)))
+    return {**st, "entries": [{**r, "synced_at": r["synced_at"].isoformat() if hasattr(r.get("synced_at"), "isoformat") else r.get("synced_at")}
+                              for r in rows]}
+
+
+@router.post("/api/admin/awx-catalog/sync")
+async def awx_catalog_sync(request: Request, full: int = 1) -> dict:
+    u = admin(request)
+    from mi import awx_catalog
+    try:
+        return await asyncio.to_thread(awx_catalog.full_sync if full else awx_catalog.delta_sync, actor(u))
+    except Exception as exc:
+        raise HTTPException(400, str(exc)[:300]) from exc
+
+
+@router.post("/api/admin/awx-catalog/search")
+async def awx_catalog_search(request: Request) -> dict:
+    """What the Runbook agent would find: {text, action?, os?, service?} → ranked templates + the one it would launch."""
+    admin(request)
+    from mi import awx_catalog
+    b = await request.json()
+    import time as _t
+    t0 = _t.time()
+    hits = await asyncio.to_thread(awx_catalog.search, b.get("text", ""), b.get("action") or None, b.get("os") or None,
+                                   b.get("service") or None, int(b.get("limit") or 10))
+    pick = await asyncio.to_thread(awx_catalog.resolve, b["action"], b.get("os") or None, b.get("service") or None) \
+        if b.get("action") else None
+    return {"results": hits, "chosen": ({k: pick[k] for k in ("template_id", "name", "services", "derived_from")} if pick else None),
+            "ms": round((_t.time() - t0) * 1000, 1)}
+
+
+@router.post("/api/hooks/awx")
+async def awx_webhook(request: Request) -> dict:
+    """AWX notification (type Webhook) on project-update success, or any job: the catalog syncs the changes now.
+    Header X-MI-Token must match Admin → Remediation → AWX catalog → Webhook token (required unless AWX is emulated)."""
+    import hmac as _h
+
+    from mi import awx_catalog
+    from mi.clients.awx import mode
+    secret = str(awx_catalog._setting("awx_catalog_webhook_secret", "") or "")
+    got = request.headers.get("x-mi-token", "")
+    if secret and not _h.compare_digest(got, secret):
+        raise HTTPException(401, "bad X-MI-Token")
+    if not secret and mode() != "emulator":
+        raise HTTPException(401, "set a webhook token first (Admin → Remediation → AWX catalog)")
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    asyncio.get_running_loop().run_in_executor(None, awx_catalog.on_webhook, payload if isinstance(payload, dict) else {})
+    return {"ok": True, "accepted": True}

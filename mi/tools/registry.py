@@ -116,6 +116,26 @@ def _splunk(args: dict) -> dict:
 
 
 SAP, SF = SapLab, SfdcLab
+def _runbook_search(a: dict) -> dict:
+    import time as _t
+
+    from mi import runbook_index
+    t0 = _t.time()
+    hits = runbook_index.search(a.get("q", ""), a.get("cis"), a.get("service"), a.get("hosts"), int(a.get("limit", 5)))
+    return {"results": hits, "service": a.get("service"), "hosts": a.get("hosts"), "ms": round((_t.time() - t0) * 1000, 1)}
+
+
+def _catalog_search(a: dict) -> dict:
+    from mi import awx_catalog
+    return {"results": awx_catalog.search(a.get("q", ""), a.get("action"), a.get("os"), a.get("service"), int(a.get("limit", 10)))}
+
+
+def _catalog_propose(a: dict) -> dict:
+    from mi import catalog_runbook
+    doc, why = catalog_runbook.propose(a.get("incident") or "", a.get("service") or "", list(a.get("hosts") or []))
+    return {"runbook_id": doc["id"] if doc else None, "why": why, "template": (doc or {}).get("awx_template")}
+
+
 TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
     # name: (tier, fn, description)   tier 0 = read-only
     "sn.incident.get": (0, lambda a: _sn().find_one("incident", f"number={a['number']}"), "Read an incident"),
@@ -132,6 +152,9 @@ TOOLS: dict[str, tuple[int, Callable[[dict], Any], str]] = {
                         "AppDynamics health-rule violations"),
     "splunk.search": (0, _splunk, "Splunk log search (errors on a host or app)"),
     "kb.search": (0, lambda a: {"results": knowledge.search(a["q"], a.get("type"))}, "Search the knowledge repo"),
+    "runbook.search": (0, _runbook_search, "Indexed runbook search: incident CIs, service, hosts, then full text"),
+    "awx.catalog.search": (0, _catalog_search, "Search the local AWX job template catalog (action, OS, service, text)"),
+    "awx.catalog.propose": (0, _catalog_propose, "A runbook from the AWX catalog for '<service> down on <hosts>'"),
     "kb.get": (0, lambda a: {k: v for k, v in (knowledge.get(a["id"]) or {}).items()}, "Get a knowledge doc"),
     "sap.wp.status": (0, lambda a: SAP().get("/basis/sm50/workprocesses"), "SM50 work processes"),
     "sap.enqueue.locks": (0, lambda a: SAP().get("/basis/sm12/locks", table=a.get("table", "VBAK")), "SM12 locks"),

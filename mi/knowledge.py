@@ -150,7 +150,16 @@ def docs() -> list[dict]:
 
 
 def get(doc_id: str) -> dict | None:
-    return next((d for d in docs() if d.get("id") == doc_id), None)
+    all_docs = docs()
+    idx = _CACHE.get("by_id")
+    if idx is None or _CACHE.get("by_id_of") is not all_docs:
+        idx = {d.get("id"): d for d in all_docs if d.get("id")}
+        _CACHE.update(by_id=idx, by_id_of=all_docs)
+    d = idx.get(doc_id)
+    if d is None and doc_id and doc_id.startswith("AWX-"):
+        from mi import catalog_runbook                 # proposed by the Runbook agent from the AWX catalog
+        d = catalog_runbook.get(doc_id)
+    return d
 
 
 def _tokens(s: str) -> set[str]:

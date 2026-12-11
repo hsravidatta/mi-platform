@@ -573,6 +573,19 @@ def teams_sync() -> dict:
     return m365.sync()
 
 
+@activity.defn(name="awx_catalog_tick")
+def awx_catalog_tick() -> int:
+    """Keep the local AWX catalog current (change sync, full pass when due). Returns the next interval (s)."""
+    from mi import awx_catalog
+    from mi.clients.awx import mode
+    if mode() != "off":
+        try:
+            awx_catalog.tick()
+        except Exception as exc:                   # AWX down: shown on the catalog page, retried next time
+            log.info("AWX catalog sync failed: %s", exc)
+    return max(15, int(awx_catalog._setting("awx_catalog_delta_s", 60) or 60))
+
+
 @activity.defn(name="health_checks")
 def health_checks() -> int:
     """Run every connector's quick check, store results, alert on state changes. Returns the next interval (s)."""
@@ -620,6 +633,6 @@ def awx_execute(number: str, step: dict, approval_id: str | None) -> dict:
     return out
 
 
-ALL = [comms_tick, teams_sync, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
+ALL = [comms_tick, teams_sync, awx_catalog_tick, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, execute_step,
        verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report, awx_plan, awx_execute]

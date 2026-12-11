@@ -2096,6 +2096,41 @@ async function remActionsPage() {
     </tbody></table></div></div>`;
 }
 
+async function catExtra() {
+  let st;
+  try { st = await api("/api/admin/awx-catalog?limit=300"); }
+  catch (e) { return `<div class="card" style="margin-top:14px"><div class="empty">Could not read the catalog: ${esc(e.message)}</div></div>`; }
+  const when = x => x ? `${esc(tm(x.at))} · ${esc(x.by || "")}` : "never";
+  const hook = `${location.origin}/api/hooks/awx`;
+  const rows = st.entries || [];
+  return `<div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Catalog</h2><span class="spacer"></span>
+      <button data-rem="cat-sync" data-k="0">Sync changes now</button><button class="primary" data-rem="cat-sync" data-k="1">Full sync</button></div>
+    <div class="kpis" style="margin-top:10px">
+      <div class="kpi"><div class="v">${st.templates}</div><div class="l">templates</div></div>
+      <div class="kpi"><div class="v">${st.service_specific}</div><div class="l">made for one service</div></div>
+      <div class="kpi"><div class="v">${st.without_action}</div><div class="l">without an action</div></div></div>
+    <div class="small" style="margin-top:10px"><b>Full sync:</b> ${when(st.last_full)}${st.last_full ? ` · ${st.last_full.templates} template(s) in ${st.last_full.seconds} s` : ""}<br>
+      <b>Last change sync:</b> ${when(st.last_delta)}${st.last_delta ? ` · ${st.last_delta.activity} change(s) in AWX, ${st.last_delta.updated} updated, ${st.last_delta.removed} removed` : ""}<br>
+      <b>Last webhook from AWX:</b> ${st.last_webhook ? `${esc(tm(st.last_webhook.at))} · ${esc(st.last_webhook.name || "")} ${esc(st.last_webhook.status || "")}` : "none yet"}
+      ${st.last_error ? `<div style="color:var(--crit)">Last error ${esc(tm(st.last_error.at))}: ${esc(st.last_error.error)}</div>` : ""}</div>
+    <p class="small muted" style="margin-top:10px">Webhook for AWX: <b>Notifications → Add</b>, type <b>Webhook</b>, target URL <span class="mono">${esc(hook)}</span>, HTTP header <span class="mono">X-MI-Token</span> = the webhook token above; then on each project: <b>Notifications → Success</b> on. Templates without labels still work: their action comes from Action mapping or their name.</p></div>
+  <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Try it</h2><span class="spacer"></span></div>
+    <p class="small muted">What the Runbook agent would choose. Action and service are what it reads from a runbook step (e.g. <span class="mono">linux.service.restart</span>, <span class="mono">nginx</span>).</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><input id="cat-text" placeholder="ticket text, e.g. nginx down on web-01" style="flex:2;min-width:220px">
+      <input id="cat-action" placeholder="action (optional)" style="flex:1;min-width:150px" class="mono"><select id="cat-os"><option value="">any OS</option><option>linux</option><option>windows</option><option>sap</option></select>
+      <input id="cat-svc" placeholder="service (optional)" style="width:150px" class="mono"><button data-rem="cat-search">Search</button></div>
+    <div id="cat-out" style="margin-top:10px"></div></div>
+  <div class="card" style="margin-top:14px"><h2>Templates${rows.length < st.templates ? ` (first ${rows.length})` : ""}</h2>
+    ${rows.length ? catTable(rows) : `<div class="empty">Empty: press Full sync (AWX must be on, Admin → Remediation → AWX).</div>`}</div>`;
+}
+function catTable(rows, chosen) {
+  return `<div class="tablewrap"><table><thead><tr><th>Template</th><th>Action</th><th>OS</th><th>Service</th><th>Project · revision</th><th>From</th></tr></thead><tbody>
+    ${rows.map(r => `<tr${chosen && chosen === r.template_id ? ' style="background:var(--ok-bg)"' : ""}><td><b>${esc(r.name)}</b>${chosen === r.template_id ? ` <span class="pill ok">would launch</span>` : ""}<div class="small dim">#${r.template_id} · ${esc(r.description || "")}</div></td>
+      <td class="mono small">${esc(r.action || "—")}${r.read_only ? ` <span class="pill">read-only</span>` : ""}</td><td class="small">${esc(r.os || "")}</td>
+      <td class="mono small">${esc((r.services || []).join(", ") || "any")}</td>
+      <td class="small">${esc(r.project || "")} <span class="mono dim">${esc((r.scm_revision || "").slice(0, 8))}</span></td>
+      <td class="small dim">${esc(r.derived_from || "")}</td></tr>`).join("")}</tbody></table></div>`;
+}
 async function gitExtra() {
   let st, rbs;
   try { [st, rbs] = await Promise.all([api("/api/admin/rbgit"), api("/api/admin/runbooks").catch(() => [])]); }
@@ -2299,6 +2334,20 @@ async function remClick(e) {
         const r = await post(`/api/admin/runbooks/${encodeURIComponent(k)}/test-incident`, {priority: +pr});
         toast(`${esc(r.number)} raised in ${alias("ServiceNow")}: “${esc(r.short_description)}”. It appears under Incidents in a few seconds.`, "ok", 10000);
         break; }
+      case "cat-sync": {
+        toast(k === "1" ? "Reading every template from AWX…" : "Reading AWX's activity stream…", "", 4000);
+        const r = await post(`/api/admin/awx-catalog/sync?full=${k}`);
+        toast(r.kind === "full" ? `Catalog: ${r.templates} template(s) in ${r.seconds} s${r.removed ? `, ${r.removed} removed` : ""}.`
+          : `${r.activity} change(s) in AWX: ${r.updated} updated, ${r.removed} removed (${r.seconds} s).`, "ok", 7000);
+        render(true); break; }
+      case "cat-search": {
+        const out = $("#cat-out");
+        const body = {text: $("#cat-text").value, action: $("#cat-action").value.trim(), os: $("#cat-os").value, service: $("#cat-svc").value.trim()};
+        out.innerHTML = `<div class="small muted"><span class="spin"></span> Searching…</div>`;
+        const r = await post("/api/admin/awx-catalog/search", body);
+        out.innerHTML = `<div class="small muted">${r.results.length} result(s) in ${r.ms} ms${r.chosen ? ` · would launch <b>${esc(r.chosen.name)}</b>${(r.chosen.services || []).length ? " (made for this service)" : " (generic)"}` : body.action ? " · nothing to launch for this action" : ""}</div>
+          ${r.results.length ? catTable(r.results, r.chosen?.template_id) : ""}`;
+        break; }
       case "git-pull": {
         show(`<div class="small muted"><span class="spin"></span> Pulling…</div>`);
         const r = await post("/api/admin/rbgit/pull");
@@ -2435,6 +2484,7 @@ function awxPlanHtml(p) {
   const dr = p.dry_run || {};
   return `<div class="awxplan">
     <div class="small"><b>AWX</b> · ${esc(p.template || "")} · target group <b>${esc(p.group || "")}</b>${p.run_once ? " · run once" : ""}</div>
+    ${p.template_source ? `<div class="small dim">Template chosen by ${esc(p.template_source)}</div>` : ""}
     <ul class="steps" style="margin:6px 0">${(p.checks || []).map(c => `<li><span>${remOk(c.ok)}</span><b style="font-weight:600">${esc(c.name)}</b><span>${esc(c.detail)}</span></li>`).join("")}</ul>
     <table class="small"><thead><tr><th>Host</th><th></th><th>Result</th></tr></thead><tbody>${(p.hosts || []).map(h => `<tr><td class="mono">${esc(h.host)} ${envPill(h.env)}</td>
       <td>${h.ok ? (p.targets || []).includes(h.host) ? `<b>target</b>` : `<span class="dim">passes (run once)</span>` : `<span style="color:var(--warn)">left out</span>`}</td>
@@ -2876,7 +2926,7 @@ const ADM_NAV = [
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"]]],
-  ["Remediation", [["awx", "AWX"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["runbooks", "Runbooks"], ["remguard", "Guard rails"]]],
+  ["Remediation", [["awx", "AWX"], ["awxcatalog", "AWX catalog"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["runbooks", "Runbooks"], ["remguard", "Guard rails"]]],
   ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
@@ -2893,6 +2943,7 @@ const GROUPS = {
   agentbehaviour: ["Agent behaviour", [], "How autonomous the agents are. The <b>War-room Action agent</b> reads every war-room message (MI Cockpit and Teams) and proposes the next step to the MI owner — resolve, move to Monitoring, a remediation action, an update, bringing in a team. Proposals appear on the MI and in the full-screen chat; <b>nothing happens until the owner confirms</b>, except moving to Monitoring when you allow it below."],
   telemetry: ["Telemetry (OpenTelemetry)", ["otel"], "Send the platform's own <b>traces, metrics and logs</b> over <b>OTLP</b> to your monitoring: an OpenTelemetry Collector, Grafana (Tempo/Mimir/Loki), Datadog, Dynatrace, Splunk Observability, New Relic, Elastic, Honeycomb, Azure Monitor… Changes apply live in about 10 seconds. Services: <span class=mono>mi-api</span>, <span class=mono>mi-worker</span>, <span class=mono>mi-intake</span> (namespace <span class=mono>mi-platform</span>). Platform metrics: <span class=mono>mi.incidents.active</span>, <span class=mono>mi.incidents.unowned</span>, <span class=mono>mi.approvals.pending</span>, <span class=mono>mi.integration.healthy</span>, <span class=mono>mi.llm.requests</span>, <span class=mono>mi.llm.tokens</span>, <span class=mono>mi.llm.latency</span>, <span class=mono>mi.events</span>, <span class=mono>mi.emails</span>, plus HTTP, Postgres, Redis and Temporal spans. The demo has a collector emulator: <span class=mono>http://mock-observability:8700/otlp</span> (page at :8700/otlp)."],
   demo: ["Demo lab", ["lab"], "Simulated SAP S/4HANA and Salesforce/CPI systems behind the demo scenarios. Not integrations: in a real estate their signals arrive through OpsRamp, Dynatrace, AppDynamics and Splunk."],
+  awxcatalog: ["AWX catalog", [], "A local copy of what your AWX offers: every job template the platform may launch (label <b>mi-remediation</b>), with its labels, survey, project and playbook revision. The Runbook agent searches it in milliseconds, picks the template <b>made for the service</b> (label <b>mi-service:nginx</b>) before the generic one, and proposes a template from it when no written runbook matches. Only metadata is kept: playbooks stay in AWX and run there. Kept current by AWX's <b>activity stream</b> (every N seconds), a <b>webhook</b> from AWX (project update succeeded → sync at once) and a <b>full pass</b> every N hours."],
   rbgit: ["Runbooks in Git", [], "For <b>lab / dev / test</b>: the agents read runbooks from a <b>separate Git repository</b> (one .md file per runbook) instead of <span class=mono>knowledge/runbooks</span> in the platform's repository. <b>Pull now</b>, a pull at start-up and a push webhook keep it current; runbooks drafted in the Cockpit (Admin → Remediation → Runbooks) are committed to the branch or pushed to a review branch. <b>emulator</b> = a local repository seeded with the sample runbooks (real git, no server). In production the job templates and playbooks live in your AWX; this decides which one to propose, when and on which hosts."],
   knowledge: ["Knowledge (RAG agent)", [], "Where the agents look things up. The platform indexes nothing itself: it asks your <b>RAG agent</b> (A2A skill <i>retrieve</i>, or REST), which indexes your documentation (Confluence, SharePoint, wikis…) and applies its permissions. Every answer keeps its source and link. Used by the Context agent (knowledge on each MI), <b>@mi</b> in the war room (questions like “how do we restart nginx during an incident?”) and the RCA (knowledge consulted). <b>emulator</b> = a built-in demo agent over sample Northwind documents."],
   awx: ["AWX / Ansible Automation Platform", [], "Remediation steps that touch servers run as <b>AWX job templates</b> on your controller: the platform launches a template with <b>limit</b> (only the hosts that passed its checks), <b>extra variables</b>, <b>job type</b> (check mode for the dry run) and a <b>machine credential</b>, and follows the job to the end. Linux over SSH, Windows over WinRM — AWX reaches the hosts directly. Mode <b>emulator</b> is a built-in AWX with lab hosts (SAP app server, two Linux hosts, a Windows host); real lab containers can join it (docs/16). The token's user needs <i>Execute</i> on the mapped templates and <i>Read</i> on the inventory."],
@@ -2992,14 +3043,14 @@ VIEWS.admin = async () => {
     body = await remActionsPage();
   } else if (tab === "runbooks") {
     body = await rbPage();
-  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "vault", "remguard", "ownership", "knowledge", "rbgit"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", vault: "vault", remguard: "remediation", ownership: "ownership", knowledge: "knowledge", rbgit: "rbgit"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "awxcatalog", "vault", "remguard", "ownership", "knowledge", "rbgit"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", awxcatalog: "awxcatalog", vault: "vault", remguard: "remediation", ownership: "ownership", knowledge: "knowledge", rbgit: "rbgit"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
-      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}`;
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}${g === "awxcatalog" ? await catExtra() : ""}`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;
