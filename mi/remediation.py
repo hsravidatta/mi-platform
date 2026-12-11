@@ -173,9 +173,28 @@ def save_host(h: dict, by: str) -> dict:
 
 
 def delete_host(name: str, by: str) -> None:
-    db.q("DELETE FROM mi_rem_host WHERE name=%s RETURNING 1", (name,))
+    """Delete a host. With the AWX emulator it also leaves the emulator's inventory (else the next sync brings it
+    back). With your own AWX a host that comes from its inventory is AWX's: remove it there."""
     from mi import runtime
-    runtime.audit(by, "remediation", f"host {name}", "deleted")
+    from mi.clients import awx as awx_mod
+    h = db.q1("SELECT * FROM mi_rem_host WHERE name=%s", (name,))
+    if not h:
+        return
+    note = ""
+    if awx_mod.mode() == "emulator":
+        try:
+            cli = _awx()
+            for inv in cli._all("inventories/"):
+                for x in cli.hosts(inv["id"]):
+                    if x["name"] == name:
+                        cli.delete_host(x["id"])
+                        note = f"; removed from the emulator's inventory {inv['name']}"
+        except Exception as exc:                   # built-in lab hosts can't leave the emulator: say so
+            raise ValueError(f"{name} could not be removed from the AWX emulator: {exc}") from exc
+    elif h["in_awx"] and h["source"] == "awx":
+        raise ValueError(f"{name} comes from your AWX inventory: remove it in AWX (the next sync would bring it back)")
+    db.q("DELETE FROM mi_rem_host WHERE name=%s RETURNING 1", (name,))
+    runtime.audit(by, "remediation", f"host {name}", "deleted" + note)
 
 
 def save_group(g: dict, by: str) -> dict:

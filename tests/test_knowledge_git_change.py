@@ -183,3 +183,44 @@ def test_closing_evidence_from_awx_jobs():
     assert e.startswith("Fix: AWX job 2 'Linux - Restart service' successful at 2026-12-11T14:50:02Z — web-01: ok")
     assert "Service check: AWX job 3 'Linux - Check service' successful" in e
     assert "ok: [web-01]" in e and "web-01 : ok=2 changed=0 unreachable=0 failed=0" in e
+
+
+def test_delete_host_leaves_the_emulator_or_defers_to_real_awx(monkeypatch):
+    import pytest
+
+    from mi import remediation as rem
+    from mi.clients import awx as awx_mod
+    deleted, sql = [], []
+
+    class Cli:
+        def __init__(self, protected=False):
+            self.protected = protected
+
+        def _all(self, path):
+            return [{"id": 1, "name": "MI Lab"}]
+
+        def hosts(self, inv):
+            return [{"id": 7 if not self.protected else 4, "name": "web-01"}]
+
+        def delete_host(self, hid):
+            if self.protected:
+                raise RuntimeError("AWX HTTP 403: The built-in lab hosts can't be deleted.")
+            deleted.append(hid)
+
+    row = {"name": "web-01", "in_awx": True, "source": "manual"}
+    monkeypatch.setattr(rem.db, "q1", lambda q, a=(): row if q.startswith("SELECT") else None)
+    monkeypatch.setattr(rem.db, "q", lambda q, a=(): sql.append(q) or [])
+    monkeypatch.setattr("mi.runtime.audit", lambda *a, **k: None)
+    monkeypatch.setattr(awx_mod, "mode", lambda: "emulator")
+    monkeypatch.setattr(rem, "_awx", lambda: Cli())
+    rem.delete_host("web-01", "t")
+    assert deleted == [7] and any(q.startswith("DELETE FROM mi_rem_host") for q in sql)
+    sql.clear()
+    monkeypatch.setattr(rem, "_awx", lambda: Cli(protected=True))
+    with pytest.raises(ValueError, match="built-in"):
+        rem.delete_host("web-01", "t")
+    assert not sql                                                   # nothing deleted in the platform either
+    monkeypatch.setattr(awx_mod, "mode", lambda: "live")
+    row["source"] = "awx"
+    with pytest.raises(ValueError, match="remove it in AWX"):
+        rem.delete_host("web-01", "t")
