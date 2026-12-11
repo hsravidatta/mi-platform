@@ -167,3 +167,19 @@ def test_remove_runbook_file_from_emulated_repo(tmp_path, monkeypatch):
     log = subprocess.run(["git", "--git-dir", str(state / "remote.git"), "log", "-1", "--format=%s", "--name-status"],
                          capture_output=True, text=True).stdout
     assert f"Remove runbook file {victim}" in log and f"D\trunbooks/{victim}" in log
+
+
+def test_closing_evidence_from_awx_jobs():
+    from mi.remediation import closing_evidence
+    assert closing_evidence("X", []) == ""
+    jobs = [{"phase": "check", "status": "successful", "job_id": 1, "template": "Linux - Restart service", "ended": "", "hosts": ["web-01"], "per_host": {}},
+            {"phase": "batch", "status": "successful", "job_id": 2, "template": "Linux - Restart service",
+             "ended": "2026-12-11T14:50:02.1", "hosts": ["web-01"], "per_host": {"web-01": {"ok": 3}}},
+            {"phase": "verify", "status": "successful", "job_id": 3, "template": "Linux - Check service",
+             "ended": "2026-12-11T14:50:09.9", "hosts": ["web-01"], "per_host": {"web-01": {"ok": 2}},
+             "log": ["PLAY [Check nginx] ****", "TASK [Service is active (systemd)] ****", "ok: [web-01]",
+                     "PLAY RECAP ****", "web-01 : ok=2 changed=0 unreachable=0 failed=0"]}]
+    e = closing_evidence("X", jobs)
+    assert e.startswith("Fix: AWX job 2 'Linux - Restart service' successful at 2026-12-11T14:50:02Z — web-01: ok")
+    assert "Service check: AWX job 3 'Linux - Check service' successful" in e
+    assert "ok: [web-01]" in e and "web-01 : ok=2 changed=0 unreachable=0 failed=0" in e

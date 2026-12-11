@@ -22,11 +22,12 @@
 
     - name: Health endpoint answers 200
       ansible.builtin.uri:
-        url: "{{ health_url if health_url else 'http://' + (ansible_host | default(inventory_hostname)) + ':8080/health' }}"
+        url: "{{ health_url or (mi_health_url | default('')) or ('http://' + (ansible_host | default(inventory_hostname)) + ':8080/health') }}"
         status_code: 200
       register: health
       retries: 5
       delay: 2
       until: health.status == 200
       check_mode: false
-      when: health_url != "" or (mi_lab_svc | default(false))
+      # the job's health_url, else the host's Health URL (Admin → Hosts, AWX host variable mi_health_url)
+      when: (health_url or (mi_health_url | default(''))) != "" or (mi_lab_svc | default(false))

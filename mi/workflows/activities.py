@@ -324,9 +324,16 @@ def resolve(number: str, hypothesis: str) -> None:
     sn = _sn()
     inc = _inc(number)
     code = close_code()
+    try:                                           # the service check after the fix, as evidence in the close notes
+        from mi import remediation
+        evidence = remediation.closing_evidence(number)
+    except Exception as exc:
+        log.info("no AWX evidence for %s: %s", number, exc)
+        evidence = ""
     if str(inc.get("state", "")).lower() not in ("6", "7", "resolved", "closed"):
+        notes = f"Resolved by MI platform. Cause: {hypothesis}" + (f"\n\n{evidence}" if evidence else "")
         sn.update("incident", inc["sys_id"], {"state": "6", "close_code": code,
-                                              "close_notes": f"Resolved by MI platform. Cause: {hypothesis}"[:3900],
+                                              "close_notes": notes[:3900],
                                               "work_notes": "[MI-AI] Service restored and verified. Resolving incident and children."})
     failed = []
     for child in db.q("SELECT number, sys_id FROM mi_incident WHERE parent=%s", (number,)):
@@ -337,7 +344,9 @@ def resolve(number: str, hypothesis: str) -> None:
             failed.append(f"{child['number']} ({exc})")
     db.q("UPDATE mi_incident SET stage='RESOLVED', resolved_at=now() WHERE number=%s OR parent=%s", (number, number))
     db.q("UPDATE mi_incident SET root_cause=%s WHERE number=%s", (hypothesis, number))
-    events.emit(number, "mi-commander", "resolved", f"Incident resolved in ServiceNow; children closed. Cause: {hypothesis}")
+    events.emit(number, "mi-commander", "resolved", f"Incident resolved in ServiceNow; children closed. Cause: {hypothesis}"
+                + "".join(f" · {ln}" for ln in evidence.splitlines() if ln.startswith("Service check:"))[:400],
+                payload={"close_evidence": evidence} if evidence else None)
     if failed:
         events.emit(number, "mi-commander", "child_close_failed", "Could not close child incident(s): " + "; ".join(failed)[:400],
                     actor_type="system")

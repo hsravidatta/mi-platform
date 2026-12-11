@@ -908,6 +908,38 @@ def jobs_summary(number: str) -> list[dict]:
     return out
 
 
+def closing_evidence(number: str, jobs: list[dict] | None = None, limit: int = 2000) -> str:
+    """The service check after the fix, for the ServiceNow close notes: the last successful AWX fix job and the last
+    verification job, per host, with the tail of the verification output. Empty when no AWX job ran."""
+    jobs = jobs if jobs is not None else jobs_summary(number)
+    fix = [j for j in jobs if j["phase"] in ("canary", "batch") and j["status"] == "successful"]
+    ver = [j for j in jobs if j["phase"] == "verify"]
+    if not fix and not ver:
+        return ""
+
+    def hosts_line(j: dict) -> str:
+        ph = j.get("per_host") or {}
+        if not ph:
+            return ", ".join(j.get("hosts") or [])
+        return ", ".join(f"{h}: " + ("unreachable" if s.get("unreachable") else "failed" if s.get("failed") else "ok")
+                         for h, s in ph.items())
+
+    out = []
+    if fix:
+        j = fix[-1]
+        out.append(f"Fix: AWX job {j['job_id']} '{j['template']}' {j['status']} at {(j['ended'] or '')[:19]}Z — {hosts_line(j)}")
+    if ver:
+        j = ver[-1]
+        out.append(f"Service check: AWX job {j['job_id']} '{j['template']}' {j['status']} at {(j['ended'] or '')[:19]}Z — "
+                   f"{hosts_line(j)}")
+        keep = [ln for ln in j.get("log") or [] if ln.strip() and not set(ln.strip()) <= set("*")]
+        tail = [ln for ln in keep if ln.lstrip().startswith(("ok:", "changed:", "fatal:", "failed:", "TASK [", "\"", "\"stdout\""))
+                or "PLAY RECAP" in ln or " : ok=" in ln][-14:]
+        if tail:
+            out.append("Check output:\n" + "\n".join(ln.rstrip()[:200] for ln in tail))
+    return "\n".join(out)[:limit]
+
+
 def runs(number: str) -> list[dict]:
     return [_iso(r) for r in db.q("SELECT * FROM mi_rem_run WHERE incident=%s ORDER BY id", (number,))]
 
