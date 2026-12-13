@@ -644,7 +644,8 @@ def _run_job(number: str | None, step: dict, approval_id: str | None, phase: str
                 "unreachable": s.get("dark", 0) > 0, "skipped": s.get("skipped", 0)}
         res = {"job_id": job_id, "status": done.get("status"), "hosts": per, "elapsed": done.get("elapsed"),
                "url": f"{str(_set('awx_url', '')).rstrip('/')}/#/jobs/playbook/{job_id}/output", "log": lines[-40:],
-               "explanation": done.get("job_explanation") or done.get("result_traceback", "")[:300]}
+               "explanation": done.get("job_explanation") or (failure_reason(lines) if done.get("status") != "successful" else "")
+               or done.get("result_traceback", "")[:300]}
         db.q("UPDATE mi_rem_run SET status=%s, ended_at=now(), summary=%s WHERE id=%s RETURNING 1",
              (res["status"], json.dumps({**res, "log": lines[-200:]}), rid))
         if number:                                 # a change number in the job's vars or output: link it (read only)
@@ -764,15 +765,25 @@ def test_host(name: str, action_key: str, variables: dict, job_type: str, by: st
     if job_type not in ("check", "run"):
         raise ValueError("job type: check or run")
     cli = _awx()
+    svc = str((variables or {}).get("service") or "").strip()
     if action_key == "ping":
         tname = "Windows - Ping" if h["os"] == "windows" else "Linux - Ping"
         cred = next((c["name"] for c in credentials() if c["os"] == h["os"] and c["awx_id"]), "")
         a = {"credential": cred, "verify_template": "", "allowed_vars": [], "extra_vars": {}}
+    elif action_key == "host.service.status":           # read-only: is <service> running? (the diagnostic / verification)
+        if not svc:
+            raise ValueError("enter the service to check, e.g. nginx")
+        tname = "Windows - Check service" if h["os"] == "windows" else "Linux - Check service"
+        a = {"credential": host_credential(name, h["os"]), "verify_template": "", "allowed_vars": ["service"], "extra_vars": {}}
+        job_type = "run"                                 # nothing to dry-run: it only reads
     else:
         a = action(action_key)
         if not a:
             raise ValueError(f"action {action_key} is not mapped")
         tname = a["template"]
+        if "service" in (a.get("allowed_vars") or []) and not svc and not _builtin_lab(h):
+            raise ValueError(f"enter the service to test, e.g. nginx (the mapping's default "
+                             f"'{(a.get('extra_vars') or {}).get('service', '')}' is the lab demo's service)")
     t = cli.template(tname)
     if not t:
         raise ValueError(f"job template '{tname}' not found in AWX")
@@ -794,6 +805,31 @@ def test_host(name: str, action_key: str, variables: dict, job_type: str, by: st
                   f"{json.dumps({k: v for k, v in xv.items() if not k.startswith('mi_')})} → {'ok' if ok else 'FAILED'} "
                   f"(AWX job {res['job_id']})")
     return {**out, "ok": ok}
+
+
+def _builtin_lab(h: dict) -> bool:
+    """The AWX emulator's own lab hosts (lab-linux-1/2...), which run the demo service orders-api."""
+    return h.get("source") == "awx" and h["name"].startswith(("lab-linux-", "lab-win-"))
+
+
+def failure_reason(lines: list[str]) -> str:
+    """The plain reason from a failed job's output: the last failing task's message, e.g. 'web-01: nginx is
+    inactive on web-01 (systemctl is-active exit 3)'. Reads the platform's lines ('FAILED: [web-01] msg',
+    'UNREACHABLE: [web-01] msg') and raw Ansible ones ('fatal: [web-01]: FAILED! => {... "msg": "..."}')."""
+    import re as _re
+    last = ""
+    for ln in lines or []:
+        m = _re.match(r"\s*(FAILED|UNREACHABLE): \[([^\]]+)\]\s*(.*)", ln)
+        if m:
+            host, msg = m.group(2), m.group(3).strip() or ("unreachable" if m.group(1) == "UNREACHABLE" else "failed")
+        elif "fatal:" in ln or "UNREACHABLE!" in ln or "FAILED!" in ln:
+            h = _re.search(r"\[([^\]]+)\]", ln)
+            mm = _re.search(r'"msg":\s*"((?:[^"\\]|\\.)*)"', ln)
+            host, msg = (h.group(1) if h else ""), (json.loads(f'"{mm.group(1)}"') if mm else ln.strip())
+        else:
+            continue
+        last = msg if not host or host in msg else f"{host}: {msg}"
+    return " ".join(last.split())[:300]
 
 
 def host_credential(name: str, os_: str) -> str:

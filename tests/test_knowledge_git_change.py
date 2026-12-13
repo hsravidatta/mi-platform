@@ -224,3 +224,15 @@ def test_delete_host_leaves_the_emulator_or_defers_to_real_awx(monkeypatch):
     row["source"] = "awx"
     with pytest.raises(ValueError, match="remove it in AWX"):
         rem.delete_host("web-01", "t")
+
+
+def test_failure_reason_from_job_output():
+    from mi.remediation import failure_reason
+    assert failure_reason(["TASK [Service is active (systemd)]",
+                           "FAILED: [web-01] redis is inactive on web-01 (systemctl is-active exit 3)"]) == \
+        "redis is inactive on web-01 (systemctl is-active exit 3)"
+    assert failure_reason(["UNREACHABLE: [web-02] Failed to connect to the host via ssh: Permission denied (publickey)"]) == \
+        "web-02: Failed to connect to the host via ssh: Permission denied (publickey)"
+    assert failure_reason(['fatal: [web-01]: FAILED! => {"changed": false, "msg": "no service name given"}']) == \
+        "web-01: no service name given"
+    assert failure_reason(["ok: [web-01]", "PLAY RECAP"]) == ""

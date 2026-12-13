@@ -2,13 +2,16 @@
 # Restart a service on Linux hosts. Called by the MI platform through AWX with
 #   limit = the hosts that passed the platform's checks, extra_vars: service, mi_incident, mi_step
 # Check mode (dry run before approval) reports what would change without restarting anything.
-- name: Restart {{ service | default('orders-api') }}
+- name: Restart {{ service | default('(no service given)') }}
   hosts: all
   gather_facts: false
   become: "{{ not (mi_lab_svc | default(false)) }}"
-  vars:
-    service: orders-api
   tasks:
+    - name: A service name is given
+      ansible.builtin.assert:
+        that: service is defined and (service | string | trim) != ""
+        fail_msg: "no service name given: pass the extra var 'service' (e.g. nginx)"
+        quiet: true
     - name: Record the MI on the host (syslog)
       ansible.builtin.command: logger -t mi-platform "{{ mi_incident | default('MI') }} {{ mi_step | default('') }} restart {{ service }}"
       changed_when: false

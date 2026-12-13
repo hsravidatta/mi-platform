@@ -2403,22 +2403,24 @@ async function remClick(e) {
         dr.innerHTML = `<div class="row"><h2 style="margin:0">Test on ${esc(k)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>
           <p class="small muted">Runs through AWX on this <b>Lab</b> host only, outside any MI: no CMDB or target-group check. Start with the connection test, then a dry run, then for real. Recorded in the audit log.</p>
           <div class="form" style="margin-top:8px">
-            <label for="ht-a">What</label><div class="fv"><select id="ht-a"><option value="ping">Connection test (SSH + sudo)</option>${acts.map(a => `<option value="${esc(a.action)}">${esc(a.label || a.action)} · ${esc(a.template)}</option>`).join("")}</select></div>
-            <label for="ht-s">Service</label><div class="fv"><input id="ht-s" placeholder="e.g. nginx" autocomplete="off"><span class="src">passed as <span class="mono">service</span> when the action allows it</span></div>
+            <label for="ht-a">What</label><div class="fv"><select id="ht-a"><option value="ping">Connection test (SSH + sudo)</option><option value="host.service.status">Service status (read-only check)</option>${acts.map(a => `<option value="${esc(a.action)}">${esc(a.label || a.action)} · ${esc(a.template)}</option>`).join("")}</select></div>
+            <label for="ht-s">Service</label><div class="fv"><input id="ht-s" placeholder="e.g. nginx" autocomplete="off" value="${/^lab-(linux|win)-/.test(k) && d.hosts.find(x => x.name === k)?.source === "awx" ? (k.startsWith("lab-win-") ? "W3SVC" : "orders-api") : ""}"><span class="src">the service on this host (systemd unit / Windows service name), passed as <span class="mono">service</span></span></div>
             <label>Mode</label><div class="fv"><label style="padding:0;color:var(--text)"><input type="radio" name="ht-m" value="check" checked> Dry run (check mode)</label><label style="padding:0;color:var(--text)"><input type="radio" name="ht-m" value="run"> For real (then the verify template)</label></div>
           </div>
           <div class="row"><span class="spacer"></span><button class="primary" id="ht-go">Run</button></div><div id="ht-out" style="margin-top:10px"></div>`;
         dr.classList.add("open");
-        const sync = () => { const ping = $("#ht-a").value === "ping"; $("#ht-s").disabled = ping; dr.querySelectorAll("input[name=ht-m]").forEach(x => x.disabled = ping); };
+        const sync = () => { const v = $("#ht-a").value, ping = v === "ping", ro = v === "host.service.status";
+          $("#ht-s").disabled = ping; dr.querySelectorAll("input[name=ht-m]").forEach(x => x.disabled = ping || ro); };
         $("#ht-a").onchange = sync; sync();
         $("#ht-go").onclick = async () => {
-          const o = $("#ht-out"), act = $("#ht-a").value, mode = act === "ping" ? "run" : dr.querySelector("input[name=ht-m]:checked").value;
+          const o = $("#ht-out"), act = $("#ht-a").value, mode = act === "ping" || act === "host.service.status" ? "run" : dr.querySelector("input[name=ht-m]:checked").value;
+          if (act !== "ping" && !$("#ht-s").value.trim()) { o.innerHTML = `<div class="small" style="color:var(--crit)">Enter the service on ${esc(k)} first, e.g. nginx.</div>`; $("#ht-s").focus(); return; }
           $("#ht-go").disabled = true; o.innerHTML = `<div class="small muted"><span class="spin"></span> AWX is running it on ${esc(k)}…</div>`;
           try {
             const r = await post(`/api/admin/remediation/hosts/${encodeURIComponent(k)}/test`, {action: act, job_type: mode, vars: {service: $("#ht-s").value.trim()}});
             const job = j => `<div class="small" style="margin-top:6px"><b>${esc(j.name)}</b> · AWX job ${j.r.job_id} · <b>${esc(j.r.status)}</b>${j.r.elapsed ? ` · ${j.r.elapsed}s` : ""}${j.r.explanation ? `<div style="color:var(--crit)">${esc(j.r.explanation)}</div>` : ""}
               <pre class="mono small" style="white-space:pre-wrap;margin:4px 0;max-height:260px;overflow:auto">${esc((j.r.log || []).join("\n"))}</pre></div>`;
-            o.innerHTML = `<div class="row">${stPill(r.ok ? "ok" : "fail")}<span class="small">${r.ok ? "Worked" : "Failed"}: ${esc(r.template)} (${r.job_type === "check" ? "dry run" : "for real"})</span></div>`
+            o.innerHTML = `<div class="row">${stPill(r.ok ? "ok" : "fail")}<span class="small">${r.ok ? "Worked" : "Failed"}: ${esc(r.template)} (${act === "host.service.status" ? "read-only" : r.job_type === "check" ? "dry run" : "for real"})</span></div>`
               + job({name: r.template, r: r.run}) + (r.verify ? job({name: "Verify", r: r.verify}) : "");
           } catch (e) { o.innerHTML = `<div class="small" style="color:var(--crit)">${esc(e.message)}</div>`; }
           $("#ht-go").disabled = false;

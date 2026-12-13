@@ -1,12 +1,15 @@
 ---
 # Rollback for a failed restart: make sure the service is started.
-- name: Start {{ service | default('orders-api') }}
+- name: Start {{ service | default('(no service given)') }}
   hosts: all
   gather_facts: false
   become: "{{ not (mi_lab_svc | default(false)) }}"
-  vars:
-    service: orders-api
   tasks:
+    - name: A service name is given
+      ansible.builtin.assert:
+        that: service is defined and (service | string | trim) != ""
+        fail_msg: "no service name given: pass the extra var 'service' (e.g. nginx)"
+        quiet: true
     - name: Start {{ service }} (systemd)
       ansible.builtin.systemd:
         name: "{{ service }}"

@@ -1,17 +1,33 @@
 ---
-# Verification after a restart: fails unless the service is active and (if given) its health URL answers 200.
-- name: Check {{ service | default('orders-api') }}
+# Read-only: is the service active (and, if given, does its health URL answer 200)? Fails with a plain reason.
+# The service name must be given (extra var `service`); a lab demo default comes from Action mapping, never from here.
+- name: Check {{ service | default('(no service given)') }}
   hosts: all
   gather_facts: false
   vars:
-    service: orders-api
     health_url: ""
   tasks:
-    - name: Service is active (systemd)
+    - name: A service name is given
+      ansible.builtin.assert:
+        that: service is defined and (service | string | trim) != ""
+        fail_msg: "no service name given: pass the extra var 'service' (e.g. nginx)"
+        quiet: true
+
+    - name: Service state (systemd)
       ansible.builtin.command: systemctl is-active {{ service }}
       register: active
       changed_when: false
+      failed_when: false
       check_mode: false
+      when: not (mi_lab_svc | default(false))
+
+    - name: Service is active (systemd)
+      ansible.builtin.assert:
+        that: active.rc == 0
+        fail_msg: >-
+          {{ service }} is {{ (active.stdout | default('') | trim) or 'not active' }} on {{ inventory_hostname }}
+          (systemctl is-active exit {{ active.rc }}){{ ': no such unit' if active.rc == 4 else '' }}
+        success_msg: "{{ service }} is active on {{ inventory_hostname }}"
       when: not (mi_lab_svc | default(false))
 
     - name: Service is running (lab service manager)
@@ -29,5 +45,15 @@
       delay: 2
       until: health.status == 200
       check_mode: false
+      failed_when: false
       # the job's health_url, else the host's Health URL (Admin → Hosts, AWX host variable mi_health_url)
       when: (health_url or (mi_health_url | default(''))) != "" or (mi_lab_svc | default(false))
+
+    - name: Health endpoint result
+      ansible.builtin.assert:
+        that: health.status | default(0) == 200
+        fail_msg: >-
+          {{ service }} is active but its health URL {{ health.url | default('') }} answered
+          {{ health.status | default('nothing') }}{{ (' (' + (health.msg | default('') | string)[:120] + ')') if health.status | default(0) != 200 else '' }}
+        success_msg: "health URL {{ health.url | default('') }} answered 200"
+      when: health is defined and health is not skipped

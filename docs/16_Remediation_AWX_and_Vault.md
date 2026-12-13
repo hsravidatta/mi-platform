@@ -229,6 +229,10 @@ port 22.
    optional (Lab hosts skip the CMDB check), **Health URL** e.g. `http://10.0.0.5/` (optional; without it the check
    is `systemctl is-active nginx` only). Then **Add to AWX inventory**, **Trace…** (every step green) and
    **Test… → ping**. Hosts you add are always reached over real SSH.
+   Then **Test… → Service status (read-only check)** with the service name (`nginx`): it answers "nginx is active on
+   dev-web-01", or the reason it isn't ("nginx is inactive … (systemctl is-active exit 3)", "… exit 4: no such unit").
+   The service name is required for every service test: only the built-in lab hosts fall back to the demo's
+   `orders-api`.
 4. **Runbooks → New service runbook…**: service `nginx`, host `dev-web-01`, tier 2. It writes the symptoms ("nginx
    down on dev-web-01"…), the AWX check, the restart with approval and the verification, and puts the host in the
    restart action's target group. With Runbooks in Git on: *Commit to Git*.
