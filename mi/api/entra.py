@@ -50,8 +50,16 @@ def validate_id_token(token: str, nonce: str, signing_key=None) -> dict:
     return claims
 
 
-def _sign_in(request: Request, ident: dict) -> None:
+def _fail(request: Request, why: str, login: str = "?", method: str = "entra") -> None:
+    from mi import governance
+    governance.record_signin(login, method, "failed", request, reason=why)
+
+
+def _sign_in(request: Request, ident: dict, method: str = "entra") -> None:
     request.session["user"] = ident
+    from mi import governance
+    governance.record_signin(ident["name"], method, "success", request, display=ident.get("display"),
+                             reason=f"role {ident.get('role_label')} ({ident.get('role_source') or 'mapped'})")
     events.emit(None, ident["display"], "sign_in",
                 f"{ident['display']} signed in with Entra ID as {ident['role_label']} ({ident.get('role_source')})",
                 actor_type="human")
@@ -99,6 +107,7 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
                         error, error_description[:200])
             from urllib.parse import quote
             return RedirectResponse(f"/auth/entra/login?basic=1&next={quote(pending.get('next') or '/')}", 303)
+        _fail(request, f"Entra ID: {error}: {(error_description or '')[:200]}")
         return RedirectResponse(f"/login?err={html.escape(error_description or error)[:200]}", 303)
     if not pending or not secrets.compare_digest(state, pending["state"]):
         return RedirectResponse("/login?err=Sign-in+expired,+please+try+again", 303)
@@ -111,16 +120,20 @@ async def entra_callback(request: Request, code: str = "", state: str = "", erro
             "code_verifier": pending["verifier"], "scope": pending.get("scope") or BASIC_SCOPES})
     if r.status_code != 200:
         log.warning("Entra token exchange failed: %s %s", r.status_code, r.text[:300])
+        _fail(request, f"token exchange failed (HTTP {r.status_code})")
         return RedirectResponse("/login?err=Entra+ID+token+exchange+failed", 303)
     try:
         claims = validate_id_token(r.json()["id_token"], pending["nonce"])
     except Exception as exc:
         log.warning("Entra ID token rejected: %s", exc)
+        _fail(request, f"ID token rejected: {exc}")
         return RedirectResponse("/login?err=Entra+ID+token+rejected", 303)
     if "_claim_names" in claims and "groups" in claims["_claim_names"]:
         log.warning("groups overage for %s: use App roles for role mapping", claims.get("preferred_username"))
     ident = access.entra_identity(claims)
     if not ident:
+        _fail(request, "no MI Cockpit role for this Entra account (unlisted or disabled)",
+              claims.get("preferred_username") or claims.get("upn") or "?")
         return RedirectResponse("/login?err=Your+Entra+account+has+no+MI+Cockpit+role", 303)
     _sign_in(request, ident)
     try:                                           # their Entra object id: Teams messages from them map to this login
@@ -171,7 +184,8 @@ async def simulate(request: Request):
               "groups": split("groups"), "roles": split("roles")}
     ident = access.entra_identity(claims)
     if not ident:
+        _fail(request, "no MI Cockpit role for this account", claims["preferred_username"] or "?", "entra-simulated")
         return RedirectResponse("/login?err=No+MI+Cockpit+role+for+that+account", 303)
     ident["auth"] = "entra (simulated)"
-    _sign_in(request, ident)
+    _sign_in(request, ident, "entra-simulated")
     return RedirectResponse("/", 303)

@@ -366,6 +366,18 @@ DEFS: list[Def] = [
         "shown in the header, the browser tab and the login page (white-labelling)"),
     Def("brand_show_name", "general", "Show the name next to the logo", "bool", "brand_show_name", "BRAND_SHOW_NAME",
         "turn off when the logo already contains the name"),
+    # Audit & sign-in governance
+    Def("signin_lock_after", "audit", "Lock a local account after (failed sign-ins in a row)", "int", None, "SIGNIN_LOCK_AFTER",
+        "0 = never lock. Entra ID accounts use Entra's own smart lock-out", default=5),
+    Def("signin_lock_minutes", "audit", "Lock for (minutes)", "int", None, "SIGNIN_LOCK_MINUTES",
+        "counted from the last failed attempt; an admin can unlock sooner in Governance → Sign-ins", default=15),
+    Def("audit_siem_url", "audit", "Forward to SIEM (webhook URL)", "url", None, "AUDIT_SIEM_URL",
+        "every audit and sign-in record is posted here in order, so a copy lives outside the platform. Empty = off. "
+        "Splunk HEC: https://splunk:8088/services/collector/event"),
+    Def("audit_siem_format", "audit", "Format", "select", None, "AUDIT_SIEM_FORMAT",
+        "json = an array of records; splunk_hec = Splunk HTTP Event Collector events", ["json", "splunk_hec"], default="json"),
+    Def("audit_siem_token", "audit", "Token", "secret", None, "AUDIT_SIEM_TOKEN",
+        "sent as 'Bearer <token>' (json) or 'Splunk <token>' (HEC)"),
     Def("comms_exec_ai", "agentbehaviour", "AI rewrites the executive update", "bool", None, "COMMS_EXEC_AI",
         "off: the executive update is exactly the template (Admin → Agents → Message templates) filled with facts; "
         "on: the AI rewrites it for business readers (keeping numbers, names and times)", default=False),
@@ -506,6 +518,8 @@ def init() -> None:
     from mi import remediation as _rem, vault as _vault
     db.q(_vault.SQL)
     db.q(_rem.SQL)
+    from mi import governance as _gov             # after impersonation: the audit chain covers its column
+    _gov.init()
 
 
 def _raw() -> dict[str, dict]:
@@ -575,8 +589,9 @@ def reset(key: str, actor: str) -> None:
 def audit(actor: str, area: str, item: str, change: str) -> None:
     from mi import impersonation
     imp = impersonation.current.get()
-    db.q("INSERT INTO mi_setting_audit (actor, area, item, change, impersonator) VALUES (%s,%s,%s,%s,%s)",
-         (actor, area, item, change + (f" [as {actor} by {imp}]" if imp else ""), imp))
+    from mi import governance                     # hash-chained, append-only (see mi/governance.py)
+    governance.append("mi_setting_audit", {"actor": actor, "area": area, "item": item,
+                                           "change": change + (f" [as {actor} by {imp}]" if imp else ""), "impersonator": imp})
 
 
 def notify() -> None:

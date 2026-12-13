@@ -47,6 +47,8 @@ app.include_router(agents_router)
 app.include_router(profile_router)
 from mi.api.remediation_api import router as remediation_router  # noqa: E402
 app.include_router(remediation_router)
+from mi.api.governance_api import router as governance_router  # noqa: E402
+app.include_router(governance_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()
@@ -129,6 +131,11 @@ def _startup() -> None:
             log.warning("runbooks from Git: pull at start-up failed: %s", exc)
     import threading
     threading.Thread(target=_rb_pull, daemon=True).start()
+    try:
+        from mi import governance
+        governance.start_forwarder()
+    except Exception as exc:
+        log.warning("audit forwarder not started: %s", exc)
 
 
 # ------------------------------------------------------------------ sign-in (local; Entra via Keycloak in M3)
@@ -179,15 +186,35 @@ def login_page(next: str = "/", err: str = "") -> str:
 async def login(request: Request):
     form = await request.form()
     name, pw, nxt = str(form.get("username", "")), str(form.get("password", "")), str(form.get("next") or "/")
+    from mi import governance
+    from urllib.parse import quote
+    lock = governance.lock_state(name)
+    if lock["locked"]:
+        governance.record_signin(name, "local", "locked", request, reason=f"{lock['failures']} failed attempts; "
+                                 f"locked for about {lock['minutes_left']} more min")
+        return RedirectResponse("/login?err=" + quote(f"This account is locked after {lock['failures']} failed sign-ins. "
+                                                      f"Try again in about {lock['minutes_left']} min or ask an admin.")
+                                + f"&next={quote(nxt)}", 303)
     ident = access.local_login(name, pw)
     if ident:
         request.session["user"] = ident
+        governance.record_signin(ident["name"], "local", "success", request, display=ident.get("display"))
         return RedirectResponse(nxt if nxt.startswith("/") else "/", 303)
-    return RedirectResponse(f"/login?err=Invalid+username+or+password&next={nxt}", 303)
+    person = access._person(login=name) if name else None
+    why = ("account disabled" if person and person.get("enabled") is False else
+           "wrong password" if person or name in settings.users() else "unknown user")
+    governance.record_signin(name, "local", "failed", request, reason=why)
+    return RedirectResponse(f"/login?err=Invalid+username+or+password&next={quote(nxt)}", 303)
 
 
 @app.get("/logout")
 def logout(request: Request):
+    u = request.session.get("user")
+    if u:
+        from mi import governance
+        imp = u.get("impersonator")
+        governance.record_signin((imp or {}).get("name") or u["name"], (u.get("auth") or "local").replace(" (simulated)", "-simulated"), "signout", request,
+                                 display=(imp or {}).get("display") or u.get("display"))
     request.session.clear()
     return RedirectResponse("/login", 303)
 

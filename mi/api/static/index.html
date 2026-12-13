@@ -25,6 +25,12 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-u
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line2);background:var(--btn);color:var(--text);padding:6px 12px}
 button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:wait}
+a.btn{display:inline-flex;align-items:center;gap:6px;border-radius:8px;border:1px solid var(--line2);background:var(--btn);color:var(--text);padding:6px 12px;font-weight:500}a.btn:hover{border-color:var(--accent);text-decoration:none}
+.seg{display:inline-flex;width:fit-content;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{flex:0 0 auto;border:0;border-radius:0;background:transparent;padding:4px 12px;font-size:12.5px;color:var(--muted)}.seg button+button{border-left:1px solid var(--line2)}.seg button.on{background:var(--sel);color:var(--text);font-weight:600}
+.tplbody.split{display:flex;flex-direction:column;gap:10px}
+.teamscard{border:1px solid var(--line2);border-left:4px solid #6264a7;border-radius:8px;padding:10px 12px;background:var(--panel2,var(--bg))}.teamscard .tc-title{font-weight:700}.teamscard .tc-body{white-space:pre-wrap;font-size:13px;margin-top:4px}
+button.chip{padding:2px 8px;border-radius:999px;background:var(--chip)}
+mark{background:rgba(250,204,21,.32);color:inherit;border-radius:3px;padding:0 1px}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
 button.ok{background:var(--ok);color:#052e1f;border-color:var(--ok);font-weight:600}
 button.bad{background:transparent;color:var(--crit);border-color:var(--crit-line)}
@@ -553,6 +559,7 @@ function parse() {
   if (h[0] === "profile" || h[0] === "settings") return {r: "profile"};
   if (h[0] === "agents") return {r: "agents", id: h[1] || ""};
   if (h[0] === "mis") return {r: "mis", view: h[1] || "all"};
+  if (h[0] === "governance") return {r: "governance", sec: h[1] || ""};
   return {r: h[0]};
 }
 let RENDER_SEQ = 0;
@@ -890,7 +897,10 @@ const HELP = {
   agents: ["Agents", "The AI agent fleet: who is busy, idle or down, and what each one does.", []],
   workflow: ["Workflow", "The MI workflow the agents follow, step by step. Admins can change cadence and steps.", []],
   history: ["History", "Resolved MIs with duration, root cause and the RCA report.", []],
-  governance: ["Governance", "Policies and guard-rails: what agents may do, with which approvals.", []],
+  governance: ["Governance", "Who signed in, what changed, what the agents did and which integrations were called.", [
+    ["Search all records", "Words in the box at the top of the menu are searched in every section; the menu shows where the matches are."],
+    ["Audit log, sign-ins, integrity", "Admins only. Both logs are append-only and hash-chained; Log integrity proves nothing was rewritten."],
+    ["Export", "Each section exports what you filtered as CSV (up to 50,000 rows). Exports of admin records are themselves audited."]]],
   approvals_: [], usage: ["My AI usage", "Model calls made by agents on the MIs you handled.", [
     ["Requests", "Number of model calls."], ["Tokens", "Input = sent to the model, output = generated."], ["Cost", "Estimated from the admin's price list."]]],
   admin: ["Admin", "Integrations, access, agents and platform settings.", [
@@ -2896,14 +2906,129 @@ VIEWS.history = async () => {
 };
 AFTER.history = () => { let t; $("#hq")?.addEventListener("input", e => { clearTimeout(t); t = setTimeout(() => { CACHE.hq = e.target.value; render(true); }, 300); }); };
 
-/* ---------------------------------------------------------------- governance */
+/* ---------------------------------------------------------------- governance (records, sign-ins, integrity) */
+const GOV_NAV = [
+  ["Activity", [["audit", "Audit log"], ["signins", "Sign-ins"], ["decisions", "Incident decisions"]]],
+  ["Agents", [["toolcalls", "Agent tool calls"]]],
+  ["Integrations", [["apicalls", "Outbound API calls"]]],
+  ["Integrity", [["integrity", "Log integrity & SIEM", true]]]];
+const GOV_INTRO = {
+  audit: "Every configuration change: who, when, what (old → new). Hash-chained and append-only.",
+  signins: "Every sign-in, failed attempt, lock-out, unlock and sign-out, with method, IP and browser.",
+  decisions: "Every approval asked of a person on an MI (declare, remediation steps) and its outcome.",
+  toolcalls: "Each tool an agent called through the governed tool API, with its tier and whether the allow-list let it through.",
+  apicalls: "Each call the platform made to an integration (real endpoint paths), with status and latency.",
+};
+const GOV_FACET = {area: "Area", result: "Result", method: "Method", status: "Outcome", tier: "Tier", agent: "Agent", connector: "Connector"};
+const GOV = {q: "", f: {}, off: {}, counts: null, countsQ: null};
+const govTerms = () => GOV.q.trim().split(/\s+/).filter(Boolean).slice(0, 8);
+function hl(s) {                                     // escape, then mark every search word
+  let h = esc(s ?? "");
+  const t = govTerms(); if (!t.length || !h) return h;
+  const re = new RegExp("(" + t.map(x => esc(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")", "gi");
+  return h.replace(/(<[^>]*>)|([^<]+)/g, (m, tag, txt) => tag || txt.replace(re, "<mark>$1</mark>"));
+}
+const govQS = (sec, extra = {}) => new URLSearchParams(Object.entries({q: GOV.q, ...(GOV.f[sec] || {}), ...extra}).filter(([, v]) => v !== "" && v != null)).toString();
+const govPill = (txt, kind) => `<span class="st ${kind}"><i>${kind === "ok" ? "✓" : kind === "critical" ? "✕" : kind === "warning" ? "!" : "–"}</i>${esc(txt)}</span>`;
+const SIGNIN_KIND = {success: "ok", failed: "critical", locked: "critical", unlocked: "warning", signout: "unknown"};
+const shortUA = ua => { if (!ua) return ""; const m = ua.match(/(Edg|Chrome|Firefox|Safari|curl|python-httpx|Teams)[\/ ]?([\d.]*)/); const os = (ua.match(/Windows|Mac OS X|Linux|Android|iPhone/) || [""])[0]; return m ? `${m[1] === "Edg" ? "Edge" : m[1]}${os ? " · " + os.replace("Mac OS X", "macOS") : ""}` : ua.slice(0, 40); };
+const GOV_COLS = {
+  audit: [["When", r => `<span class="small">${dt(r.ts)}</span>`], ["Who", r => hl(r.actor)], ["Area", r => `<span class="pill">${hl(r.area)}</span>`],
+    ["Item", r => `<span class="mono small">${hl(r.item)}</span>`], ["Change", r => `<span class="small">${hl(r.change)}</span>`]],
+  signins: [["When", r => `<span class="small">${dt(r.ts)}</span>`], ["User", r => `${hl(r.login)}${r.display && r.display !== r.login ? `<div class="small dim">${hl(r.display)}</div>` : ""}`],
+    ["Result", r => govPill(r.result, SIGNIN_KIND[r.result] || "unknown")], ["Method", r => `<span class="small">${hl(r.method)}</span>`],
+    ["Detail", r => `<span class="small">${hl(r.reason || "")}</span>`], ["IP", r => `<span class="mono small">${hl(r.ip || "")}</span>`],
+    ["Browser", r => `<span class="small" title="${esc(r.user_agent || "")}">${esc(shortUA(r.user_agent))}</span>`]],
+  decisions: [["When", r => `<span class="small">${dt(r.ts)}</span>`], ["MI", r => `<a class="mono small" href="#/mi/${esc(r.incident)}">${hl(r.incident)}</a>`],
+    ["Decision", r => hl(r.title)], ["Tier", r => `T${r.tier}`],
+    ["Outcome", r => govPill(r.status, {approved: "ok", rejected: "critical", pending: "warning"}[r.status] || "unknown")],
+    ["By", r => `${hl(r.decided_by || "—")}${r.decided_via ? `<div class="small dim">${hl(r.decided_via)}</div>` : ""}`], ["Reason", r => `<span class="small">${hl(r.reason || "")}</span>`]],
+  toolcalls: [["When", r => `<span class="small">${dt(r.ts)}</span>`], ["Agent", r => hl(AGENT_NAME[r.agent] || r.agent)], ["Tool", r => `<span class="mono small">${hl(r.tool)}</span>`],
+    ["Tier", r => `T${r.tier}`], ["Result", r => r.allowed ? govPill("allowed", "ok") : govPill("denied", "critical") + `<div class="small dim">${hl(r.reason || "")}</div>`],
+    ["MI", r => r.incident ? `<a class="mono small" href="#/mi/${esc(r.incident)}">${hl(r.incident)}</a>` : ""]],
+  apicalls: [["When", r => `<span class="small">${dt(r.ts)}</span>`], ["Connector", r => `${hl(r.connector)}${r.emulated ? `<div class="small dim">emulated</div>` : ""}`],
+    ["Call", r => `<span class="mono small">${hl(r.method)} ${hl((r.path || "").slice(0, 110))}</span>`],
+    ["Status", r => r.status == null ? govPill("error", "critical") : govPill(String(r.status), r.status < 300 ? "ok" : r.status < 500 ? "warning" : "critical")],
+    ["ms", r => `<span class="small">${r.latency_ms ?? ""}</span>`]],
+};
+
+async function govIntegrity() {
+  const d = await api("/api/governance/integrity");
+  const label = {mi_setting_audit: "Audit log", mi_signin: "Sign-ins"};
+  const chains = d.chains.map(c => `<tr><td><b>${label[c.table]}</b><div class="small dim mono">${c.table}</div></td><td>${c.rows.toLocaleString()}</td>
+    <td>${c.ok ? govPill("Intact", "ok") : govPill("Broken", "critical") + `<div class="small">row ${c.first_bad.id}: ${esc(c.first_bad.problem)}</div>`}</td>
+    <td class="mono small">${esc(c.head || "—")}…</td><td class="small">${dt(c.checked_at)}</td></tr>`).join("");
+  const fw = d.forward, ft = Object.fromEntries(fw.tables.map(t => [t.table, t]));
+  const locked = d.locked.length ? `<table><tr><th>Account</th><th>Failed attempts</th><th>Locked until</th><th></th></tr>${d.locked.map(l => `<tr><td><b>${esc(l.login)}</b></td><td>${l.failures}</td><td class="small">${dt(l.until)}</td>
+      <td><button data-gov-unlock="${esc(l.login)}">Unlock</button></td></tr>`).join("")}</table>` : `<p class="small muted">No account is locked right now.</p>`;
+  return `<div class="card"><div class="row"><h2 style="margin:0">Tamper evidence</h2><span class="spacer"></span><button id="gov-verify">Verify again</button></div>
+      <p class="small muted">The audit log and sign-ins are <b>append-only</b>: the database refuses to change, delete or truncate them. Each row also carries the SHA-256 of its content and of the row before it, so a row edited or removed behind the database's back breaks the chain from that point on. <i>Head</i> is the latest hash: note it in a report or a ticket and any later rewrite of history is provable.</p>
+      <table><tr><th>Log</th><th>Rows</th><th>Chain</th><th>Head</th><th>Checked</th></tr>${chains}</table></div>
+    <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">SIEM forwarding</h2><span class="spacer"></span>${fw.configured ? `<button id="gov-forward">Send now</button>` : ""}<a href="#/admin/audit" class="small">Configure</a></div>
+      ${fw.configured ? `<p class="small muted">Each new record is posted, in order, to <span class="mono">${esc(fw.url)}</span> as <b>${esc(fw.format)}</b>. If the SIEM is unreachable, records wait and are sent when it is back.</p>
+        <table><tr><th>Log</th><th>Waiting</th><th>Last delivered</th><th>Last error</th></tr>${["mi_setting_audit", "mi_signin"].map(t => `<tr><td>${label[t]}</td><td>${ft[t].behind ?? 0}</td><td class="small">${ft[t].last_ok ? dt(ft[t].last_ok) : "—"}</td>
+          <td class="small">${ft[t].last_error ? `<span style="color:var(--crit)">${esc(ft[t].last_error)}</span> <span class="dim">${dt(ft[t].last_error_at)}</span>` : "—"}</td></tr>`).join("")}</table>`
+        : `<p class="small muted">Off. Send a copy of every audit and sign-in record to Splunk, Sentinel or any webhook, so the trail also lives outside the platform: <a href="#/admin/audit">Admin → Platform → Audit &amp; sign-in</a>.</p>`}</div>
+    <div class="card" style="margin-top:14px"><div class="row"><h2 style="margin:0">Locked accounts</h2><span class="spacer"></span><span class="small dim">${d.lock_policy.after ? `Local accounts lock after ${d.lock_policy.after} failed sign-ins in a row, for ${d.lock_policy.minutes} min` : "Lock-out is off"} · <a href="#/admin/audit">change</a></span></div>
+      ${locked}<p class="small dim" style="margin-top:6px">Entra ID accounts are protected by Entra's own smart lock-out; their failures still show under Sign-ins.</p></div>`;
+}
+
 VIEWS.governance = async () => {
-  const [tc, ac] = await Promise.all([api("/api/governance/tool-calls"), api("/api/integrations/api-calls")]);
-  return `<h1>Governance &amp; integrations</h1><div class="cols" style="margin-top:12px">
-  <div class="card"><h3>Tool calls (allow-list + tier enforced)</h3><table><tr><th>Time</th><th>Agent</th><th>Tool</th><th>Tier</th><th>Result</th><th>Incident</th></tr>
-  ${tc.map(t => `<tr><td class="small">${tm(t.ts)}</td><td>${esc(AGENT_NAME[t.agent] || t.agent)}</td><td class="mono">${esc(t.tool)}</td><td>T${t.tier}</td><td>${t.allowed ? st("ok").replace("Healthy", "allowed") : st("critical").replace("Critical", "denied") + `<div class="small dim">${esc(t.reason)}</div>`}</td><td class="mono small">${esc(t.incident || "")}</td></tr>`).join("")}</table></div>
-  <div class="card"><h3>Outbound API calls (real endpoint paths)</h3><table><tr><th>Time</th><th>Connector</th><th>Call</th><th>Status</th><th>ms</th></tr>
-  ${ac.map(a => `<tr><td class="small">${tm(a.ts)}</td><td>${esc(a.connector)}${a.emulated ? '<div class="small dim">emulated</div>' : ""}</td><td class="mono small">${esc(a.method)} ${esc(a.path.slice(0, 80))}</td><td>${esc(a.status)}</td><td>${esc(a.latency_ms)}</td></tr>`).join("")}</table></div></div>`;
+  const k = CACHE.govKinds || (CACHE.govKinds = await api("/api/governance/kinds"));
+  const allowed = new Set(k.kinds.map(x => x.kind)); if (k.admin) allowed.add("integrity");
+  const nav = GOV_NAV.map(([h, items]) => [h, items.filter(([id]) => allowed.has(id))]).filter(([, items]) => items.length);
+  let sec = ROUTE.sec && allowed.has(ROUTE.sec) ? ROUTE.sec : nav[0][1][0][0];
+  if (GOV.q && GOV.countsQ !== GOV.q) { GOV.counts = (await api("/api/governance/search?" + new URLSearchParams({q: GOV.q}))).counts; GOV.countsQ = GOV.q; }
+  if (!GOV.q) GOV.counts = null;
+  const side = `<nav class="side" aria-label="Governance">
+      <form id="gov-all" role="search" style="padding:4px 4px 2px"><input type="search" id="gov-q" placeholder="Search all records…" value="${esc(GOV.q)}" aria-label="Search all records" style="width:100%"></form>
+      ${GOV.q ? `<div class="small dim" style="padding:2px 8px">${Object.values(GOV.counts || {}).reduce((a, b) => a + b, 0).toLocaleString()} match(es) for “${esc(GOV.q)}” · <a href="#" id="gov-clear-all">clear</a></div>` : ""}
+      ${nav.map(([h, items]) => `<h4>${h}</h4>${items.map(([id, l]) => `<a href="#/governance/${id}" class="${id === sec ? "on" : ""}">${l}${GOV.counts && id in GOV.counts ? `<span class="c" style="${GOV.counts[id] ? "color:var(--text);font-weight:600" : ""}">${GOV.counts[id].toLocaleString()}</span>` : ""}</a>`).join("")}`).join("")}</nav>`;
+  const title = nav.flatMap(([, i]) => i).find(([id]) => id === sec)[1];
+  let body;
+  if (sec === "integrity") body = await govIntegrity();
+  else {
+    const off = GOV.off[sec] || 0, f = GOV.f[sec] || {};
+    const d = await api(`/api/governance/records/${sec}?${govQS(sec, {limit: 50, offset: off})}`);
+    const facetSel = Object.entries(d.facets).map(([fk, vals]) => `<label class="small">${GOV_FACET[fk] || fk}<select data-gov-f="${fk}"><option value="">any</option>${vals.map(v => `<option ${String(f[fk]) === String(v) ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`).join("");
+    const cols = GOV_COLS[sec], active = Object.values(f).some(Boolean) || GOV.q;
+    body = `<div class="card"><form id="gov-filter" class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap">
+        <label class="small" style="flex:1 1 220px">Search ${esc(title.toLowerCase())}<input type="search" id="gov-q2" value="${esc(GOV.q)}" placeholder="words that must all appear" style="width:100%"></label>
+        ${d.has_who ? `<label class="small">Who<input type="text" data-gov-f="who" value="${esc(f.who || "")}" placeholder="name or login" style="width:140px"></label>` : ""}
+        ${d.has_incident ? `<label class="small">MI<input type="text" data-gov-f="incident" value="${esc(f.incident || "")}" placeholder="INC…" style="width:120px"></label>` : ""}
+        <label class="small">From<input type="date" data-gov-f="from" value="${esc(f.from || "")}"></label>
+        <label class="small">To<input type="date" data-gov-f="to" value="${esc(f.to || "")}"></label>
+        ${facetSel}
+        <button class="primary" type="submit">Search</button>${active ? `<button type="button" class="ghost" id="gov-reset">Clear</button>` : ""}
+        <span class="spacer"></span><a class="btn" href="/api/governance/export/${sec}?${govQS(sec)}" download title="Up to 50,000 rows, with these filters">⭳ Export CSV</a></form></div>
+      <div class="card" style="margin-top:14px"><div class="row"><span class="small muted">${GOV_INTRO[sec]}</span><span class="spacer"></span>
+        <span class="small">${d.total ? `${(off + 1).toLocaleString()}–${Math.min(off + d.rows.length, d.total).toLocaleString()} of <b>${d.total.toLocaleString()}</b>` : ""}</span>
+        <button class="ghost" data-gov-page="-1" ${off ? "" : "disabled"} aria-label="Newer">‹</button><button class="ghost" data-gov-page="1" ${off + d.rows.length < d.total ? "" : "disabled"} aria-label="Older">›</button></div>
+        <div class="tablewrap"><table><tr>${cols.map(([h]) => `<th>${h}</th>`).join("")}</tr>
+        ${d.rows.map(r => `<tr>${cols.map(([, fn]) => `<td>${fn(r)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="${cols.length}" class="dim">${active ? "No record matches these filters." : "No records yet."}</td></tr>`}</table></div></div>`;
+  }
+  return `<div class="row"><h1>Governance</h1><span class="spacer"></span><span class="small dim">Who signed in, what changed, what the agents did and what the platform called.</span></div>
+    <div class="two">${side}<div><h2 style="margin:0 0 10px">${esc(title)}</h2>${body}</div></div>`;
+};
+AFTER.governance = () => {
+  const v = $("#view"), sec = (location.hash.split("/")[2] || "").split("?")[0] || v.querySelector("nav.side a.on")?.getAttribute("href").split("/")[2];
+  const go = () => render();
+  $("#gov-all")?.addEventListener("submit", e => { e.preventDefault(); GOV.q = $("#gov-q").value.trim(); GOV.off = {}; go(); });
+  $("#gov-clear-all")?.addEventListener("click", e => { e.preventDefault(); GOV.q = ""; GOV.off = {}; go(); });
+  $("#gov-filter")?.addEventListener("submit", e => {
+    e.preventDefault();
+    GOV.q = $("#gov-q2").value.trim();
+    GOV.f[sec] = Object.fromEntries([...v.querySelectorAll("[data-gov-f]")].map(x => [x.dataset.govF, x.value.trim()]).filter(([, x]) => x));
+    GOV.off[sec] = 0; go();
+  });
+  v.querySelectorAll("select[data-gov-f]").forEach(s => s.onchange = () => $("#gov-filter").requestSubmit());
+  $("#gov-reset")?.addEventListener("click", () => { GOV.f[sec] = {}; GOV.q = ""; GOV.off[sec] = 0; go(); });
+  v.querySelectorAll("[data-gov-page]").forEach(b => b.onclick = () => { GOV.off[sec] = Math.max(0, (GOV.off[sec] || 0) + 50 * +b.dataset.govPage); go(); });
+  $("#gov-verify")?.addEventListener("click", go);
+  $("#gov-forward")?.addEventListener("click", async () => { try { const r = await api("/api/governance/forward", {method: "POST"}); toast(r.error ? `Not delivered: ${esc(r.error)}` : `Sent ${r.sent} record(s).`, r.error ? "err" : "ok"); go(); } catch (e) { toast(esc(e.message), "err"); } });
+  v.querySelectorAll("[data-gov-unlock]").forEach(b => b.onclick = async () => {
+    try { await api("/api/governance/unlock", {method: "POST", body: JSON.stringify({login: b.dataset.govUnlock})}); toast(`${esc(b.dataset.govUnlock)} can sign in again.`, "ok"); go(); } catch (e) { toast(esc(e.message), "err"); }
+  });
 };
 
 /* ---------------------------------------------------------------- integration health banner (everyone) */
@@ -2928,7 +3053,7 @@ const ADM_NAV = [
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"], ["templates", "Message templates"]]],
   ["Remediation", [["awx", "AWX"], ["awxcatalog", "AWX catalog"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["runbooks", "Runbooks"], ["remguard", "Guard rails"]]],
-  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
+  ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit & sign-in"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (read only: recent changes for context, changes linked to an MI), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
@@ -2951,7 +3076,10 @@ const GROUPS = {
   vault: ["Vault", [], "Where SSH keys, WinRM passwords and the AWX token live. <b>local</b> keeps them encrypted in the platform's database (demo, small installs); <b>hashicorp</b> reads HashiCorp Vault or OpenBao (KV v2, token or AppRole); <b>azure</b> reads Azure Key Vault (app registration). Values are <b>write-only</b> here: you can set or replace a secret, never read it back. A <b>machine credential</b> is either <i>pushed</i> from a vault secret into AWX (AWX stores it encrypted), or <i>kept in AWX</i>, when AWX looks up your vault itself through its credential plugins — then no key ever passes through the platform."],
   remediation: ["Remediation guard rails", [], "How the platform runs an approved AWX step. Before approval: the <b>four checks</b> on every host (CMDB impact of the MI, target group, AWX inventory, mapped template) and a <b>dry run</b> in check mode, shown to the approver. After approval: a <b>canary</b> host first, verified, then <b>batches</b>, each verified; on a failure the <b>rollback</b> template runs on that batch and the step stops. Hosts marked <b>Real</b> are never touched unless the master switch below <i>and</i> the target group allow it."],
   general: ["General", [], ""],
+  audit: ["Audit & sign-in", [], "Every configuration change and every sign-in is recorded (who, when, from where, old → new) in two <b>append-only, hash-chained</b> logs: the database refuses edits and deletes, and Governance → Log integrity proves nothing was rewritten. Set the lock-out for local accounts, and optionally <b>forward</b> every record to your SIEM so a copy lives outside the platform."],
 };
+const auditExtra = () => `<div class="card" style="margin-top:14px"><h2>Search the records</h2><p class="small muted">The audit log, sign-ins, incident decisions, agent tool calls and outbound API calls are searched, filtered and exported in <b>Governance</b>.</p>
+  <div class="row" style="gap:8px"><a class="btn" href="#/governance/audit">Audit log</a><a class="btn" href="#/governance/signins">Sign-ins</a><a class="btn" href="#/governance/integrity">Log integrity &amp; SIEM</a></div></div>`;
 const SRC = s => s.source === "cockpit" ? `saved in Cockpit${s.updated_by ? " by " + esc(s.updated_by) : ""} · <a data-reset="${esc(s.key)}">reset to .env</a>` : s.source === "env" ? "from .env" : "default";
 const stIcon = st => ({ok: "✓", warn: "!", fail: "✕", skip: "–", unknown: "?"})[st] || "?";
 const stPill = (st, label) => `<span class="st ${st === "unknown" ? "unknown" : st}"><i>${stIcon(st)}</i>${esc(label || {ok: "Healthy", warn: "Warning", fail: "Down", skip: "Not used", unknown: "Not checked"}[st] || st)}</span>`;
@@ -3044,30 +3172,50 @@ VIEWS.admin = async () => {
     body = await remActionsPage();
   } else if (tab === "runbooks") {
     body = await rbPage();
-  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "awxcatalog", "vault", "remguard", "ownership", "knowledge", "rbgit"].includes(tab)) {
-    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", awxcatalog: "awxcatalog", vault: "vault", remguard: "remediation", ownership: "ownership", knowledge: "knowledge", rbgit: "rbgit"}[tab], [title, cids, intro] = GROUPS[g];
+  } else if (["general", "models", "demo", "telemetry", "agentbehaviour", "impersonation", "awx", "awxcatalog", "vault", "remguard", "ownership", "knowledge", "rbgit", "audit"].includes(tab)) {
+    const g = {general: "general", models: "litellm", demo: "demo", telemetry: "telemetry", agentbehaviour: "agentbehaviour", impersonation: "impersonation", awx: "awx", awxcatalog: "awxcatalog", vault: "vault", remguard: "remediation", ownership: "ownership", knowledge: "knowledge", rbgit: "rbgit", audit: "audit"}[tab], [title, cids, intro] = GROUPS[g];
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings." : intro}</p>
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
-      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}${g === "awxcatalog" ? await catExtra() : ""}`;
+      <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}${g === "awxcatalog" ? await catExtra() : ""}${g === "audit" ? auditExtra() : ""}`;
   } else if (tab === "templates") {
     const d = await api("/api/admin/comms-templates"); CACHE.tpl = d;
     const pick = CACHE.tplMi || d.mis[0]?.number || "";
-    const groups = [["declared", "MI declared"], ["update", "Update (scheduled and milestone)"], ["resolved", "Resolved"], ["rca", "RCA draft ready"]];
-    body = `<div class="card"><div class="row"><h2 style="margin:0">Message templates</h2><span class="spacer"></span>
+    const EV = [["declared", "MI declared", "Posted when the MI is declared."],
+      ["update", "Update", "Scheduled updates and milestone updates. The Comms agent's drafts start from it too."],
+      ["resolved", "Resolved", "Posted when the MI is resolved, with the evidence of the fix."],
+      ["rca", "RCA draft ready", "Posted when the RCA draft is ready for review."]];
+    const ev = EV.some(([k]) => k === ROUTE.sub) ? ROUTE.sub : "declared";
+    const T = key => d.templates.find(x => x.key === key);
+    const evCustom = k => ["warroom", "exec"].some(ch => T(`${ch}.${k}`)?.custom);
+    const evOff = k => ["warroom", "exec"].some(ch => T(`${ch}.${k}`) && !T(`${ch}.${k}`).enabled);
+    const CH = {warroom: ["War room", "the MI's war-room channel: the people working the incident"], exec: ["Executive channel", "leadership: business impact, no jargon"]};
+    const pane = ch => {
+      const t = T(`${ch}.${ev}`);
+      if (!t) return `<div class="card tplpane"><div class="row"><b>${CH[ch][0]}</b></div><p class="small muted" style="margin-top:10px">No ${CH[ch][0].toLowerCase()} message for this event. The RCA is linked on the MI and in its war room.</p></div>`;
+      const rows = Math.max(9, t.text.split("\n").reduce((n, l) => n + Math.ceil((l.length || 1) / 58), 1));
+      return `<div class="card tplpane" data-tpl="${t.key}">
+        <div class="row" style="gap:8px"><b>${CH[ch][0]}</b><span class="pill">${t.custom ? `customised${t.updated_by ? " by " + esc(t.updated_by) : ""}` : "default"}</span><span class="dirty small" hidden style="color:var(--warn)">● unsaved</span><span class="spacer"></span>
+          <label class="small switch" title="Off: this message is not posted"><input type="checkbox" data-tpl-on ${t.enabled ? "checked" : ""}> Send</label></div>
+        <div class="small dim" style="margin:2px 0 8px">To ${CH[ch][1]}.</div>
+        <div class="seg" role="tablist" style="margin-bottom:8px"><button type="button" class="on" data-tpl-view="edit" role="tab">Edit</button><button type="button" data-tpl-view="preview" role="tab">Preview</button><button type="button" data-tpl-view="split" role="tab">Edit + preview</button></div>
+        <div class="tplbody">
+          <textarea data-tpl-text id="tpl-${t.key.replace(".", "-")}" rows="${rows}" class="mono" spellcheck="false" style="width:100%;font-size:12.5px">${esc(t.text)}</textarea>
+          <div data-tpl-out class="tplprev" hidden></div></div>
+        <div class="row" style="margin-top:8px;gap:6px"><button class="primary" data-tpl-act="save">Save</button><button class="ghost" data-tpl-act="revert" hidden>Undo changes</button><span class="spacer"></span>${t.custom ? `<button class="ghost" data-tpl-act="reset">Reset to default</button>` : ""}</div>
+        <div data-tpl-msg class="small" style="margin-top:6px"></div></div>`;
+    };
+    body = `<div class="card"><div class="row" style="gap:10px"><h2 style="margin:0">Message templates</h2><span class="spacer"></span>
         <label class="small">Preview with <select id="tpl-mi">${d.mis.map(m => `<option value="${esc(m.number)}" ${m.number === pick ? "selected" : ""}>${esc(m.number)} · ${esc((m.title || "").slice(0, 50))}</option>`).join("") || `<option value="">no MI yet</option>`}</select></label></div>
-      <p class="small muted">The exact wording of what the platform posts to the <b>war room</b> and the <b>executive channel</b>: the same every time, filled with facts the platform computes (times, counts, owner, cause, impact). Nothing is written by the AI${d.exec_ai ? ` — <b>except</b>: “AI rewrites the executive update” is on in Agent behaviour` : ""}. The first line is the title of the Teams card. A line whose placeholder is empty is left out; <span class="mono">{{name|text}}</span> uses <i>text</i> instead and keeps the line. The Comms agent's drafts use the <i>Update</i> and <i>Resolved</i> templates and can still be edited before posting.</p>
-      <details style="margin-top:6px"><summary class="small">Placeholders (${Object.keys(d.vars).length})</summary>
-        <div class="tablewrap" style="margin-top:6px"><table><tbody>${Object.entries(d.vars).map(([k, v]) => `<tr><td class="mono small">{{${esc(k)}}}</td><td class="small">${esc(v)}</td></tr>`).join("")}</tbody></table></div></details></div>
-    ${groups.map(([g, gl]) => `<div class="card" style="margin-top:14px"><h2>${esc(gl)}</h2><div class="grid2" style="gap:14px">
-      ${["warroom", "exec"].map(ch => d.templates.find(x => x.key === `${ch}.${g}`)).filter(Boolean).map(t => { const ch = t.key.split(".")[0]; return `<div data-tpl="${t.key}">
-        <div class="row"><b>${ch === "warroom" ? "War room" : "Executive channel"}</b>${t.custom ? `<span class="pill">customised${t.updated_by ? " by " + esc(t.updated_by) : ""}</span>` : `<span class="pill">default</span>`}<span class="spacer"></span>
-          <label class="small" style="color:var(--text)"><input type="checkbox" data-tpl-on ${t.enabled ? "checked" : ""}> send</label></div>
-        <textarea data-tpl-text rows="${Math.max(7, t.text.split("\n").reduce((n, l) => n + Math.ceil((l.length || 1) / 62), 1))}" class="mono" style="width:100%;font-size:12.5px;margin-top:6px">${esc(t.text)}</textarea>
-        <div class="row" style="margin-top:6px;gap:6px"><button data-tpl-act="preview">Preview</button><button class="primary" data-tpl-act="save">Save</button>${t.custom ? `<button class="ghost" data-tpl-act="reset">Reset to default</button>` : ""}</div>
-        <div data-tpl-out style="margin-top:8px"></div></div>`; }).join("")}</div></div>`).join("")}`;
+      <p class="small muted" style="margin:6px 0 0">The exact wording posted to the <b>war room</b> and the <b>executive channel</b>, filled with facts the platform computes. No AI writing${d.exec_ai ? ` (except: <b>AI rewrites the executive update</b> is on in Agent behaviour)` : ""}. The first line is the Teams card title. A line whose placeholder is empty is left out; <span class="mono">{{name|text}}</span> keeps the line with <i>text</i>.</p></div>
+    <div class="ptabs" role="tablist" style="margin-top:14px">${EV.map(([k, l]) => `<a role="tab" href="#/admin/templates/${k}" class="${k === ev ? "on" : ""}" aria-selected="${k === ev}">${l}${evCustom(k) ? ` <span class="dot" style="background:var(--accent)" title="customised"></span>` : ""}${evOff(k) ? ` <span class="small dim">(off)</span>` : ""}</a>`).join("")}</div>
+    <p class="small muted" style="margin:0 0 10px">${EV.find(([k]) => k === ev)[2]}</p>
+    <div class="grid2" style="align-items:start">${pane("warroom")}${pane("exec")}</div>
+    <div class="card" style="margin-top:14px"><div class="row"><h3 style="margin:0">Insert a placeholder</h3><span class="small dim">click to insert at the cursor of the template you were editing</span><span class="spacer"></span>
+        <input type="search" id="tpl-vq" placeholder="Filter ${Object.keys(d.vars).length} placeholders…" style="width:220px"></div>
+      <div class="chips" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">${Object.entries(d.vars).map(([k, vv]) => `<button type="button" class="chip mono small" data-tpl-var="${esc(k)}" title="${esc(vv)}">{{${esc(k)}}}</button>`).join("")}</div></div>`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;
@@ -3190,9 +3338,6 @@ VIEWS.admin = async () => {
       <div class="card" style="margin-top:14px" id="newagent"><h2>Register an agent</h2><p class="small muted">Any service that speaks A2A (agent card + JSON-RPC message/send) can be registered, inside or outside this platform. You get two keys once: the agent sends <span class="mono">X-Agent-Key</span> to <span class="mono">/tools/&lt;name&gt;</span>, and must accept the platform's <span class="mono">X-API-Key</span>.</p>
         ${form({}, true)}<div class="row" style="margin-top:10px"><button class="primary" id="a-register">Register</button></div><div id="a-out"></div></div>`;
     CACHE.agentForm = form;
-  } else if (tab === "audit") {
-    const a = await api("/api/admin/audit");
-    body = `<div class="card"><table><tr><th>When</th><th>Who</th><th>Area</th><th>Item</th><th>Change</th></tr>${a.map(x => `<tr><td class="small">${dt(x.ts)}</td><td>${esc(x.actor)}</td><td>${esc(x.area)}</td><td class="mono small">${esc(x.item)}</td><td class="small">${esc(x.change)}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">No changes yet</td></tr>`}</table></div>`;
   }
   const head = `<div class="row"><h1>Admin</h1><span class="spacer"></span><span class="small dim">Changes apply live (about 10 s). Secrets are encrypted in the database. Every change is in the audit log.</span></div>`;
   return head + `<div class="two">${side}<div>${body}</div></div>`;
@@ -3274,26 +3419,72 @@ AFTER.admin = () => {
     history.replaceState(null, "", `#/admin/integrations/${ROUTE.sub || "servicenow"}/${pn}`); ROUTE.pane = pn;
     document.querySelectorAll(".ptabs a").forEach(x => x.href = x.href.replace(/\/(config|test)$/, "/" + pn));
   });
-  $("#tpl-mi")?.addEventListener("change", e => { CACHE.tplMi = e.target.value; });
-  v.querySelectorAll("[data-tpl-act]").forEach(b => b.onclick = async () => {
-    const box = b.closest("[data-tpl]"), key = box.dataset.tpl, out = box.querySelector("[data-tpl-out]");
-    const text = box.querySelector("[data-tpl-text]").value, enabled = box.querySelector("[data-tpl-on]").checked;
-    try {
-      if (b.dataset.tplAct === "preview") {
-        const n = $("#tpl-mi")?.value; if (!n) { out.innerHTML = `<div class="small muted">No MI to preview with yet.</div>`; return; }
-        const r = await post(`/api/admin/comms-templates/${key}/preview`, {number: n, text});
-        out.innerHTML = `${r.unknown.length ? `<div class="small" style="color:var(--crit)">Unknown placeholder(s): ${r.unknown.map(x => `<span class="mono">{{${esc(x)}}}</span>`).join(", ")}</div>` : ""}
-          <div class="card" style="padding:10px 12px;background:var(--panel2,var(--bg))"><div style="font-weight:700">${esc(r.title)}</div><div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(r.body)}</div></div>
-          <div class="small dim" style="margin-top:4px">Preview with ${esc(n)} · empty for this MI (their lines are left out): ${esc(r.empty.join(", ") || "none")}</div>`;
-      } else if (b.dataset.tplAct === "save") {
-        await api(`/api/admin/comms-templates/${key}`, {method: "PUT", body: JSON.stringify({text, enabled})});
-        toast("Template saved. It is used from the next message on.", "ok"); render(true);
-      } else if (b.dataset.tplAct === "reset") {
-        if (!await confirmDlg("Reset to the default?", "Your wording for this template is replaced by the default.", "Reset", true)) return;
-        await api(`/api/admin/comms-templates/${key}`, {method: "DELETE"}); toast("Back to the default.", "ok"); render(true);
-      }
-    } catch (e) { out.innerHTML = `<div class="small" style="color:var(--crit)">${esc(e.message)}</div>`; }
-  });
+  if ($("#tpl-mi")) {
+    let lastBox = v.querySelector("[data-tpl]");
+    const preview = async box => {
+      const out = box.querySelector("[data-tpl-out]"), n = $("#tpl-mi").value;
+      if (!n) { out.innerHTML = `<div class="small muted">No MI to preview with yet.</div>`; return; }
+      const seq = (box._seq = (box._seq || 0) + 1);
+      try {
+        const r = await post(`/api/admin/comms-templates/${box.dataset.tpl}/preview`, {number: n, text: box.querySelector("[data-tpl-text]").value});
+        if (seq !== box._seq) return;
+        out.innerHTML = `${r.unknown.length ? `<div class="small" style="color:var(--crit);margin-bottom:6px">Unknown placeholder(s): ${r.unknown.map(x => `<span class="mono">{{${esc(x)}}}</span>`).join(", ")}</div>` : ""}
+          <div class="teamscard"><div class="tc-title">${esc(r.title)}</div><div class="tc-body">${esc(r.body)}</div></div>
+          <div class="small dim" style="margin-top:6px">With ${esc(n)}. Empty here, so their lines are left out: ${esc(r.empty.join(", ") || "none")}</div>`;
+      } catch (e) { out.innerHTML = `<div class="small" style="color:var(--crit)">${esc(e.message)}</div>`; }
+    };
+    const setView = (box, mode) => {
+      box.dataset.view = mode; CACHE.tplView = mode;
+      box.querySelectorAll("[data-tpl-view]").forEach(x => x.classList.toggle("on", x.dataset.tplView === mode));
+      const ta = box.querySelector("[data-tpl-text]"), out = box.querySelector("[data-tpl-out]");
+      ta.hidden = mode === "preview"; out.hidden = mode === "edit";
+      box.querySelector(".tplbody").classList.toggle("split", mode === "split");
+      if (mode !== "edit") preview(box);
+    };
+    const markDirty = box => {
+      const ta = box.querySelector("[data-tpl-text]"), on = box.querySelector("[data-tpl-on]");
+      const t = CACHE.tpl.templates.find(x => x.key === box.dataset.tpl);
+      const dirty = ta.value !== t.text || on.checked !== t.enabled;
+      box.querySelector(".dirty").hidden = !dirty; box.querySelector('[data-tpl-act="revert"]').hidden = !dirty;
+    };
+    v.querySelectorAll("[data-tpl]").forEach(box => {
+      const ta = box.querySelector("[data-tpl-text]");
+      let timer = null;
+      ta.addEventListener("focus", () => { lastBox = box; });
+      ta.addEventListener("input", () => { markDirty(box); if (box.dataset.view && box.dataset.view !== "edit") { clearTimeout(timer); timer = setTimeout(() => preview(box), 500); } });
+      box.querySelector("[data-tpl-on]").addEventListener("change", () => markDirty(box));
+      box.querySelectorAll("[data-tpl-view]").forEach(x => x.onclick = () => setView(box, x.dataset.tplView));
+      setView(box, CACHE.tplView || "split");
+      box.querySelectorAll("[data-tpl-act]").forEach(b => b.onclick = async () => {
+        const key = box.dataset.tpl, msg = box.querySelector("[data-tpl-msg]");
+        const t = CACHE.tpl.templates.find(x => x.key === key);
+        try {
+          if (b.dataset.tplAct === "save") {
+            await api(`/api/admin/comms-templates/${key}`, {method: "PUT", body: JSON.stringify({text: ta.value, enabled: box.querySelector("[data-tpl-on]").checked})});
+            toast("Template saved. It is used from the next message on.", "ok"); render(true);
+          } else if (b.dataset.tplAct === "revert") {
+            ta.value = t.text; box.querySelector("[data-tpl-on]").checked = t.enabled; markDirty(box); if (box.dataset.view !== "edit") preview(box);
+          } else if (b.dataset.tplAct === "reset") {
+            if (!await confirmDlg("Reset to the default?", "Your wording for this template is replaced by the default.", "Reset", true)) return;
+            await api(`/api/admin/comms-templates/${key}`, {method: "DELETE"}); toast("Back to the default.", "ok"); render(true);
+          }
+        } catch (e) { msg.innerHTML = `<span style="color:var(--crit)">${esc(e.message)}</span>`; }
+      });
+    });
+    $("#tpl-mi").addEventListener("change", e => { CACHE.tplMi = e.target.value; v.querySelectorAll("[data-tpl]").forEach(box => { if (box.dataset.view && box.dataset.view !== "edit") preview(box); }); });
+    v.querySelectorAll("[data-tpl-var]").forEach(c => {
+      c.addEventListener("mousedown", e => e.preventDefault());       // keep the caret in the textarea
+      c.onclick = () => {
+        const box = lastBox; if (!box) return;
+        const ta = box.querySelector("[data-tpl-text]"); if (ta.hidden) setView(box, "split");
+        const ins = `{{${c.dataset.tplVar}}}`, s0 = ta.selectionStart ?? ta.value.length, s1 = ta.selectionEnd ?? s0;
+        ta.value = ta.value.slice(0, s0) + ins + ta.value.slice(s1); ta.focus(); ta.setSelectionRange(s0 + ins.length, s0 + ins.length);
+        ta.dispatchEvent(new Event("input"));
+      };
+    });
+    $("#tpl-vq")?.addEventListener("input", e => { const q = e.target.value.toLowerCase(); v.querySelectorAll("[data-tpl-var]").forEach(c => { c.hidden = q && !(c.dataset.tplVar.toLowerCase().includes(q) || c.title.toLowerCase().includes(q)); }); });
+    window.onbeforeunload = () => v.querySelector(".dirty:not([hidden])") ? "unsaved" : undefined;
+  }
   v.querySelectorAll("[data-save]").forEach(b => b.onclick = () => {
     const card = b.closest("[data-group]");
     const keys = CACHE.adm.settings.filter(s => s.group === b.dataset.save).map(s => s.key);
