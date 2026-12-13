@@ -14,7 +14,7 @@ default), plus a ServiceNow work note. The cadence poller (CommsWorkflow, every 
 from __future__ import annotations
 
 import datetime as dt
-import os
+import re
 from zoneinfo import ZoneInfo
 
 from mi import db, events, workflowdef
@@ -90,21 +90,24 @@ def _hm(t: dt.datetime) -> str:
 
 
 # ------------------------------------------------------------------ writing
-def compose(number: str, kind: str, reason: str = "") -> tuple[str, str]:
-    """War-room (technical) and executive (business) texts from the same facts. Numbers come from code."""
+def facts(number: str, kind: str = "update", reason: str = "") -> dict:
+    """The values every message template can use. All computed here from the MI's data: nothing is made up."""
+    from mi import comms_templates
     from mi.agents import context as ctx
     from mi.agents import summary
+    from mi.config import settings
     inc = db.q1("SELECT * FROM mi_incident WHERE number=%s", (number,)) or {}
     s = summary.build(number)
     c = ctx.get(number) or {}
     cfg = _cfg()
     seq = (db.q1("SELECT count(*) AS n FROM mi_comms WHERE incident=%s AND status='posted'", (number,))["n"] or 0) + 1
     stage = inc.get("stage", "")
-    final = kind == "final" or stage == "RESOLVED"
+    final = kind in ("final", "resolved") or stage == "RESOLVED"
     nxt = _now() + dt.timedelta(minutes=cfg["every"])
-    elapsed = int((_now() - inc["created_at"]).total_seconds() // 60) if inc.get("created_at") else 0
+    start = inc.get("created_at")
+    end = inc.get("resolved_at") if final and inc.get("resolved_at") else _now()
+    elapsed = int((end - start).total_seconds() // 60) if start else 0
     imp = s["business_impact"]
-    svcs = ", ".join(x for x in imp.get("services", []) if x) or inc.get("service") or "the service"
     und = s["current_understanding"]
     findings = db.q("SELECT DISTINCT ON (actor) actor, summary FROM mi_event WHERE incident=%s AND kind='finding' "
                     "ORDER BY actor, id DESC", (number,))
@@ -114,51 +117,69 @@ def compose(number: str, kind: str, reason: str = "") -> tuple[str, str]:
                      (number,))
     sus = [x for x in c.get("changes", []) if x.get("suspicious")]
     alerts = c.get("alerts", {})
-    owner = inc.get("owner_name") or "unassigned"
-    head = f"{'Final update' if final else f'Update #{seq}'} · {number} · P{inc.get('priority', '?')} · {_hm(_now())}"
-
-    wr = [head, f"Status: {STAGE_PLAIN.get(stage, stage.title())} · {elapsed} min since detection · owner {owner}"]
-    if reason:
-        wr.append(f"Why this update: {reason}")
-    wr.append(f"Current understanding: {und['text']}" + (f" (confidence {und['confidence']})" if und.get("confidence") else ""))
-    if ruled:
-        wr.append("Ruled out: " + "; ".join(ruled[:3]))
-    if sus:
-        wr.append("Changes worth a look: " + "; ".join(f"{x['number']} {x.get('short_description', '')} ({x['suspicious']})" for x in sus[:2]))
-    if c:
-        wr.append(f"Signals: OpsRamp {len(alerts.get('opsramp', []))}, ITOM {len(alerts.get('itom', []))}, "
-                  f"Dynatrace {len(alerts.get('dynatrace', []))}, AppDynamics {len(alerts.get('appdynamics', []))}, "
-                  f"Splunk errors {len(c.get('logs', []))}")
-    if s["actions_done"]:
-        wr.append("Done: " + "; ".join(s["actions_done"][-3:]))
-    if s["actions_in_flight"]:
-        wr.append("In flight: " + "; ".join(s["actions_in_flight"][:3]))
-    if s["war_room"]["decisions"]:
-        wr.append("Decisions: " + "; ".join(s["war_room"]["decisions"][:2]))
-    if questions:
-        wr.append("Open questions: " + "; ".join(f"{q['author']}: {q['text']}" for q in questions))
-    wr.append("Next: " + ("RCA draft and problem record; post-incident review to be scheduled" if final else
-                          f"{s['next_steps'][0]}. Next update by {_hm(nxt)} or at the next milestone."))
-
-    ex = [f"{'Final update' if final else f'Update #{seq}'}: {inc.get('title', number)} ({number}, P{inc.get('priority', '?')})",
-          f"Status: {STAGE_PLAIN.get(stage, stage.title())}. Impacted: {svcs}."]
-    impact = [f"{imp.get('child_incidents', 0)} user incident(s) linked"]
+    impact = []
+    if imp.get("child_incidents"):
+        impact.append(f"{imp['child_incidents']} user incident(s) linked")
     if "salesforce_orders_queued" in imp:
         impact.append(f"{imp['salesforce_orders_queued']} Salesforce orders queued (none lost)")
     if "sap_order_success_pct" in imp:
         impact.append(f"SAP order success {imp['sap_order_success_pct']}%")
-    ex.append("Business impact: " + ", ".join(impact) + ".")
-    if s["war_room"]["customer_impact_notes"]:
-        ex.append("From the business: " + s["war_room"]["customer_impact_notes"][0].rstrip(". ") + ".")
-    ex.append(("Cause: " + und["text"].split(". ")[0].rstrip(".") + ".") if und.get("confidence") else
-              "Cause: under investigation; all relevant teams engaged.")
-    ex.append("Resolved after " + f"{elapsed} minutes. A root-cause report follows." if final else
-              f"Next steps: {s['next_steps'][0]}. Expected restoration: {s['eta']}. Next update by {_hm(nxt)}.")
-    exec_text = "\n".join(ex)
-    exec_text = llm.complete("fast", "Rewrite as a concise executive update for business leaders. Keep every number, "
-                                     "name and time exactly. Add nothing. Keep the first line.", exec_text,
-                             agent="agent-comms", incident=number) or exec_text
-    return "\n".join(wr), exec_text
+    cause = ""
+    if und.get("confidence") or final:
+        cause = (inc.get("root_cause") if final and inc.get("root_cause") else und.get("text") or "").split(". ")[0].rstrip(".")
+        cause = re.sub(r"\s*\(\d+/\d+ diagnostics positive\)", "", cause)
+    evidence = ""
+    if final:
+        try:
+            from mi import remediation
+            evidence = remediation.closing_evidence(number, limit=600).split("\nCheck output:")[0]
+        except Exception:
+            evidence = ""
+    people = db.q("SELECT name FROM mi_warroom_member WHERE incident=%s ORDER BY name", (number,))
+    base = settings.public_base_url.rstrip("/")
+    v = {
+        "number": number, "priority": inc.get("priority", "?"), "title": inc.get("title") or number,
+        "heading": "Final update" if final else f"Update #{seq}", "update_no": seq, "time": _hm(_now()),
+        "stage": STAGE_PLAIN.get(stage, stage.title()), "elapsed_min": elapsed, "owner": inc.get("owner_name") or "unassigned",
+        "reason": reason, "services": ", ".join(x for x in imp.get("services", []) if x) or inc.get("service") or "",
+        "impact": ", ".join(impact),
+        "business_notes": (s["war_room"]["customer_impact_notes"] or [""])[0].rstrip(". "),
+        "understanding": und.get("text", ""), "confidence": und.get("confidence") or "",
+        "cause": cause, "ruled_out": "; ".join(ruled[:3]),
+        "suspicious_changes": "; ".join(f"{x['number']} {x.get('short_description', '')} ({x['suspicious']})" for x in sus[:2]),
+        "signals": (f"OpsRamp {len(alerts.get('opsramp', []))}, ITOM {len(alerts.get('itom', []))}, "
+                    f"Dynatrace {len(alerts.get('dynatrace', []))}, AppDynamics {len(alerts.get('appdynamics', []))}, "
+                    f"Splunk errors {len(c.get('logs', []))}") if c else "",
+        "done": "; ".join(s["actions_done"][-3:]), "in_flight": "; ".join(s["actions_in_flight"][:3]),
+        "decisions": "; ".join(s["war_room"]["decisions"][:2]),
+        "open_questions": "; ".join(f"{q['author']}: {q['text']}" for q in questions),
+        "next_step": (s["next_steps"] or [""])[0], "eta": s.get("eta", ""), "next_update": _hm(nxt),
+        "invited": ", ".join(p["name"] for p in people), "resolved_after_min": elapsed if final else "",
+        "fix_evidence": evidence, "war_room_link": f"{base}/#/mi/{number}/warroom", "mi_link": f"{base}/#/mi/{number}",
+        "report_link": f"{base}/reports/{number}", "problem": "", "preventive_actions": "",
+    }
+    return {k: v.get(k, "") for k in comms_templates.VARS}
+
+
+def text_of(key: str, values: dict) -> str:
+    """A template rendered as plain text (title line + body), or '' when the template is switched off."""
+    from mi import comms_templates
+    m = comms_templates.message(key, values)
+    return "" if not m else (m[0] + ("\n" + m[1] if m[1] else ""))
+
+
+def compose(number: str, kind: str, reason: str = "") -> tuple[str, str]:
+    """War-room (technical) and executive (business) texts from the templates (Admin → Agents → Message templates),
+    filled with facts computed in code. The executive text is rewritten by the AI only if that is switched on."""
+    from mi import runtime
+    v = facts(number, kind, reason)
+    which = "resolved" if v["heading"] == "Final update" else "update"
+    wr, ex = text_of(f"warroom.{which}", v), text_of(f"exec.{which}", v)
+    if ex and runtime.get("comms_exec_ai"):
+        ex = llm.complete("fast", "Rewrite as a concise executive update for business leaders. Keep every number, "
+                                  "name and time exactly. Add nothing. Keep the first line.", ex,
+                          agent="agent-comms", incident=number) or ex
+    return wr, ex
 
 
 def draft(number: str, kind: str, reason: str = "", due_at: dt.datetime | None = None, by: str = AGENT) -> dict:

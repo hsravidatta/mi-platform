@@ -210,6 +210,13 @@ understanding with confidence, what's ruled out, changes worth a look, signals p
 decisions, open questions, next update time) and a **business** exec update (status, impacted services, business
 impact in numbers, cause in one sentence, next steps, expected restoration, next update time).
 
+**Wording is fixed by templates** (Admin → Agents → **Message templates**), not written by the AI: war room and
+executive channel × *MI declared*, *Update*, *Resolved*, plus the executive *RCA draft* notice. Placeholders
+(`{{cause}}`, `{{impact}}`, `{{next_update}}`… 34 of them) are filled from facts the platform computes; a line whose
+placeholder is empty is left out, `{{name|text}}` falls back to *text*; unknown placeholders are refused on save.
+Each template can be previewed against a real MI, switched off, or reset to the default. *Agent behaviour → AI
+rewrites the executive update* (off by default) lets the AI polish the executive text, keeping numbers and names.
+
 - The **MI owner approves** on the MI's **Communications ▸ Updates** tab, and may **edit** either text, untick a channel,
   **Regenerate** from the latest facts or **Discard**. With no owner, a MIM manager may approve (and becomes owner).
   Viewers can read drafts, not post them.

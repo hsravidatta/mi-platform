@@ -225,6 +225,8 @@ def build(number: str) -> dict:
     polished = llm.complete("reasoning", "Write a 4-sentence RCA narrative for executives from these facts. "
                             "Keep every number and name. Add nothing.", str({k: body[k] for k in ("root_cause", "metrics", "five_whys")}),
                             agent="agent-rca", incident=number)
+    if polished and polished.lstrip().startswith(("{", "[")):
+        polished = None                             # no model behind the AI client: it echoed the facts back
     body["narrative"] = polished or (
         f"{number} affected {', '.join(s for s in body['services'] if s)} for {metrics['total_duration_min']} minutes. "
         f"Root cause: {cause.rstrip('.')}. "

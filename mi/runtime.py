@@ -366,6 +366,9 @@ DEFS: list[Def] = [
         "shown in the header, the browser tab and the login page (white-labelling)"),
     Def("brand_show_name", "general", "Show the name next to the logo", "bool", "brand_show_name", "BRAND_SHOW_NAME",
         "turn off when the logo already contains the name"),
+    Def("comms_exec_ai", "agentbehaviour", "AI rewrites the executive update", "bool", None, "COMMS_EXEC_AI",
+        "off: the executive update is exactly the template (Admin → Agents → Message templates) filled with facts; "
+        "on: the AI rewrites it for business readers (keeping numbers, names and times)", default=False),
     Def("comms_timezone", "general", "Time zone for update times", "str", "comms_timezone", "COMMS_TIMEZONE",
         "IANA name used in war-room and exec updates, e.g. Asia/Kolkata, Europe/Berlin, UTC"),
     Def("demo_speed", "general", "Demo speed (business time ÷ wall time)", "float", "demo_speed", "DEMO_SPEED"),

@@ -1789,7 +1789,7 @@ function paintMenu() {
     <hr>
     <a class="mi-item" role="menuitem" href="#/profile"><span class="ic">⚙</span>Profile &amp; settings</a>
     <button class="mi-item" role="menuitem" data-pm="access"><span class="ic">🛡</span>Your access and role</button>
-    <button class="mi-item" role="menuitem" data-pm="impersonate" id="pm-imp" hidden><span class="ic">🎭</span>Act as another user…</button>
+    ${IMP?.allowed ? `<button class="mi-item" role="menuitem" data-pm="impersonate" id="pm-imp"><span class="ic">🎭</span>Act as another user…</button>` : ""}
     <a class="mi-item" role="menuitem" href="#/usage"><span class="ic">∑</span>My AI usage</a>
     ${ME.admin ? `<a class="mi-item" role="menuitem" href="#/admin"><span class="ic">⚒</span>Admin</a>` : ""}
     <hr><div class="mi-label">Theme</div>
@@ -1852,7 +1852,6 @@ function initMenu() {
 let IMP = null;
 async function impInit() {
   try { IMP = await api("/api/impersonate"); } catch { IMP = null; }
-  $("#pm-imp") && ($("#pm-imp").hidden = !(IMP?.allowed));
   impBanner();
   if (IMP?.enabled && !ME.impersonator) impInbox();     // later requests arrive pushed (onNotify)
 }
@@ -2925,7 +2924,7 @@ const ADM_NAV = [
   ["Connections", [["integrations", "Integrations", "*"], ["knowledge", "Knowledge (RAG agent)"], ["rbgit", "Runbooks in Git"]]],
   ["Monitoring", [["health", "Integration health"], ["telemetry", "Telemetry (OpenTelemetry)", "otel"]]],
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
-  ["Agents", [["agents", "Agent registry", "agents"]]],
+  ["Agents", [["agents", "Agent registry", "agents"], ["templates", "Message templates"]]],
   ["Remediation", [["awx", "AWX"], ["awxcatalog", "AWX catalog"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["runbooks", "Runbooks"], ["remguard", "Guard rails"]]],
   ["Platform", [["general", "General & branding"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit log"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
@@ -3051,6 +3050,22 @@ VIEWS.admin = async () => {
       <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
       <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}${g === "awxcatalog" ? await catExtra() : ""}`;
+  } else if (tab === "templates") {
+    const d = await api("/api/admin/comms-templates"); CACHE.tpl = d;
+    const pick = CACHE.tplMi || d.mis[0]?.number || "";
+    const groups = [["declared", "MI declared"], ["update", "Update (scheduled and milestone)"], ["resolved", "Resolved"], ["rca", "RCA draft ready"]];
+    body = `<div class="card"><div class="row"><h2 style="margin:0">Message templates</h2><span class="spacer"></span>
+        <label class="small">Preview with <select id="tpl-mi">${d.mis.map(m => `<option value="${esc(m.number)}" ${m.number === pick ? "selected" : ""}>${esc(m.number)} · ${esc((m.title || "").slice(0, 50))}</option>`).join("") || `<option value="">no MI yet</option>`}</select></label></div>
+      <p class="small muted">The exact wording of what the platform posts to the <b>war room</b> and the <b>executive channel</b>: the same every time, filled with facts the platform computes (times, counts, owner, cause, impact). Nothing is written by the AI${d.exec_ai ? ` — <b>except</b>: “AI rewrites the executive update” is on in Agent behaviour` : ""}. The first line is the title of the Teams card. A line whose placeholder is empty is left out; <span class="mono">{{name|text}}</span> uses <i>text</i> instead and keeps the line. The Comms agent's drafts use the <i>Update</i> and <i>Resolved</i> templates and can still be edited before posting.</p>
+      <details style="margin-top:6px"><summary class="small">Placeholders (${Object.keys(d.vars).length})</summary>
+        <div class="tablewrap" style="margin-top:6px"><table><tbody>${Object.entries(d.vars).map(([k, v]) => `<tr><td class="mono small">{{${esc(k)}}}</td><td class="small">${esc(v)}</td></tr>`).join("")}</tbody></table></div></details></div>
+    ${groups.map(([g, gl]) => `<div class="card" style="margin-top:14px"><h2>${esc(gl)}</h2><div class="grid2" style="gap:14px">
+      ${["warroom", "exec"].map(ch => d.templates.find(x => x.key === `${ch}.${g}`)).filter(Boolean).map(t => { const ch = t.key.split(".")[0]; return `<div data-tpl="${t.key}">
+        <div class="row"><b>${ch === "warroom" ? "War room" : "Executive channel"}</b>${t.custom ? `<span class="pill">customised${t.updated_by ? " by " + esc(t.updated_by) : ""}</span>` : `<span class="pill">default</span>`}<span class="spacer"></span>
+          <label class="small" style="color:var(--text)"><input type="checkbox" data-tpl-on ${t.enabled ? "checked" : ""}> send</label></div>
+        <textarea data-tpl-text rows="${Math.max(7, t.text.split("\n").reduce((n, l) => n + Math.ceil((l.length || 1) / 62), 1))}" class="mono" style="width:100%;font-size:12.5px;margin-top:6px">${esc(t.text)}</textarea>
+        <div class="row" style="margin-top:6px;gap:6px"><button data-tpl-act="preview">Preview</button><button class="primary" data-tpl-act="save">Save</button>${t.custom ? `<button class="ghost" data-tpl-act="reset">Reset to default</button>` : ""}</div>
+        <div data-tpl-out style="margin-top:8px"></div></div>`; }).join("")}</div></div>`).join("")}`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;
@@ -3257,12 +3272,32 @@ AFTER.admin = () => {
     history.replaceState(null, "", `#/admin/integrations/${ROUTE.sub || "servicenow"}/${pn}`); ROUTE.pane = pn;
     document.querySelectorAll(".ptabs a").forEach(x => x.href = x.href.replace(/\/(config|test)$/, "/" + pn));
   });
+  $("#tpl-mi")?.addEventListener("change", e => { CACHE.tplMi = e.target.value; });
+  v.querySelectorAll("[data-tpl-act]").forEach(b => b.onclick = async () => {
+    const box = b.closest("[data-tpl]"), key = box.dataset.tpl, out = box.querySelector("[data-tpl-out]");
+    const text = box.querySelector("[data-tpl-text]").value, enabled = box.querySelector("[data-tpl-on]").checked;
+    try {
+      if (b.dataset.tplAct === "preview") {
+        const n = $("#tpl-mi")?.value; if (!n) { out.innerHTML = `<div class="small muted">No MI to preview with yet.</div>`; return; }
+        const r = await post(`/api/admin/comms-templates/${key}/preview`, {number: n, text});
+        out.innerHTML = `${r.unknown.length ? `<div class="small" style="color:var(--crit)">Unknown placeholder(s): ${r.unknown.map(x => `<span class="mono">{{${esc(x)}}}</span>`).join(", ")}</div>` : ""}
+          <div class="card" style="padding:10px 12px;background:var(--panel2,var(--bg))"><div style="font-weight:700">${esc(r.title)}</div><div class="small" style="white-space:pre-wrap;margin-top:4px">${esc(r.body)}</div></div>
+          <div class="small dim" style="margin-top:4px">Preview with ${esc(n)} · empty for this MI (their lines are left out): ${esc(r.empty.join(", ") || "none")}</div>`;
+      } else if (b.dataset.tplAct === "save") {
+        await api(`/api/admin/comms-templates/${key}`, {method: "PUT", body: JSON.stringify({text, enabled})});
+        toast("Template saved. It is used from the next message on.", "ok"); render(true);
+      } else if (b.dataset.tplAct === "reset") {
+        if (!await confirmDlg("Reset to the default?", "Your wording for this template is replaced by the default.", "Reset", true)) return;
+        await api(`/api/admin/comms-templates/${key}`, {method: "DELETE"}); toast("Back to the default.", "ok"); render(true);
+      }
+    } catch (e) { out.innerHTML = `<div class="small" style="color:var(--crit)">${esc(e.message)}</div>`; }
+  });
   v.querySelectorAll("[data-save]").forEach(b => b.onclick = () => {
     const card = b.closest("[data-group]");
     const keys = CACHE.adm.settings.filter(s => s.group === b.dataset.save).map(s => s.key);
     const maps = {};
     card.querySelectorAll("table[data-map]").forEach(t => { const o = {}; t.querySelectorAll("tr").forEach(tr => { const k = tr.querySelector("[data-mk]"); if (k && k.value.trim()) o[k.value.trim()] = tr.querySelector("[data-mv]").value; }); maps[t.dataset.map] = o; });
-    adminSave(card, keys, maps);
+    Promise.resolve(adminSave(card, keys, maps)).then(() => { if (b.dataset.save === "impersonation") impInit(); });
   });
   v.querySelectorAll("[data-test]").forEach(b => b.onclick = () => {
     const card = b.closest("[data-group]"), cid = b.dataset.test;

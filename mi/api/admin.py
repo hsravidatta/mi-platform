@@ -404,3 +404,54 @@ def delete_role(rid: str, request: Request) -> dict:
 def get_audit(request: Request) -> list[dict]:
     admin(request)
     return db.q("SELECT * FROM mi_setting_audit ORDER BY id DESC LIMIT 300")
+
+
+# ------------------------------------------------------------------ message templates (war room / executive)
+@router.get("/api/admin/comms-templates")
+async def comms_templates_list(request: Request) -> dict:
+    admin(request)
+    from mi import comms_templates
+    mis = db.q("SELECT number, title, stage FROM mi_incident WHERE mode='mi' OR stage IN ('RESOLVED','MONITORING','MITIGATING',"
+               "'INVESTIGATING','DECLARED') ORDER BY created_at DESC LIMIT 15")
+    return {"templates": await asyncio.to_thread(comms_templates.listing), "vars": comms_templates.VARS,
+            "mis": [dict(m) for m in mis], "exec_ai": bool(runtime.get("comms_exec_ai"))}
+
+
+@router.put("/api/admin/comms-templates/{key}")
+async def comms_template_save(key: str, request: Request, body: dict = Body(...)) -> dict:
+    u = admin(request)
+    from mi import comms_templates
+    try:
+        return await asyncio.to_thread(comms_templates.save, key, str(body.get("text") or ""), bool(body.get("enabled", True)), actor(u))
+    except KeyError as exc:
+        raise HTTPException(404, f"no template {key}") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete("/api/admin/comms-templates/{key}")
+async def comms_template_reset(key: str, request: Request) -> dict:
+    u = admin(request)
+    from mi import comms_templates
+    if key not in comms_templates.DEFAULTS:
+        raise HTTPException(404, f"no template {key}")
+    return await asyncio.to_thread(comms_templates.reset, key, actor(u))
+
+
+@router.post("/api/admin/comms-templates/{key}/preview")
+async def comms_template_preview(key: str, request: Request, body: dict = Body(...)) -> dict:
+    """The template (as typed, unsaved) filled with a real MI's facts."""
+    admin(request)
+    from mi import comms_templates
+    from mi.agents import comms
+    if key not in comms_templates.DEFAULTS:
+        raise HTTPException(404, f"no template {key}")
+    number = str(body.get("number") or "")
+    if not db.q1("SELECT 1 AS x FROM mi_incident WHERE number=%s", (number,)):
+        raise HTTPException(404, "pick an MI to preview with")
+    which = key.split(".", 1)[1]
+    v = await asyncio.to_thread(comms.facts, number, "resolved" if which == "resolved" else "update", "preview")
+    text = str(body.get("text") or comms_templates.get(key)["text"])
+    title, text_body = comms_templates.render(text, v)
+    return {"title": title, "body": text_body, "unknown": comms_templates.unknown(text),
+            "empty": sorted(k for k, val in v.items() if val in ("", None))}

@@ -132,14 +132,34 @@ def open_warroom(number: str, lobs: list[str]) -> int:
         except Exception as exc:
             events.emit(number, "mi-commander", "teams_bind_failed", f"Teams channels not set: {exc}", actor_type="system")
     link = f"{settings.public_base_url}/#/mi/{number}/warroom"
-    teams.post(teams.card(f"🔴 Major Incident declared · {number} · war room open",
-                          [("Title", inc.get("short_description", "")),
-                           ("Services", ", ".join(row.get("impacted_services") or [])),
-                           ("Invited", ", ".join(p["name"] for p in people))],
-                          text="Join the war room in the MI Cockpit, or reply in this channel with @MI so the agent captures it.",
-                          actions=[("Join war room", link), ("Open MI workspace", f"{settings.public_base_url}/#/mi/{number}")]),
-               incident=number)
+    _post_template(number, "declared", actions=[("Join war room", link),
+                                                ("Open MI workspace", f"{settings.public_base_url}/#/mi/{number}")])
     return len(people)
+
+
+def _post_template(number: str, which: str, actions: list | None = None, channels: tuple = ("warroom", "exec"),
+                   extra: dict | None = None) -> None:
+    """Post the message templates for a moment (declared / update / resolved) to the war room and exec channels.
+    Wording comes from Admin → Agents → Message templates; values from the MI's data (no AI)."""
+    from mi import comms_templates
+    from mi.agents import comms
+    try:
+        v = comms.facts(number, "resolved" if which in ("resolved", "rca") else "update")
+        v.update({k: val for k, val in (extra or {}).items() if val not in (None, "")})
+    except Exception as exc:
+        log.warning("message facts for %s failed: %s", number, exc)
+        return
+    for ch in channels:
+        if f"{ch}.{which}" not in comms_templates.DEFAULTS:
+            continue
+        m = comms_templates.message(f"{ch}.{which}", v)
+        if not m:
+            continue                                   # template switched off
+        title, body = m
+        if ch == "exec" and not comms.exec_channel(number):
+            continue
+        teams.post(teams.card(title, text=body, actions=actions if ch == "warroom" else None),
+                   **({"channel": "exec"} if ch == "exec" else {}), incident=number)
 
 
 @activity.defn(name="reject_mi")
@@ -165,8 +185,7 @@ def summarize(number: str, post_exec: bool = False) -> dict:
     if inc:
         _sn().work_note("incident", inc["sys_id"], f"MI Summary v{body['version']}: {body['exec']}")
     if post_exec:
-        teams.post(teams.card(f"Exec update · {number} · v{body['version']}", text=body["exec"]), channel="exec",
-                   incident=number)
+        _post_template(number, "update", channels=("exec",))
     return {"version": body["version"]}
 
 
@@ -350,8 +369,7 @@ def resolve(number: str, hypothesis: str) -> None:
     if failed:
         events.emit(number, "mi-commander", "child_close_failed", "Could not close child incident(s): " + "; ".join(failed)[:400],
                     actor_type="system")
-    teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), incident=number)
-    teams.post(teams.card(f"✅ Resolved · {number}", text=hypothesis), channel="exec", incident=number)
+    _post_template(number, "resolved")
 
 
 def _find_problem(sn, number: str, inc: dict | None) -> dict | None:
@@ -449,9 +467,9 @@ def rca_report(number: str) -> dict:
     events.emit(number, "agent-rca", "rca_drafted",
                 f"RCA draft ready ({len(body['five_whys'])} whys, {len(body['preventive_actions'])} preventive actions)"
                 + (f"; problem {prb['number']}" if prb["number"] else ""), payload={"problem": prb["number"]})
-    teams.post(teams.card(f"📄 RCA draft · {number}", text=body["narrative"],
-                          actions=[("Open report", f"{settings.public_base_url}/reports/{number}")]), channel="exec",
-               incident=number)
+    _post_template(number, "rca", channels=("exec",), actions=None,
+                   extra={"problem": prb.get("number"), "preventive_actions": len(body.get("preventive_actions") or []),
+                          "cause": ((body.get("root_cause") or {}).get("statement") or "").split(". ")[0].rstrip(".")})
     return {"problem": prb.get("number")}
 
 

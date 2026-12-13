@@ -480,6 +480,11 @@ changes linked to an MI); the integration user needs `itil` read access.
 *Test RAG agent* and a search box show what the agents would get. Env: `RAG_URL`. Confluence, SharePoint and other
 documentation are indexed by your RAG agent; the platform has no connection to them.
 
+## 12e. Message templates (Admin → Agents → Message templates)
+What the platform posts to the war room and the executive channel: *MI declared*, *Update*, *Resolved* for both, and
+the executive *RCA draft* notice. Edit the wording, preview it with a real MI, untick **send** to stop a message, or
+reset to the default. `comms_exec_ai` (Agent behaviour, off): let the AI rewrite the executive update.
+
 ## 12d. AWX catalog (Admin → Remediation → AWX catalog)
 `awx_catalog_label` (mi-remediation; empty = every readable template), `awx_catalog_delta_s` (60: activity stream),
 `awx_catalog_full_hours` (24: full pass), `awx_catalog_webhook_secret` (the `X-MI-Token` AWX's webhook notification
