@@ -72,6 +72,7 @@ spec:
             {{- end }}
           {{- end }}
           {{- with $c.probe }}
+          startupProbe: {{- include "mi.probe" (dict "spec" (merge (dict "initialDelaySeconds" 5 "periodSeconds" 10 "failureThreshold" ($.Values.startupMinutes | default 10 | mul 6)) (omit . "initialDelaySeconds" "periodSeconds" "failureThreshold")) "ready" false "ports" $c.ports) | nindent 12 }}
           readinessProbe: {{- include "mi.probe" (dict "spec" . "ready" true "ports" $c.ports) | nindent 12 }}
           livenessProbe: {{- include "mi.probe" (dict "spec" . "ready" false "ports" $c.ports) | nindent 12 }}
           {{- end }}

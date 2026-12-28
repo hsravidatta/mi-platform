@@ -46,7 +46,7 @@ native-down:     ## stop the native run
 	bash scripts/dev_native.sh stop
 models:          ## milestone 2: pull pinned local models
 	bash scripts/models_pull.sh
-.PHONY: help install bootstrap preflight users certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models k8s-prereqs k8s-up k8s-deploy k8s-status k8s-logs k8s-stop k8s-start k8s-delete k8s-autostart k8s-import-compose k8s-push
+.PHONY: help install bootstrap preflight users certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models k8s-prereqs k8s-up k8s-deploy k8s-status k8s-diagnose k8s-logs k8s-stop k8s-start k8s-delete k8s-autostart k8s-import-compose k8s-push
 
 # ---------------------------------------------------------------- Kubernetes (one chart for dev and production: docs/21)
 k8s-prereqs:     ## install Docker, kubectl, Helm, k3d on this Linux host (sudo)
@@ -57,6 +57,8 @@ k8s-deploy:      ## after a code change (dev): rebuild the images and roll them 
 	bash scripts/k8s/up.sh
 k8s-status:      ## pods, services and readiness
 	kubectl -n $${MI_NAMESPACE:-mi} get pods,svc,ingress; curl -sk https://localhost/readyz; echo
+k8s-diagnose:    ## what is not ready and why (pods, events, logs), saved to deploy/helm/mi-platform/.generated/
+	bash -c 'source <(sed -n "/^diagnose()/,/^}/p" scripts/k8s/up.sh); NS=$${MI_NAMESPACE:-mi}; GEN=deploy/helm/mi-platform/.generated; mkdir -p $$GEN; say(){ :; }; diagnose'
 k8s-logs:        ## follow the API log (S=worker for another service)
 	kubectl -n $${MI_NAMESPACE:-mi} logs deploy/$${S:-api} -f --tail=100
 k8s-stop:        ## stop the k3d cluster (data kept)

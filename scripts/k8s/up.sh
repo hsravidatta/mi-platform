@@ -20,6 +20,22 @@ for a in "$@"; do case "$a" in --boot) BOOT=1; BUILD=0 ;; --no-build) BUILD=0 ;;
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "$1 is not installed: run  sudo bash scripts/k8s/install-prereqs.sh"; }
+# What is not ready, and why: pod status, its last events and logs. Printed and saved to .generated/diagnose-*.txt
+diagnose() {
+  local f="$GEN/diagnose-$(date +%Y%m%d-%H%M%S).txt"
+  {
+    echo "== Pods"; kubectl -n "$NS" get pods -o wide
+    for p in $(kubectl -n "$NS" get pods --no-headers 2>/dev/null | awk '{split($2,a,"/"); if ($3!="Completed" && (a[1]!=a[2] || $3!="Running")) print $1}'); do
+      echo; echo "== $p: last events"; kubectl -n "$NS" describe pod "$p" | sed -n '/^Events:/,$p' | tail -12
+      echo "== $p: log (last 40 lines)"; kubectl -n "$NS" logs "$p" --all-containers --tail=40 2>&1 | tail -40
+      kubectl -n "$NS" logs "$p" --all-containers --previous --tail=25 2>/dev/null | sed 's/^/[before restart] /'
+    done
+    echo; echo "== Hook job"; kubectl -n "$NS" logs job/mi-bootstrap --tail=30 2>&1 | tail -30
+    echo; echo "== Recent warnings"; kubectl -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp 2>/dev/null | tail -15
+    echo; echo "== Node"; kubectl describe node | sed -n '/Allocated resources:/,/Events:/p'
+  } 2>&1 | tee "$f"
+  printf '\nSaved to %s: paste it to get help.\n' "$f"
+}
 
 need kubectl; need helm; need python3
 [ -f .env ] || die ".env is missing: cp .env.example .env and fill it in (see docs/21)"
@@ -109,8 +125,17 @@ if [ "$BOOT" = 1 ] && helm status mi -n "$NS" >/dev/null 2>&1; then
   say "Already installed: waiting for it to be ready (make k8s-up applies changes)"
   kubectl -n "$NS" rollout status deploy --timeout=10m >/dev/null || true
 else
-  say "Installing / upgrading (first time: a few minutes)"
-  helm upgrade --install mi "$CHART" -n "$NS" "${VALUES[@]}" --wait --timeout 20m
+  # a first install that failed leaves a release Helm will not upgrade: remove it (volumes are kept)
+  st=$(helm status mi -n "$NS" -o json 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['status'])" 2>/dev/null || true)
+  if [ -n "$st" ] && [ "$st" != deployed ] && ! helm history mi -n "$NS" -o json | python3 -c "import json,sys; sys.exit(0 if any(r['status'] in ('deployed','superseded') for r in json.load(sys.stdin)) else 1)"; then
+    say "Removing the earlier install that did not finish ($st); data volumes are kept"
+    helm uninstall mi -n "$NS" --wait >/dev/null 2>&1 || helm uninstall mi -n "$NS" --no-hooks >/dev/null 2>&1 || true
+  fi
+  say "Installing / upgrading (first time: several minutes; progress: kubectl -n $NS get pods -w)"
+  if ! helm upgrade --install mi "$CHART" -n "$NS" "${VALUES[@]}" --wait --timeout "${MI_WAIT:-25m}"; then
+    diagnose
+    die "the install did not finish in ${MI_WAIT:-25m}: the pods above that are not Running/Ready say why. Fix, then run make k8s-up again"
+  fi
 fi
 if [ "$PROFILE" = dev ] && [ "$BUILD" = 1 ]; then          # same :local tag, new image: restart to pick it up
   kubectl -n "$NS" rollout restart deploy -l 'mi/tier!=data' >/dev/null
@@ -125,6 +150,6 @@ for i in $(seq 1 30); do
   sleep 5
 done
 kubectl -n "$NS" get pods -o wide | sed -n '1,40p'
-[ "$ok" = 1 ] || die "the Cockpit is not ready yet: kubectl -n $NS get pods; kubectl -n $NS logs deploy/api"
+[ "$ok" = 1 ] || { diagnose; die "the Cockpit is not ready yet (see above)"; }
 printf '\n\033[32mMI platform is up (%s).\033[0m  Cockpit: https://%s/\n' "$PROFILE" "$HOST"
 [ "$PROFILE" = dev ] && echo "Temporal UI: http://$HOST:8233 · sign-in emulator: http://$HOST:8600 · mailbox: http://$HOST:8025"

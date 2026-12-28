@@ -141,12 +141,18 @@ make k8s-autostart OFF=1      # to remove it
 |---|---|
 | `git pull --recurse-submodules && make k8s-deploy` | update: rebuild the images and roll them out |
 | `make k8s-status` | pods, services, readiness |
+| `make k8s-diagnose` | what is not ready and why (events, logs), saved to a file |
 | `make k8s-logs` / `make k8s-logs S=worker` | follow a service's log |
 | `kubectl -n mi get pods` | the same, by hand |
 | `make k8s-stop` / `make k8s-start` | stop and start the cluster (data kept) |
 | `make k8s-delete` | delete the cluster **and its data** |
 
 ## When something goes wrong
+
+If the install does not finish (Helm's message is `context deadline exceeded`), `make k8s-up` now prints which
+pods are not ready, with their last events and logs, and saves it to `deploy/helm/mi-platform/.generated/diagnose-*.txt`.
+`make k8s-diagnose` prints the same at any time. Fix what it shows, then run `make k8s-up` again: an install that
+did not finish is removed first (the data volumes are kept).
 
 | You see | Means / do |
 |---|---|

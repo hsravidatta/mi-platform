@@ -98,8 +98,9 @@ bootstrap:
   labCommand: "mi init-db && { mi seed || echo 'seed failed: see above; continuing'; }; mi start-pollers"
   command: "mi init-db && mi start-pollers"
 
-probes:
-  http: &httpProbe {initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6}
+# How long a pod may take to start before Kubernetes restarts it (first start on a small host: image warm-up,
+# schema creation). After it has started, liveness restarts it within about a minute if it stops answering.
+startupMinutes: 10
 
 components:
   # ---------------------------------------------------------------- data services (dev; external in production)
