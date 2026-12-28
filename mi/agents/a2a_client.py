@@ -28,14 +28,14 @@ def card(lob: str) -> dict:
     return r.json()
 
 
-def investigate(lob: str, context: dict, timeout: float | None = None) -> dict:
+def investigate(lob: str, context: dict, timeout: float | None = None, skill: str = "investigate", text: str = "") -> dict:
     from mi import runtime
     url, key, t_out = _target(lob)
     timeout = timeout or t_out
     req = {"jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "message/send",
            "params": {"message": {"role": "user", "messageId": uuid.uuid4().hex, "kind": "message",
-                                  "parts": [{"kind": "text", "text": f"Investigate {context.get('number')}"},
-                                            {"kind": "data", "data": {"skill": "investigate", **context}}]}}}
+                                  "parts": [{"kind": "text", "text": text or f"Investigate {context.get('number')}"},
+                                            {"kind": "data", "data": {"skill": skill, **context}}]}}}
     started, status = time.time(), None
     try:
         r = httpx.post(f"{url}/", json=req, headers={"X-API-Key": key}, timeout=timeout, verify=runtime.verify())

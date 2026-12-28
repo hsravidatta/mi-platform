@@ -135,7 +135,8 @@ h1{font-size:20px;margin:0}h2{font-size:15px;margin:0}
 
 /* drawer + toasts + tracker */
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,96vw);background:var(--panel);border-left:1px solid var(--line2);z-index:40;padding:18px;overflow:auto;transform:translateX(100%);transition:transform .2s}
-.drawer.open{transform:none}
+.drawer.open{transform:none}.drawer.wide{width:min(700px,96vw)}
+.stp.agentstep{border-style:dashed;border-color:var(--accent)}button.addstep{width:100%;margin-top:6px;border-style:dashed;font-size:12.5px;padding:4px}
 .toasts{position:fixed;right:18px;bottom:18px;z-index:50;display:flex;flex-direction:column;gap:8px;width:min(420px,92vw)}
 .toast{background:var(--hover);border:1px solid var(--line2);border-left:4px solid var(--accent);border-radius:9px;padding:10px 12px;box-shadow:0 8px 24px var(--shadow);font-size:13px}
 .toast.ok{border-left-color:var(--ok)}.toast.err{border-left-color:var(--crit)}
@@ -393,7 +394,7 @@ const ST = {ok: ["✓", "Healthy"], warning: ["!", "Warning"], critical: ["✕",
 const st = s => `<span class="st ${s}"><i aria-hidden="true">${ST[s][0]}</i>${ST[s][1]}</span>`;
 const STAGES = ["DETECTED", "QUALIFYING", "DECLARED", "INVESTIGATING", "MITIGATING", "MONITORING", "RESOLVED"];
 const STAGE_LABEL = {DETECTED: "Detected", QUALIFYING: "Qualifying", DECLARED: "Declared", INVESTIGATING: "Investigating", MITIGATING: "Mitigating", MONITORING: "Monitoring", RESOLVED: "Resolved"};
-const AGENT_NAME = {"mi-intake": "MI intake agent", "mi-coordinator": "Incident Coordinator", "mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent", "agent-summary": "Summary agent",
+const AGENT_NAME = {"agent-task": "Task agent", "mi-intake": "MI intake agent", "mi-coordinator": "Incident Coordinator", "mi-commander": "MI Commander", "svc-executor": "Executor", "agent-runbook": "Runbook agent", "agent-summary": "Summary agent",
   "agent-erp": "ERP agent", "agent-network": "Network agent", "agent-security": "Security agent", "agent-cloud": "Cloud agent", "agent-scribe": "Scribe", "agent-rca": "RCA agent"};
 const KIND_ICON = {state_change: "➜", finding: "🔎", diagnostic: "🧪", runbook_match: "📘", hypothesis: "💡", approval_requested: "✋", approval_decided: "✅",
   approval_escalated: "⏰", action_executed: "⚙️", verify: "📈", resolved: "🏁", summary_updated: "📝", mi_proposed: "📣", mi_declared: "🚨", change_created: "📄",
@@ -557,7 +558,7 @@ function parse() {
     return {r: "admin", tab, sub, pane};
   }
   if (h[0] === "profile" || h[0] === "settings") return {r: "profile"};
-  if (h[0] === "agents") return {r: "agents", id: h[1] || ""};
+  if (h[0] === "agents") return {r: "agents", id: h[1] || "", sub: h[2] || ""};
   if (h[0] === "mis") return {r: "mis", view: h[1] || "all"};
   if (h[0] === "governance") return {r: "governance", sec: h[1] || ""};
   return {r: h[0]};
@@ -2697,16 +2698,22 @@ AFTER.profile = () => {
 /* ---------------------------------------------------------------- agents */
 /* ---------------------------------------------------------------- agents (everyone) */
 VIEWS.agents = async () => {
-  const d = await api("/api/agents"); CACHE.fleet = d;
+  if (ROUTE.id === "tools") return toolsView();
+  if (ROUTE.id === "skills") return skillsView();
+  const [d, cat] = await Promise.all([api("/api/agents"), api("/api/catalog/agents").catch(() => null)]); CACHE.fleet = d; CACHE.catAgents = cat;
   const groups = [["Platform agents", d.agents.filter(a => a.kind === "platform")], ["Investigating agents (A2A)", d.agents.filter(a => a.kind !== "platform")]];
   const sel = d.agents.find(a => a.id === ROUTE.id) || d.agents[0];
   const dotc = a => a.health === "disabled" ? "" : a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up";
-  return `<div class="row"><h1>Agents</h1><span class="spacer"></span><span class="pill">${d.up}/${d.total} healthy</span><span class="pill">${d.busy} busy</span>
+  return `<div class="row"><h1>Agent catalog</h1><span class="spacer"></span><span class="pill">${d.up}/${d.total} healthy</span><span class="pill">${d.busy} busy</span>
     <span class="pill">Temporal workers: ${d.workers.ok ? `${d.workers.activity} polling` : "unreachable"}</span><a href="#/workflow" class="small">See how they're called →</a></div>
   <div class="two"><nav class="side" aria-label="Agents">${groups.map(([h, list]) => `<h4>${h}</h4>${list.map(a => `<a href="#/agents/${esc(a.id)}" class="${a.id === sel.id ? "on" : ""}">
       <span class="dot ${dotc(a)}" style="${a.health === "disabled" ? "background:#475569" : ""}"></span>${esc(a.name)}${a.kind !== "platform" && !a.in_workflow ? '<span class="c">off</span>' : a.status === "busy" ? '<span class="c">busy</span>' : ""}</a>`).join("")}`).join("")}
       ${ME.admin ? `<h4>Admin</h4><a href="#/admin/agents">Register / manage agents</a>` : ""}</nav>
-    <div>${agentDetail(sel)}</div></div>`;
+    <div>${agentDetail(sel, (cat?.agents || []).find(x => x.id === sel?.id))}</div></div>`.replace('<div class="two">', catTabs("") + '<div class="two">');
+};
+AFTER.agents = () => {
+  bindTools(); bindSkills();
+  $("#ag-skills")?.addEventListener("click", e => agentSkillsDlg(e.target.dataset.aid));
 };
 function intakeBox(i) {
   const stTxt = {ok: ["ok", "Polling"], failing: ["fail", "Can't read ServiceNow"], stalled: ["warn", "Stalled"], never: ["unknown", "Not started"]}[i.state] || ["unknown", i.state];
@@ -2717,7 +2724,7 @@ function intakeBox(i) {
     <div class="small" style="margin-top:6px"><b>${i.open_mis}</b> open major incident(s) in ServiceNow by the sweep${i.open_mi_numbers.length ? ": " + i.open_mi_numbers.map(n => `<a href="#/mi/${esc(n)}">${esc(n)}</a>`).join(", ") : ""}</div>
     <div class="small dim mono" style="margin-top:4px">${esc(i.query)}</div></div>`;
 }
-function agentDetail(a) {
+function agentDetail(a, c) {
   if (!a) return `<div class="empty">No agents.</div>`;
   const tr = a.triggers || {};
   return `<div class="card"><div class="row"><span class="dot ${a.health === "down" ? "down" : a.status === "busy" ? "busy" : "up"}"></span><h2 style="font-size:18px">${esc(a.name)}</h2>
@@ -2731,6 +2738,7 @@ function agentDetail(a) {
         (tr.keywords || []).length ? `Incident mentions: ${tr.keywords.map(k => `<span class="pill">${esc(k)}</span>`).join(" ")}` : "",
         (tr.services || []).length ? `Services: ${tr.services.map(esc).join(", ")}` : "", tr.on_every_p1 ? "Every P1 (quick rule-out)" : "", tr.always ? "Every MI" : ""].filter(Boolean).join("<br>") || "never (no trigger)"}</div>
       <h3 style="margin-top:14px">Tools it may use (read-only)</h3><div class="chips">${(a.tools || []).map(t => `<span class="pill mono">${esc(t)}</span>`).join("")}</div>` : ""}
+    ${agentCatalogBits(a, c)}
     <h3 style="margin-top:14px">Details</h3><table class="small">
       <tr><td class="muted">Owner</td><td>${esc(a.owner)}</td><td class="muted">Autonomy</td><td>${esc(a.autonomy)}</td></tr>
       <tr><td class="muted">Runs in</td><td>${esc(a.runs_in)}</td><td class="muted">Protocol</td><td>${esc(a.protocol)}</td></tr>
@@ -2738,6 +2746,339 @@ function agentDetail(a) {
       <tr><td class="muted">Events 24h</td><td>${a.events_24h}</td><td class="muted">Tool calls 24h</td><td>${a.tool_calls_24h}${a.denied_24h ? ` <span style="color:var(--crit)">(${a.denied_24h} denied)</span>` : ""}</td></tr></table>
     ${a.endpoint ? `<div class="small dim mono" style="margin-top:6px">${esc(a.endpoint)}/.well-known/agent-card.json</div>` : ""}
     <div class="small" style="margin-top:10px">${a.last_action ? `<span class="dim">Last (${tm(a.last_seen)}):</span> ${esc(a.last_action.slice(0, 200))}` : '<span class="dim">No activity yet</span>'}</div></div>`;
+}
+
+/* ---------------------------------------------------------------- catalog: agents · tools · skills */
+const catTabs = cur => `<div class="ptabs" role="tablist" style="margin:0 0 14px">${[["", "Agents"], ["tools", "Tools"], ["skills", "Skills"]].map(([k, l]) =>
+  `<a role="tab" href="#/agents${k ? "/" + k : ""}" class="${cur === k ? "on" : ""}" aria-selected="${cur === k}">${l}</a>`).join("")}</div>`;
+function panel(title, body, wide = true) {
+  const d = $("#drawer"); d.classList.toggle("wide", wide);
+  d.innerHTML = `<div class="row"><h2 style="margin:0">${esc(title)}</h2><span class="spacer"></span><button class="ghost" onclick="closeDrawer()">Close</button></div>${body}`;
+  d.classList.add("open"); return d;
+}
+const csv = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
+const jsonPre = v => `<pre class="mono small" style="white-space:pre-wrap;max-height:340px;overflow:auto;background:var(--panel2);padding:8px;border-radius:6px">${esc(JSON.stringify(v, null, 2))}</pre>`;
+const toolKind = k => `<span class="pill" style="${k === "mcp" ? "border-color:#a78bfa" : k === "http" ? "border-color:var(--accent)" : ""}">${k === "mcp" ? "MCP" : k === "http" ? "HTTP" : "built-in"}</span>`;
+const usedTxt = u => { const p = [u.agents.length && `${u.agents.length} agent(s)`, u.steps.length && `${u.steps.length} step(s)`, (u.skills || []).length && `${u.skills.length} skill(s)`].filter(Boolean); return p.join(" · ") || "—"; };
+
+/* ---------- tools */
+async function toolsView() {
+  const d = await api("/api/catalog/tools"); CACHE.cat = d;
+  const f = CACHE.toolF || (CACHE.toolF = {q: "", kind: ""});
+  const custom = d.tools.filter(t => t.kind !== "built-in").length;
+  return `<div class="row"><h1>Agent catalog</h1><span class="spacer"></span><span class="pill">${d.tools.length} tools</span><span class="pill">${custom} added</span></div>
+    ${catTabs("tools")}
+    <p class="small muted" style="margin:-4px 0 12px">What agents can use to look things up. Every tool here only <b>reads</b>: changes in other systems stay with AWX and the Executor, after a person approves. An agent gets a tool from its allow-list (Admin → Agents), or for one incident from the workflow step it runs and the skills of that step.</p>
+    ${d.admin ? `<div class="card"><div class="row" style="gap:8px"><h3 style="margin:0">Add tools</h3><span class="small muted">no code: a REST endpoint, or the tools of an MCP server</span><span class="spacer"></span>
+      <button class="primary" id="t-addhttp">+ HTTP tool</button><button id="t-addmcp">+ MCP server</button></div></div>` : ""}
+    ${d.servers.length ? d.servers.map(mcpCard).join("") : ""}
+    <div class="card" style="margin-top:14px"><div class="row" style="gap:10px"><input type="search" id="t-q" placeholder="Search tools…" value="${esc(f.q)}" style="width:260px">
+      <select id="t-kind"><option value="">all kinds</option>${[["built-in", "built-in"], ["http", "HTTP"], ["mcp", "MCP"]].map(([v, l]) => `<option value="${v}" ${f.kind === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="spacer"></span><span class="small dim" id="t-count"></span></div>
+      <div class="tablewrap" style="margin-top:10px"><table id="t-table"></table></div></div>`;
+}
+function mcpCard(s) {
+  return `<div class="card" style="margin-top:14px" data-mcp="${esc(s.id)}"><div class="row" style="gap:8px"><h3 style="margin:0">MCP · ${esc(s.name)}</h3><span class="pill mono">${esc(s.id)}</span>
+      ${s.last_error ? `<span class="st critical"><i>✕</i>${esc(s.last_error)}</span>` : s.server_info ? `<span class="st ok"><i>✓</i>${esc(s.server_info.name || "")} ${esc(s.server_info.version || "")}</span>` : ""}
+      <span class="spacer"></span><span class="small dim">${s.synced_at ? `listed ${tm(s.synced_at)}` : ""}</span><button class="ghost" data-mcp-sync>Sync</button><button class="ghost" data-mcp-edit>Edit</button><button class="bad" data-mcp-del>Remove</button></div>
+    <div class="small dim mono" style="margin-top:4px">${esc(s.url)} · auth ${esc(s.auth)}${s.credential ? ` · Vault ${esc(s.credential)}` : ""}</div>
+    <table style="margin-top:8px"><tr><th></th><th>Tool</th><th>What it does</th><th>Reads only?</th><th>In the catalog as</th></tr>
+    ${s.tools.map(t => `<tr><td>${t.imported ? "✓" : t.destructive ? "" : `<input type="checkbox" data-mcp-pick="${esc(t.name)}" aria-label="Add ${esc(t.name)}">`}</td><td><b>${esc(t.title)}</b><div class="mono small dim">${esc(t.name)}</div></td>
+      <td class="small">${esc(t.description)}</td>
+      <td class="small">${t.destructive ? `<span style="color:var(--crit)">No: changes things. Can't be added</span>` : t.read_only ? "Yes (server says read-only)" : `<label><input type="checkbox" data-mcp-ack="${esc(t.name)}"> I confirm it only reads</label>`}</td>
+      <td class="mono small">${t.imported ? esc(t.catalog_name) : `<span class="dim">${esc(t.catalog_name)}</span>`}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">No tools listed. Sync to list them.</td></tr>`}</table>
+    ${s.tools.some(t => !t.imported && !t.destructive) ? `<div class="row" style="margin-top:8px"><button class="primary" data-mcp-import>Add selected tools</button></div>` : ""}</div>`;
+}
+function toolsTable() {
+  const d = CACHE.cat, f = CACHE.toolF, q = f.q.toLowerCase();
+  const list = d.tools.filter(t => (!f.kind || t.kind === f.kind) && (!q || `${t.name} ${t.title} ${t.description}`.toLowerCase().includes(q)));
+  $("#t-count").textContent = `${list.length} shown`;
+  $("#t-table").innerHTML = `<tr><th>Tool</th><th>Kind</th><th>What it does</th><th>Inputs</th><th>Used by</th><th>Status</th>${d.admin ? "<th></th>" : ""}</tr>` + list.map(t => `<tr>
+    <td><span class="mono">${esc(t.name)}</span>${t.title && t.title !== t.name ? `<div class="small dim">${esc(t.title)}</div>` : ""}</td><td>${toolKind(t.kind)}</td>
+    <td class="small">${esc(t.description)}${t.tier ? ` <span class="pill" style="border-color:var(--warn)">write · Executor only</span>` : ""}</td>
+    <td class="small mono">${(t.params || []).map(p => esc(p.name) + (p.required ? "*" : "")).join(", ")}</td>
+    <td class="small" title="${esc([t.used.agents.length && "agents: " + t.used.agents.join(", "), t.used.steps.length && "steps: " + t.used.steps.join(", "), t.used.skills.length && "skills: " + t.used.skills.join(", ")].filter(Boolean).join("\n"))}">${usedTxt(t.used)}</td>
+    <td>${t.kind === "built-in" ? '<span class="small dim">always</span>' : d.admin ? `<label class="small"><input type="checkbox" data-t-on="${esc(t.name)}" ${t.enabled ? "checked" : ""}> on</label>` : t.enabled ? "on" : "off"}</td>
+    ${d.admin ? `<td style="white-space:nowrap">${t.tier ? "" : `<button class="ghost" data-t-test="${esc(t.name)}">Test</button>`}${t.kind === "http" ? `<button class="ghost" data-t-edit="${esc(t.name)}">Edit</button>` : ""}${t.kind !== "built-in" ? `<button class="ghost" data-t-del="${esc(t.name)}" aria-label="Remove ${esc(t.name)}">✕</button>` : ""}</td>` : ""}</tr>`).join("");
+  $("#t-table").querySelectorAll("[data-t-test]").forEach(b => b.onclick = () => toolTest(d.tools.find(t => t.name === b.dataset.tTest)));
+  $("#t-table").querySelectorAll("[data-t-edit]").forEach(b => b.onclick = () => httpForm(d.tools.find(t => t.name === b.dataset.tEdit)));
+  $("#t-table").querySelectorAll("[data-t-on]").forEach(c => c.onchange = async () => { try { await api(`/api/admin/tools/${c.dataset.tOn}`, {method: "PATCH", body: JSON.stringify({enabled: c.checked})}); toast(`${esc(c.dataset.tOn)} ${c.checked ? "on" : "off"}.`, "ok"); } catch (e) { toast(esc(e.message), "err"); } });
+  $("#t-table").querySelectorAll("[data-t-del]").forEach(b => b.onclick = async () => {
+    if (!await confirmDlg(`Remove ${b.dataset.tDel}?`, "Agents, workflow steps and skills that list it no longer get it.", "Remove", true)) return;
+    try { await api(`/api/admin/tools/${b.dataset.tDel}`, {method: "DELETE"}); toast("Removed.", "ok"); render(true); } catch (e) { toast(esc(e.message), "err"); }
+  });
+}
+function toolTest(t) {
+  const params = t.params?.length ? t.params : [];
+  const p = panel(`Test ${t.name}`, `<p class="small muted">${esc(t.description)}</p>
+    ${params.length ? params.map(x => `<label class="small" style="display:block;margin-top:8px">${esc(x.name)}${x.required ? " *" : ""} <span class="dim">${esc(x.type)}${x.description ? " · " + esc(x.description) : ""}</span><input data-arg="${esc(x.name)}" value="${esc(x.default ?? "")}" style="width:100%"></label>`).join("")
+      : `<label class="small" style="display:block;margin-top:8px">Arguments (JSON)<textarea id="tt-json" class="mono" rows="5" style="width:100%">{}</textarea></label>`}
+    <div class="row" style="margin-top:10px"><button class="primary" id="tt-go">Run once</button><span class="small dim">Runs now with these values, as agents would. Audited.</span></div><div id="tt-out" style="margin-top:10px"></div>`);
+  p.querySelector("#tt-go").onclick = async () => {
+    let args = {};
+    try { args = params.length ? Object.fromEntries([...p.querySelectorAll("[data-arg]")].filter(i => i.value !== "").map(i => [i.dataset.arg, i.value])) : JSON.parse(p.querySelector("#tt-json").value || "{}"); } catch (e) { return toast("Arguments are not valid JSON.", "err"); }
+    p.querySelector("#tt-out").innerHTML = '<span class="spin"></span>';
+    try { const r = await post(`/api/admin/tools/${t.name}/test`, {args}); p.querySelector("#tt-out").innerHTML = (r.ok ? govPill(`answered in ${r.ms} ms`, "ok") : govPill(r.error, "critical")) + (r.ok ? jsonPre(r.result) : ""); }
+    catch (e) { p.querySelector("#tt-out").innerHTML = govPill(e.message, "critical"); }
+  };
+}
+async function httpForm(t) {
+  const vault = await api("/api/admin/vault").catch(() => []);
+  const names = (vault.secrets || vault || []).map(v => v.name || v);
+  const h = t?.http || {method: "GET", auth: "bearer", query: {}, headers: {}, select: []};
+  const kv = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+  const prow = (x = {}) => `<tr data-prow><td><input data-p="name" value="${esc(x.name || "")}" placeholder="region" style="width:110px"></td><td><select data-p="type">${["string", "integer", "number", "boolean", "array"].map(y => `<option ${x.type === y ? "selected" : ""}>${y}</option>`).join("")}</select></td>
+    <td><input type="checkbox" data-p="required" ${x.required ? "checked" : ""} aria-label="required"></td><td><input data-p="description" value="${esc(x.description || "")}" style="width:100%"></td><td><button class="ghost" data-p-del aria-label="Remove">✕</button></td></tr>`;
+  const p = panel(t ? `Edit ${t.name}` : "New HTTP tool", `<p class="small muted">A REST call agents can make, read-only. Use <span class="mono">{{name}}</span> in the URL, query and headers for an input.</p>
+    <div class="grid2" style="gap:8px"><label class="small">Name (dotted)<input id="h-name" value="${esc(t?.name || "")}" ${t ? "disabled" : ""} placeholder="edge.status" style="width:100%"></label>
+      <label class="small">Title<input id="h-title" value="${esc(t?.title || "")}" style="width:100%"></label></div>
+    <label class="small" style="display:block;margin-top:8px">What it does (agents and people read this)<input id="h-desc" value="${esc(t?.description || "")}" style="width:100%"></label>
+    <div class="row" style="gap:8px;margin-top:8px"><label class="small">Method<select id="h-method">${["GET", "POST"].map(m => `<option ${h.method === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+      <label class="small" style="flex:1">URL<input id="h-url" value="${esc(h.url || "")}" placeholder="https://api.example.com/v1/status/{{region}}" style="width:100%"></label></div>
+    <label class="small" id="h-ackrow" style="display:${h.method === "POST" ? "block" : "none"};margin-top:6px"><input type="checkbox" id="h-ack" ${t?.read_only_ack ? "checked" : ""}> I confirm this POST only reads (a search or query API)</label>
+    <label class="small" id="h-bodyrow" style="display:${h.method === "POST" ? "block" : "none"};margin-top:6px">JSON body<textarea id="h-body" class="mono" rows="3" style="width:100%">${esc(h.body || "")}</textarea></label>
+    <div class="grid2" style="gap:8px;margin-top:8px"><label class="small">Query (one key=value per line)<textarea id="h-query" class="mono" rows="3" style="width:100%">${esc(kv(h.query))}</textarea></label>
+      <label class="small">Headers (key=value)<textarea id="h-headers" class="mono" rows="3" style="width:100%">${esc(kv(h.headers))}</textarea></label></div>
+    <div class="row" style="gap:8px;margin-top:8px"><label class="small">Credential<select id="h-auth">${[["none", "none"], ["bearer", "Bearer token"], ["basic", "Basic (username + password)"], ["header", "Custom header"], ["query", "Query parameter"]].map(([v, l]) => `<option value="${v}" ${h.auth === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="small">Vault secret<select id="h-cred"><option value="">—</option>${names.map(n => `<option ${h.credential === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <label class="small">Header / parameter name<input id="h-hname" value="${esc(h.header_name || "")}" placeholder="X-API-Key" style="width:130px"></label></div>
+    <h3 style="margin-top:14px">Inputs</h3><table id="h-params"><tr><th>Name</th><th>Type</th><th>Req.</th><th>Description</th><th></th></tr>${(t?.params || []).map(prow).join("")}</table><button class="ghost" id="h-padd" style="margin-top:4px">+ Input</button>
+    <label class="small" style="display:block;margin-top:10px">Keep only these response fields (dot paths, one per line; empty = whole answer)<textarea id="h-select" class="mono" rows="2" style="width:100%">${esc((h.select || []).join("\n"))}</textarea></label>
+    <div class="row" style="margin-top:12px"><button class="primary" id="h-save">Save</button><div class="err small" id="h-err"></div></div>`);
+  const parseKV = s => Object.fromEntries(String(s).split("\n").map(l => l.trim()).filter(l => l.includes("=")).map(l => [l.slice(0, l.indexOf("=")).trim(), l.slice(l.indexOf("=") + 1).trim()]));
+  p.querySelector("#h-method").onchange = e => { const post_ = e.target.value === "POST"; p.querySelector("#h-ackrow").style.display = p.querySelector("#h-bodyrow").style.display = post_ ? "block" : "none"; };
+  const bindDel = () => p.querySelectorAll("[data-p-del]").forEach(b => b.onclick = () => b.closest("tr").remove());
+  p.querySelector("#h-padd").onclick = () => { p.querySelector("#h-params tbody, #h-params").insertAdjacentHTML("beforeend", prow()); bindDel(); }; bindDel();
+  p.querySelector("#h-save").onclick = async () => {
+    const params = [...p.querySelectorAll("[data-prow]")].map(r => ({name: r.querySelector('[data-p="name"]').value.trim(), type: r.querySelector('[data-p="type"]').value,
+      required: r.querySelector('[data-p="required"]').checked, description: r.querySelector('[data-p="description"]').value})).filter(x => x.name);
+    const body = {name: p.querySelector("#h-name").value.trim(), title: p.querySelector("#h-title").value, description: p.querySelector("#h-desc").value, params,
+      read_only_ack: p.querySelector("#h-ack").checked, enabled: t ? t.enabled : true,
+      http: {method: p.querySelector("#h-method").value, url: p.querySelector("#h-url").value.trim(), body: p.querySelector("#h-body").value, query: parseKV(p.querySelector("#h-query").value),
+        headers: parseKV(p.querySelector("#h-headers").value), auth: p.querySelector("#h-auth").value, credential: p.querySelector("#h-cred").value, header_name: p.querySelector("#h-hname").value.trim(),
+        select: p.querySelector("#h-select").value.split("\n").map(x => x.trim()).filter(Boolean)}};
+    try { const r = await post("/api/admin/tools", body); toast(`${esc(r.name)} saved. Test it, then give it to agents or workflow steps.`, "ok"); closeDrawer(); render(true); }
+    catch (e) { p.querySelector("#h-err").textContent = e.message; }
+  };
+}
+async function mcpForm(s) {
+  const vault = await api("/api/admin/vault").catch(() => []);
+  const names = (vault.secrets || vault || []).map(v => v.name || v);
+  const p = panel(s ? `Edit MCP server ${s.id}` : "New MCP server", `<p class="small muted">An MCP server over streamable HTTP. The platform lists its tools; you choose which agents may use. Tools that change things are never added.</p>
+    <div class="grid2" style="gap:8px"><label class="small">Id<input id="m-id" value="${esc(s?.id || "")}" ${s ? "disabled" : ""} placeholder="edge-platform" style="width:100%"></label>
+      <label class="small">Name<input id="m-name" value="${esc(s?.name || "")}" style="width:100%"></label></div>
+    <label class="small" style="display:block;margin-top:8px">URL<input id="m-url" value="${esc(s?.url || "")}" placeholder="https://mcp.example.com/mcp" style="width:100%"></label>
+    <div class="row" style="gap:8px;margin-top:8px"><label class="small">Auth<select id="m-auth">${[["bearer", "Bearer token"], ["header", "Custom header"], ["none", "none"]].map(([v, l]) => `<option value="${v}" ${(s?.auth || "bearer") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="small">Vault secret<select id="m-cred"><option value="">—</option>${names.map(n => `<option ${s?.credential === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+      <label class="small">Header name<input id="m-h" value="${esc(s?.header_name || "")}" style="width:120px"></label></div>
+    <div class="row" style="margin-top:12px"><button class="primary" id="m-save">Save and list tools</button><div class="err small" id="m-err"></div></div>`);
+  p.querySelector("#m-save").onclick = async () => {
+    try { const r = await post("/api/admin/mcp-servers", {id: p.querySelector("#m-id").value.trim(), name: p.querySelector("#m-name").value, url: p.querySelector("#m-url").value.trim(),
+      auth: p.querySelector("#m-auth").value, credential: p.querySelector("#m-cred").value, header_name: p.querySelector("#m-h").value.trim()});
+      toast(r.last_error ? `Saved, but listing failed: ${esc(r.last_error)}` : `Saved: ${r.tools.length} tool(s) listed. Choose which to add.`, r.last_error ? "err" : "ok", 8000); closeDrawer(); render(true); }
+    catch (e) { p.querySelector("#m-err").textContent = e.message; }
+  };
+}
+function bindTools() {
+  if (!$("#t-table")) return;
+  toolsTable();
+  $("#t-q").oninput = e => { CACHE.toolF.q = e.target.value; toolsTable(); };
+  $("#t-kind").onchange = e => { CACHE.toolF.kind = e.target.value; toolsTable(); };
+  $("#t-addhttp")?.addEventListener("click", () => httpForm(null));
+  $("#t-addmcp")?.addEventListener("click", () => mcpForm(null));
+  document.querySelectorAll("[data-mcp]").forEach(card => {
+    const sid = card.dataset.mcp, s = CACHE.cat.servers.find(x => x.id === sid);
+    card.querySelector("[data-mcp-sync]").onclick = async () => { try { const r = await post(`/api/admin/mcp-servers/${sid}/sync`); toast(r.last_error ? esc(r.last_error) : `${r.tools.length} tool(s) listed.`, r.last_error ? "err" : "ok"); render(true); } catch (e) { toast(esc(e.message), "err"); } };
+    card.querySelector("[data-mcp-edit]").onclick = () => mcpForm(s);
+    card.querySelector("[data-mcp-del]").onclick = async () => { if (!await confirmDlg(`Remove MCP server ${sid}?`, "Its tools leave the catalog too.", "Remove", true)) return; const r = await api(`/api/admin/mcp-servers/${sid}`, {method: "DELETE"}); toast(`Removed with ${r.removed_tools} tool(s).`, "ok"); render(true); };
+    card.querySelector("[data-mcp-import]")?.addEventListener("click", async () => {
+      const tools = [...card.querySelectorAll("[data-mcp-pick]:checked")].map(c => c.dataset.mcpPick), ack = [...card.querySelectorAll("[data-mcp-ack]:checked")].map(c => c.dataset.mcpAck);
+      if (!tools.length) return toast("Tick the tools to add.");
+      try { const r = await post(`/api/admin/mcp-servers/${sid}/import`, {tools, ack}); toast(`Added ${r.imported.map(esc).join(", ")}.`, "ok"); render(true); } catch (e) { toast(esc(e.message), "err", 9000); }
+    });
+  });
+}
+
+/* ---------- skills */
+const SKILL_TEMPLATE = `---
+id: my-skill
+name: My skill
+description: One line: what it checks and when it helps.
+tools: [sn.change.window]
+when:
+  keywords: [down, outage]
+steps:
+  - tool: sn.change.window
+    label: Changes on the impacted CIs (72 h)
+    args: {cis: "{{impacted_cis}}", hours: 72}
+---
+# My skill
+
+How to approach the job, what to look for, what to report.
+`;
+async function skillsView() {
+  if (ROUTE.sub) return skillDetail(ROUTE.sub);
+  const d = await api("/api/catalog/skills"); CACHE.skills = d;
+  const packs = d.skills.filter(s => s.source !== "agent-card"), cards = d.skills.filter(s => s.source === "agent-card");
+  const byAgent = {}; cards.forEach(c => (byAgent[c.agent_name] ||= []).push(c));
+  return `<div class="row"><h1>Agent catalog</h1><span class="spacer"></span><span class="pill">${packs.length} skill packs</span><span class="pill">${cards.length} A2A skills</span></div>
+    ${catTabs("skills")}
+    <p class="small muted" style="margin:-4px 0 12px"><b>Skill packs</b> are know-how you give agents: instructions, the tools they need and optional checks with arguments filled from the incident. Attach one to an agent (it always gets it) or to a workflow step (every agent in that step gets it, and the tools it needs for that incident). <b>A2A skills</b> are what each agent says it can do on its agent card; a workflow step picks one.</p>
+    ${ME.admin ? `<div class="card"><div class="row" style="gap:8px"><h3 style="margin:0">Add a skill</h3><span class="small muted">SKILL.md: front matter (name, tools, steps, when) and instructions</span><span class="spacer"></span><button class="primary" id="s-new">+ New skill</button><button id="s-import">Import SKILL.md</button></div></div>` : ""}
+    <div class="grid2" style="margin-top:14px;align-items:start">${packs.map(s => `<a class="card skillcard" href="#/agents/skills/${esc(s.id)}" style="display:block;text-decoration:none;color:inherit">
+      <div class="row" style="gap:6px"><b>${esc(s.name)}</b><span class="pill">v${s.version}</span><span class="pill">${esc(s.source)}</span>${s.enabled ? "" : '<span class="pill">off</span>'}<span class="spacer"></span><span class="small dim">${usedTxt({agents: s.used.agents, steps: s.used.steps})}</span></div>
+      <div class="small muted" style="margin-top:4px">${esc(s.description)}</div>
+      <div class="chips" style="margin-top:6px">${(s.tools || []).map(t => `<span class="pill mono">${esc(t)}</span>`).join("")}</div>
+      ${s.when?.keywords?.length ? `<div class="small dim" style="margin-top:4px">When the incident mentions: ${s.when.keywords.map(esc).join(", ")}</div>` : ""}</a>`).join("") || `<div class="empty">No skill packs yet.</div>`}</div>
+    <div class="card" style="margin-top:14px"><div class="row"><h3 style="margin:0">A2A skills advertised by agents</h3><span class="spacer"></span>${ME.admin ? `<button class="ghost" id="s-cards">Read agent cards again</button>` : ""}</div>
+      <table style="margin-top:8px"><tr><th>Agent</th><th>Skill</th><th>What it does</th><th>Tags</th></tr>${Object.entries(byAgent).map(([a, list]) => list.map((c, i) => `<tr><td>${i ? "" : `<b>${esc(a)}</b>`}</td><td class="mono small">${esc(c.skill_id)}</td><td class="small">${esc(c.description)}</td><td class="small">${(c.tags || []).map(esc).join(", ")}</td></tr>`).join("")).join("")
+        || `<tr><td colspan="4" class="dim">No agent card read yet.</td></tr>`}</table></div>`;
+}
+async function skillDetail(sid) {
+  const [s, mis] = await Promise.all([api(`/api/catalog/skills/${encodeURIComponent(sid)}`), api("/api/admin/comms-templates").then(x => x.mis).catch(() => [])]);
+  CACHE.skill = s;
+  const used = (CACHE.skills?.skills || []).find(x => x.id === sid)?.used || {agents: [], steps: []};
+  return `<div class="row"><h1>${esc(s.name)}</h1><span class="pill">v${s.version}</span><span class="pill">${esc(s.source)}</span>${s.enabled ? "" : '<span class="pill">off</span>'}<span class="spacer"></span>
+      <a class="btn" href="/api/catalog/skills/${esc(sid)}/SKILL.md" download>⭳ SKILL.md</a>${ME.admin ? `<button id="sk-edit" class="primary">Edit</button><button id="sk-toggle">${s.enabled ? "Turn off" : "Turn on"}</button><button class="bad" id="sk-del">Remove</button>` : ""}</div>
+    ${catTabs("skills")}<p><a href="#/agents/skills" class="small">← All skills</a></p>
+    <div class="cols"><div class="card"><h3>What it does</h3><p class="small">${esc(s.description)}</p>
+        <h3 style="margin-top:12px">Instructions</h3><div class="small" style="white-space:pre-wrap;background:var(--panel2);padding:10px;border-radius:6px">${esc(s.instructions || "—")}</div></div>
+      <div><div class="card"><h3>Tools it needs</h3><div class="chips">${(s.tools || []).map(t => `<span class="pill mono">${esc(t)}</span>`).join("") || '<span class="dim small">none</span>'}</div>
+        <div class="small dim" style="margin-top:6px">Granted to the agent for the incident when the skill is on a workflow step.</div>
+        <h3 style="margin-top:12px">Checks it runs</h3>${(s.steps || []).map((x, i) => `<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">${i + 1}. ${esc(x.label || x.tool)}<div class="mono dim">${esc(x.tool)} ${esc(JSON.stringify(x.args || {}))}</div></div>`).join("") || '<div class="dim small">none: instructions only (followed by agents with an LLM)</div>'}
+        <h3 style="margin-top:12px">When it applies</h3><div class="small">${s.when?.keywords?.length ? "Incident mentions: " + s.when.keywords.map(esc).join(", ") : ""}${s.when?.services?.length ? "<br>Services: " + s.when.services.map(esc).join(", ") : ""}${!s.when?.keywords?.length && !s.when?.services?.length ? "always" : ""}</div>
+        <h3 style="margin-top:12px">Used by</h3><div class="small">${used.agents.length ? "Agents: " + used.agents.map(a => `<a href="#/agents/agent-${esc(a)}">${esc(a)}</a>`).join(", ") : ""}${used.steps.length ? `<br>Workflow steps: ${used.steps.map(esc).join(", ")} · <a href="#/workflow">Workflow</a>` : ""}${!used.agents.length && !used.steps.length ? "not used yet: attach it to an agent or a workflow step" : ""}</div></div>
+      ${ME.admin ? `<div class="card" style="margin-top:14px"><h3>Try it on an MI</h3><div class="row" style="gap:8px"><select id="sk-mi">${mis.map(m => `<option value="${esc(m.number)}">${esc(m.number)} · ${esc((m.title || "").slice(0, 40))}</option>`).join("")}</select><button id="sk-try">Run the checks</button></div>
+        <div class="small dim" style="margin-top:4px">Runs with the Task agent, read-only, tools granted for 10 minutes. Audited.</div><div id="sk-out" style="margin-top:8px"></div></div>` : ""}
+      <div class="card" style="margin-top:14px"><h3>Versions</h3>${s.versions.map(v => `<div class="small">v${v.version} · ${esc(v.by || "")} · ${dt(v.at)}</div>`).join("")}</div></div></div>`;
+}
+function skillEditor(md, sid) {
+  const p = panel(sid ? `Edit ${sid}` : "New skill", `<p class="small muted">Front matter: <span class="mono">id, name, description, tools, when {keywords, services}, steps [{tool, label, args}]</span>. Arguments can use <span class="mono">{{number}} {{title}} {{priority}} {{symptoms}} {{impacted_cis}} {{impacted_services}} {{hosts}} {{service}}</span>, with <span class="mono">.0</span> for the first item and <span class="mono">|fallback</span>. Saving makes a new version.</p>
+    <textarea id="sk-md" class="mono" rows="26" spellcheck="false" style="width:100%;font-size:12.5px">${esc(md)}</textarea>
+    <div class="row" style="margin-top:8px"><button class="primary" id="sk-save">Save</button><input type="file" id="sk-file" accept=".md,text/markdown" style="max-width:220px"><div class="err small" id="sk-err"></div></div>`);
+  p.querySelector("#sk-file").onchange = async e => { const f = e.target.files[0]; if (f) p.querySelector("#sk-md").value = await f.text(); };
+  p.querySelector("#sk-save").onclick = async () => {
+    try { const r = await post("/api/admin/skills/import", {markdown: p.querySelector("#sk-md").value, replace: !!sid, id: sid || undefined});
+      toast(`${esc(r.name)} saved as v${r.version}.`, "ok"); closeDrawer(); location.hash = `#/agents/skills/${r.id}`; render(true); }
+    catch (e) { p.querySelector("#sk-err").textContent = e.message; }
+  };
+}
+function bindSkills() {
+  $("#s-new")?.addEventListener("click", () => skillEditor(SKILL_TEMPLATE, null));
+  $("#s-import")?.addEventListener("click", () => skillEditor("", null));
+  $("#s-cards")?.addEventListener("click", async () => { const r = await post("/api/admin/catalog/refresh-cards"); toast(`Read ${r.refreshed.length} agent card(s)${r.failed.length ? `; ${r.failed.length} failed` : ""}.`, r.failed.length ? "err" : "ok"); render(true); });
+  const s = CACHE.skill; if (!s || !$("#sk-edit") && !$("#sk-try")) return;
+  $("#sk-edit")?.addEventListener("click", () => skillEditor(s.markdown, s.id));
+  $("#sk-toggle")?.addEventListener("click", async () => { await api(`/api/admin/skills/${s.id}`, {method: "PATCH", body: JSON.stringify({enabled: !s.enabled})}); render(true); });
+  $("#sk-del")?.addEventListener("click", async () => { if (!await confirmDlg(`Remove ${s.name}?`, "Agents and workflow steps that use it no longer get it.", "Remove", true)) return; await api(`/api/admin/skills/${s.id}`, {method: "DELETE"}); location.hash = "#/agents/skills"; });
+  $("#sk-try")?.addEventListener("click", async () => {
+    const out = $("#sk-out"); out.innerHTML = '<span class="spin"></span>';
+    try { const r = await post(`/api/admin/skills/${s.id}/try`, {number: $("#sk-mi").value});
+      out.innerHTML = `${r.applies ? "" : `<div class="small" style="color:var(--warn)">Its "when" does not match this MI: in a workflow it would be skipped.</div>`}<div class="small"><b>${esc(r.hypothesis)}</b></div>
+        <div class="small" style="white-space:pre-wrap;margin-top:6px">${esc(r.report)}</div><details style="margin-top:6px"><summary class="small">Facts and raw results</summary>${jsonPre({facts: r.facts, results: r.results})}</details>`; }
+    catch (e) { out.innerHTML = govPill(e.message, "critical"); }
+  });
+}
+
+/* ---------- agent detail additions */
+function agentCatalogBits(a, c) {
+  if (!c) return "";
+  const hooks = CACHE.catAgents?.hooks || {};
+  return `<h3 style="margin-top:14px">Skills</h3>
+    ${c.card_skills.length ? `<div class="small muted">A2A skills on its agent card${c.card_at ? ` (read ${tm(c.card_at)})` : ""}:</div><div class="chips" style="margin:4px 0 8px">${c.card_skills.map(s => `<span class="pill" title="${esc(s.description || "")}">${esc(s.name || s.id)} <span class="mono dim">${esc(s.id)}</span></span>`).join("")}</div>` : ""}
+    ${c.registry_id ? `<div class="small muted">Skill packs it always gets:</div><div class="chips" style="margin-top:4px">${c.skill_packs.map(id => `<a class="pill" href="#/agents/skills/${esc(id)}">${esc(id)}</a>`).join("") || '<span class="small dim">none</span>'}
+      ${ME.admin ? `<button class="ghost" id="ag-skills" data-aid="${esc(c.registry_id)}" style="padding:2px 10px">Choose…</button>` : ""}</div>` : ""}
+    ${c.id === "agent-task" ? `<div class="small muted">Works only from the skill packs of the workflow step it runs.</div>` : ""}
+    <h3 style="margin-top:14px">In the MI workflow</h3>
+    ${c.used_in.length ? `<table class="small">${c.used_in.map(u => `<tr><td>${esc(u.title)}</td><td class="muted">${esc(hooks[u.hook]?.label || u.hook)}</td><td>${u.enabled ? "on" : "off"}</td></tr>`).join("")}</table>` : `<div class="small dim">Not in the workflow.</div>`}
+    ${c.can_add_to_workflow ? `<div style="margin-top:8px"><a class="btn" href="#/workflow?add=${esc(c.step_agent)}">+ Add to the workflow…</a></div>` : ""}`;
+}
+async function agentSkillsDlg(aid) {
+  const [d, c] = await Promise.all([api("/api/catalog/skills"), Promise.resolve(CACHE.catAgents)]);
+  const cur = new Set((c.agents.find(a => a.registry_id === aid) || {}).skill_packs || []);
+  const p = panel(`Skill packs for ${aid}`, `<p class="small muted">The agent gets these on every call, in the investigation and in any workflow step, with the tools they need for that incident.</p>
+    ${d.skills.filter(s => s.source !== "agent-card").map(s => `<label style="display:block;padding:6px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-ask="${esc(s.id)}" ${cur.has(s.id) ? "checked" : ""}> <b>${esc(s.name)}</b> <span class="small dim">${esc(s.description)}</span></label>`).join("")}
+    <div class="row" style="margin-top:10px"><button class="primary" id="ask-save">Save</button></div>`, false);
+  p.querySelector("#ask-save").onclick = async () => {
+    try { await api(`/api/admin/agents/${aid}/skills`, {method: "PUT", body: JSON.stringify({skills: [...p.querySelectorAll("[data-ask]:checked")].map(x => x.dataset.ask)})}); toast("Saved.", "ok"); closeDrawer(); render(true); }
+    catch (e) { toast(esc(e.message), "err"); }
+  };
+}
+
+/* ---------- workflow: agent steps */
+async function wfCatalog() {
+  if (CACHE.wfCat && Date.now() - CACHE.wfCat.t < 20000) return CACHE.wfCat;
+  const [a, s, t] = await Promise.all([api("/api/catalog/agents"), api("/api/catalog/skills"), api("/api/catalog/tools")]);
+  return (CACHE.wfCat = {t: Date.now(), agents: a.agents, hooks: a.hooks, skills: s.skills.filter(x => x.source !== "agent-card"), tools: t.tools.filter(x => !x.tier && x.enabled)});
+}
+function wfHarvest() {
+  const dr = CACHE.wfDraft; if (!dr) return;
+  const st = id => dr.steps.find(x => x.id === id);
+  document.querySelectorAll("[data-wfon]").forEach(el => { const s = st(el.dataset.wfon); if (s) s.enabled = el.checked; });
+  document.querySelectorAll("[data-wf]").forEach(el => {
+    const [sid, k] = el.dataset.wf.split("."), s = st(sid); if (!s) return;
+    let v = el.type === "checkbox" ? el.checked : el.value;
+    if (["tier", "monitor_minutes", "initial_minutes", "every_minutes", "auto_post_minutes"].includes(k)) v = +v;
+    if (k === "escalation_minutes") v = String(v).split(",").map(x => +x.trim()).filter(Boolean);
+    (s.config ||= {})[k] = v;
+  });
+  const inv = st("investigate"); if (inv) { const ag = {}; document.querySelectorAll("[data-wfagent]").forEach(el => ag[el.dataset.wfagent] = el.checked); if (Object.keys(ag).length) inv.config.agents = ag; }
+}
+async function agentStepDlg(stepId, preset = {}) {
+  const cat = await wfCatalog(), dr = CACHE.wfDraft;
+  const cur = stepId ? dr.steps.find(x => x.id === stepId) : null;
+  const isInv = stepId === "investigate";
+  const c = cur?.config || {};
+  const st = {hook: cur?.hook || preset.hook || "after_declare", agent: cur?.agent || preset.agent || "task", title: cur?.title || "", ...cur};
+  const agents = [{id: "task", name: "Task agent (platform)", card_skills: []}, ...cat.agents.filter(a => a.registry_id && a.health !== "disabled").map(a => ({id: a.registry_id, name: a.name, card_skills: a.card_skills}))];
+  const pick = new Set(c.skills || []), tools = new Set(c.tools || []);
+  const hookSel = `<label class="small" style="display:block">Where it runs<select id="as-hook" style="width:100%">${Object.entries(cat.hooks).map(([k, h]) => `<option value="${k}" ${st.hook === k ? "selected" : ""}>${esc(STAGE_LABEL[h.stage] || h.stage)} · ${esc(h.label)}</option>`).join("")}</select></label><div class="small dim" id="as-hookhelp" style="margin:2px 0 8px"></div>`;
+  const p = panel(isInv ? "Skills and tools for the investigation" : cur ? `Edit ${cur.title}` : "Add an agent to the workflow", `
+    ${isInv ? `<p class="small muted">Every agent the investigation calls gets these skill packs, and the tools they need, for that incident.</p>` : `${hookSel}
+    <div class="grid2" style="gap:8px"><label class="small">Agent<select id="as-agent" style="width:100%">${agents.map(a => `<option value="${esc(a.id)}" ${st.agent === a.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
+      <label class="small" id="as-a2arow">A2A skill to call<select id="as-a2a" style="width:100%"></select></label></div>
+    <label class="small" style="display:block;margin-top:8px">Title (shown in the workflow, events and the war room)<input id="as-title" value="${esc(st.title)}" placeholder="e.g. Edge platform check" style="width:100%"></label>
+    <label class="small" style="display:block;margin-top:8px">Task for the agent (optional, plain words)<textarea id="as-task" rows="3" style="width:100%">${esc(c.instructions || "")}</textarea></label>`}
+    <h3 style="margin-top:12px">Skill packs</h3>${cat.skills.filter(s => s.enabled).map(s => `<label style="display:block;padding:4px 0"><input type="checkbox" data-as-skill="${esc(s.id)}" ${pick.has(s.id) ? "checked" : ""}> <b>${esc(s.name)}</b> <span class="small dim">${esc(s.description)} · needs ${(s.tools || []).map(esc).join(", ") || "no tools"}</span></label>`).join("") || '<div class="small dim">No skill packs: add one in Agents → Skills.</div>'}
+    <h3 style="margin-top:12px">Extra tools <span class="small dim">(granted for the incident, read-only)</span></h3><input type="search" id="as-tq" placeholder="Filter tools…" style="width:100%">
+    <div id="as-tools" style="max-height:200px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:4px 8px;margin-top:4px">${cat.tools.map(t => `<label class="small" style="display:block" data-as-trow="${esc(t.name + " " + t.description)}"><input type="checkbox" data-as-tool="${esc(t.name)}" ${tools.has(t.name) ? "checked" : ""}> <span class="mono">${esc(t.name)}</span> ${toolKind(t.kind)} <span class="dim">${esc(t.description)}</span></label>`).join("")}</div>
+    ${isInv ? "" : `<h3 style="margin-top:12px">Only when</h3><div class="grid2" style="gap:8px"><label class="small">The incident mentions (comma)<input id="as-kw" value="${esc((c.when?.keywords || []).join(", "))}" placeholder="cdn, edge, 5xx" style="width:100%"></label>
+      <label class="small">Impacted service is (comma)<input id="as-svc" value="${esc((c.when?.services || []).join(", "))}" style="width:100%"></label></div>
+      <div class="small" style="margin-top:6px">Priority: ${[1, 2, 3, 4].map(n => `<label><input type="checkbox" data-as-prio="${n}" ${(c.when?.priorities || []).includes(n) ? "checked" : ""}> P${n}</label>`).join(" ")} <span class="dim">(none ticked = any)</span></div>
+      <div class="row" style="gap:12px;margin-top:8px"><label class="small">Time limit (s)<input id="as-timeout" value="${c.timeout_s || 120}" style="width:70px"></label><label class="small"><input type="checkbox" id="as-post" ${c.post_to_warroom === false ? "" : "checked"}> Post the result in the war room</label></div>`}
+    <div class="row" style="margin-top:14px"><button class="primary" id="as-ok">${cur || isInv ? "Apply" : "Add to workflow"}</button><span class="small dim">Saved with the workflow version (Save as new version).</span><div class="err small" id="as-err"></div></div>`);
+  const syncA2A = () => {
+    const a = agents.find(x => x.id === p.querySelector("#as-agent").value), row = p.querySelector("#as-a2arow");
+    const sk = (a?.card_skills || []).length ? a.card_skills : [{id: "investigate", name: "Investigate"}];
+    row.style.display = a?.id === "task" ? "none" : "";
+    p.querySelector("#as-a2a").innerHTML = sk.map(s => `<option value="${esc(s.id)}" ${(c.a2a_skill || (st.hook === "investigate" ? "investigate" : "run-skills")) === s.id ? "selected" : ""}>${esc(s.name || s.id)} (${esc(s.id)})</option>`).join("");
+  };
+  const syncHook = () => { const h = cat.hooks[p.querySelector("#as-hook").value]; p.querySelector("#as-hookhelp").textContent = h ? "Can " + h.help + "." : ""; };
+  if (!isInv) { p.querySelector("#as-agent").onchange = syncA2A; p.querySelector("#as-hook").onchange = syncHook; syncA2A(); syncHook(); }
+  p.querySelector("#as-tq").oninput = e => { const q = e.target.value.toLowerCase(); p.querySelectorAll("[data-as-trow]").forEach(r => r.hidden = q && !r.dataset.asTrow.toLowerCase().includes(q)); };
+  p.querySelector("#as-ok").onclick = () => {
+    const skills = [...p.querySelectorAll("[data-as-skill]:checked")].map(x => x.dataset.asSkill), tl = [...p.querySelectorAll("[data-as-tool]:checked")].map(x => x.dataset.asTool);
+    if (isInv) { Object.assign(cur.config, {skills, tools: tl}); closeDrawer(); render(true); return; }
+    const agent = p.querySelector("#as-agent").value;
+    if (agent === "task" && !skills.length) { p.querySelector("#as-err").textContent = "The Task agent works from skill packs: tick at least one."; return; }
+    const hook = p.querySelector("#as-hook").value, h = cat.hooks[hook];
+    const cfg = {a2a_skill: agent === "task" ? "" : p.querySelector("#as-a2a").value, skills, tools: tl, instructions: p.querySelector("#as-task").value.trim(),
+      when: {keywords: csv(p.querySelector("#as-kw").value), services: csv(p.querySelector("#as-svc").value), priorities: [...p.querySelectorAll("[data-as-prio]:checked")].map(x => +x.dataset.asPrio)},
+      timeout_s: +p.querySelector("#as-timeout").value || 120, post_to_warroom: p.querySelector("#as-post").checked};
+    const title = p.querySelector("#as-title").value.trim() || agents.find(a => a.id === agent).name;
+    if (cur) Object.assign(cur, {hook, stage: h.stage, agent, title, config: cfg});
+    else dr.steps.push({id: `new-${Date.now()}`, kind: "agent_step", hook, stage: h.stage, agent, title, enabled: true, removable: true, desc: "", config: cfg});
+    closeDrawer(); render(true);
+  };
+}
+function agentStepBits(s, edit, agentsById) {
+  const c = s.config || {}, w = c.when || {};
+  const who = s.agent === "task" ? "Task agent" : (agentsById[s.agent]?.name || s.agent);
+  return `<div class="small" style="margin-top:6px">🤖 <b>${esc(who)}</b>${s.agent !== "task" && c.a2a_skill ? ` · <span class="mono">${esc(c.a2a_skill)}</span>` : ""}</div>
+    ${(c.skills || []).length ? `<div class="chips" style="margin-top:4px">${c.skills.map(x => `<a class="agentchip on" href="#/agents/skills/${esc(x)}">📘 ${esc(x)}</a>`).join("")}</div>` : ""}
+    ${(c.tools || []).length ? `<div class="chips" style="margin-top:4px">${c.tools.map(x => `<span class="agentchip mono">🔧 ${esc(x)}</span>`).join("")}</div>` : ""}
+    <div class="small dim" style="margin-top:4px">${[w.keywords?.length && "if: " + w.keywords.slice(0, 4).join(", "), w.services?.length && "services: " + w.services.join(", "), w.priorities?.length && w.priorities.map(p => "P" + p).join("/"), `≤ ${c.timeout_s || 120} s`, c.post_to_warroom === false ? "no war-room post" : "posts to war room"].filter(Boolean).join(" · ")}</div>
+    ${edit ? `<div class="row" style="gap:6px;margin-top:6px"><button class="ghost" data-as-edit="${esc(s.id)}" style="padding:2px 10px">Edit</button><button class="ghost" data-as-del="${esc(s.id)}" style="padding:2px 10px">Remove</button></div>` : ""}`;
 }
 
 /* ---------------------------------------------------------------- workflow (everyone sees; workflow admins edit) */
@@ -2759,46 +3100,59 @@ function wfDiagram(wf, agents, opts = {}) {
       }).join("")}<span class="agentchip ${s.config.runbook ? "on" : "off"}">${edit ? `<input type="checkbox" data-wf="investigate.runbook" ${s.config.runbook ? "checked" : ""}> ` : ""}Runbook agent</span></div>
       ${edit ? `<label class="small" style="display:block;margin-top:4px"><input type="checkbox" data-wf="investigate.default_new_agents" ${s.config.default_new_agents ? "checked" : ""}> newly registered agents join automatically</label>` : `<div class="small dim" style="margin-top:4px">Called when their triggers match the incident</div>`}`;
     }
+    if (s.id === "investigate") {
+      const c = s.config || {};
+      extra += `${(c.skills || []).length || (c.tools || []).length ? `<div class="chips" style="margin-top:6px">${(c.skills || []).map(x => `<a class="agentchip on" href="#/agents/skills/${esc(x)}">📘 ${esc(x)}</a>`).join("")}${(c.tools || []).map(x => `<span class="agentchip mono">🔧 ${esc(x)}</span>`).join("")}</div>` : ""}
+        ${edit ? `<button class="ghost" data-as-edit="investigate" style="padding:2px 10px;margin-top:6px">Skills &amp; tools…</button>` : ""}`;
+    }
+    if (s.kind === "agent_step") extra = agentStepBits(s, edit, opts.agentsById || {});
     if (s.id === "remediate") extra = `<div class="small muted">Change records: your process; linked to the MI read only</div>`;
     if (s.id === "comms") extra = edit ? `<div style="margin-top:6px">Initial within <input data-wf="comms.initial_minutes" value="${s.config.initial_minutes}" style="width:46px"> min · every <input data-wf="comms.every_minutes" value="${s.config.every_minutes}" style="width:46px"> min or milestone<br>Auto-post if not approved after <input data-wf="comms.auto_post_minutes" value="${s.config.auto_post_minutes}" style="width:46px"> min (0 = never)</div>`
       : `<div class="small muted">Initial ≤ ${s.config.initial_minutes} min · every ${s.config.every_minutes} min or milestone · ${s.config.auto_post_minutes ? `auto-post after ${s.config.auto_post_minutes} min` : "owner approves"}</div>`;
     if (s.id === "monitor") extra = edit ? `<div style="margin-top:6px">Quiet period <input data-wf="monitor.monitor_minutes" value="${s.config.monitor_minutes}" style="width:50px"> min</div>` : `<div class="small muted">${s.config.monitor_minutes} min quiet period</div>`;
     const toggle = edit && "enabled" in s && !s.locked ? `<label class="small" style="float:right"><input type="checkbox" data-wfon="${s.id}" ${off ? "" : "checked"}> on</label>` : "";
-    return `<div class="stp ${off ? "off" : ""} ${isDone ? "done" : ""}">${toggle}<div class="kind">${esc(s.kind)}${s.locked ? " · fixed" : ""}</div><b>${esc(s.title)}</b>
+    return `<div class="stp ${off ? "off" : ""} ${isDone ? "done" : ""} ${s.kind === "agent_step" ? "agentstep" : ""}">${toggle}<div class="kind">${s.kind === "agent_step" ? "agent step · added" : esc(s.kind)}${s.locked ? " · fixed" : ""}</div><b>${esc(s.title)}</b>
       ${isDone ? `<div class="small" style="color:var(--ok)">✓ ${tm(isDone)}</div>` : ""}<div class="small muted" style="margin-top:3px">${esc(s.desc || "")}</div>${extra}</div>`;
   };
-  return `<div class="wf">${WF_STAGES.map(stg => `<div class="col"><h4>${STAGE_LABEL[stg]}</h4>${wf.steps.filter(s => s.stage === stg).map(card).join("")}</div>`).join("")}</div>`;
+  const HOOK_OF = {QUALIFYING: "after_triage", DECLARED: "after_declare", INVESTIGATING: "investigate", MITIGATING: "before_remediate", MONITORING: "before_resolve", RESOLVED: "after_resolve"};
+  return `<div class="wf">${WF_STAGES.map(stg => `<div class="col"><h4>${STAGE_LABEL[stg]}</h4>${wf.steps.filter(s => s.stage === stg).map(card).join("")}
+    ${edit && HOOK_OF[stg] ? `<button class="ghost addstep" data-as-add="${HOOK_OF[stg]}">+ Add agent</button>` : ""}</div>`).join("")}</div>`;
 }
 VIEWS.workflow = async () => {
   const d = await api("/api/workflow"); CACHE.wf = d;
+  const addQ = new URLSearchParams(location.hash.split("?")[1] || "").get("add");
+  if (addQ && d.can_edit) { if (!CACHE.wfEdit) { CACHE.wfEdit = true; CACHE.wfDraft = structuredClone(d.workflow); } CACHE.wfAddPending = addQ; history.replaceState(null, "", "#/workflow"); }
+  if (CACHE.wfEdit && !CACHE.wfDraft) CACHE.wfDraft = structuredClone(d.workflow);
   const edit = d.can_edit && CACHE.wfEdit;
+  const agentsById = Object.fromEntries(d.agents.map(a => [a.id, a]));
   return `<div class="row"><h1>Major Incident workflow</h1><span class="pill">v${d.workflow.version}</span><span class="spacer"></span>
     ${d.can_edit ? (edit ? `<input id="wf-note" placeholder="What changed? (kept in history)" style="width:260px"><button class="ghost" id="wf-cancel">Cancel</button><button class="primary" id="wf-save">Save as new version</button>` : `<button class="primary" id="wf-edit">Edit workflow</button>`)
       : `<span class="small dim">Read-only: workflow admins change it.</span>`}</div>
   <p class="small muted">How every Major Incident runs, left to right. Agents marked green are active in this workflow; an MI keeps the version it started with. ${d.can_edit ? "" : "You see the agents that are part of the workflow."}</p>
-  <div class="card" style="margin-top:10px">${wfDiagram(d.workflow, d.agents, {edit, all: d.can_edit})}</div>
+  ${edit ? `<div class="now" style="margin-top:10px"><div class="ic">ℹ</div><div><div class="h">Editing</div><div class="d">Add an agent at any stage with <b>+ Add agent</b>: a registered A2A agent or the platform's Task agent, with skill packs and extra tools. Remove or switch off what you added. Nothing changes until you save a new version; running MIs keep theirs.</div></div></div>` : ""}
+  <div class="card" style="margin-top:10px">${wfDiagram(edit ? CACHE.wfDraft : d.workflow, d.agents, {edit, all: d.can_edit, agentsById})}</div>
   <div class="cols" style="margin-top:14px"><div class="card"><h3>Active agents in this workflow</h3><table><tr><th>Agent</th><th>Owner</th><th>Called when</th></tr>
     ${d.agents.filter(a => a.in_workflow || d.can_edit).map(a => `<tr><td><a href="#/agents/agent-${esc(a.id)}">${esc(a.name)}</a>${a.in_workflow ? "" : ' <span class="pill">not in workflow</span>'}</td><td class="small">${esc(a.owner)}</td>
       <td class="small">${[(a.triggers?.keywords || []).slice(0, 6).join(", "), a.triggers?.on_every_p1 ? "every P1" : "", a.triggers?.always ? "every MI" : ""].filter(Boolean).join(" · ")}</td></tr>`).join("")}</table></div>
     <div class="card"><h3>Version history</h3><table>${d.history.map(h => `<tr><td class="mono">v${h.version}</td><td class="small">${esc(h.note || "")}</td><td class="small">${esc(h.created_by || "")}</td><td class="small">${dt(h.created_at)}</td></tr>`).join("")}</table></div></div>`;
 };
 AFTER.workflow = () => {
-  $("#wf-edit")?.addEventListener("click", () => { CACHE.wfEdit = true; render(true); });
-  $("#wf-cancel")?.addEventListener("click", () => { CACHE.wfEdit = false; render(true); });
+  $("#wf-edit")?.addEventListener("click", () => { CACHE.wfEdit = true; CACHE.wfDraft = structuredClone(CACHE.wf.workflow); render(true); });
+  $("#wf-cancel")?.addEventListener("click", () => { CACHE.wfEdit = false; CACHE.wfDraft = null; render(true); });
+  document.querySelectorAll("[data-as-add]").forEach(b => b.onclick = () => { wfHarvest(); agentStepDlg(null, {hook: b.dataset.asAdd}); });
+  document.querySelectorAll("[data-as-edit]").forEach(b => b.onclick = () => { wfHarvest(); agentStepDlg(b.dataset.asEdit); });
+  document.querySelectorAll("[data-as-del]").forEach(b => b.onclick = () => { wfHarvest(); CACHE.wfDraft.steps = CACHE.wfDraft.steps.filter(x => x.id !== b.dataset.asDel); render(true); });
+  if (CACHE.wfAddPending && CACHE.wfEdit) { const ag = CACHE.wfAddPending; CACHE.wfAddPending = null; agentStepDlg(null, {agent: ag, hook: ag === "task" ? "after_declare" : "investigate"}); }
   $("#wf-save")?.addEventListener("click", async () => {
-    const steps = {}, set = (sid, k, v) => { (steps[sid] ||= {config: {}}).config[k] = v; };
-    document.querySelectorAll("[data-wfon]").forEach(el => { (steps[el.dataset.wfon] ||= {config: {}}).enabled = el.checked; });
-    document.querySelectorAll("[data-wf]").forEach(el => {
-      const [sid, k] = el.dataset.wf.split(".");
-      let v = el.type === "checkbox" ? el.checked : el.value;
-      if (["tier", "monitor_minutes", "initial_minutes", "every_minutes", "auto_post_minutes"].includes(k)) v = +v;
-      if (k === "escalation_minutes") v = String(v).split(",").map(x => +x.trim()).filter(Boolean);
-      set(sid, k, v);
-    });
-    const agents = {}; document.querySelectorAll("[data-wfagent]").forEach(el => agents[el.dataset.wfagent] = el.checked);
-    set("investigate", "agents", agents);
-    try { const r = await api("/api/workflow", {method: "PUT", body: JSON.stringify({changes: {steps}, note: $("#wf-note").value})}); toast(`Saved as workflow v${r.version}. New MIs use it; running MIs keep theirs.`, "ok"); CACHE.wfEdit = false; render(true); }
-    catch (e) { toast(esc(e.message), "err"); }
+    wfHarvest();
+    const dr = CACHE.wfDraft, orig = CACHE.wf.workflow, origIds = new Set(orig.steps.map(x => x.id)), draftIds = new Set(dr.steps.map(x => x.id));
+    const steps = {};
+    dr.steps.filter(x => origIds.has(x.id)).forEach(x => { steps[x.id] = {enabled: x.enabled, config: x.config || {}, ...(x.kind === "agent_step" ? {title: x.title, hook: x.hook, agent: x.agent} : {})}; });
+    const add_steps = dr.steps.filter(x => x.kind === "agent_step" && !origIds.has(x.id)).map(({id, ...r}) => r);
+    const remove_steps = orig.steps.filter(x => x.kind === "agent_step" && !draftIds.has(x.id)).map(x => x.id);
+    try { const r = await api("/api/workflow", {method: "PUT", body: JSON.stringify({changes: {steps, add_steps, remove_steps}, note: $("#wf-note").value})});
+      toast(`Saved as workflow v${r.version}. New MIs use it; running MIs keep theirs.`, "ok"); CACHE.wfEdit = false; CACHE.wfDraft = null; render(true); }
+    catch (e) { toast(esc(e.message), "err", 9000); }
   });
 };
 

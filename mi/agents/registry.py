@@ -103,7 +103,11 @@ def init() -> None:
 def _upgrade_seeded() -> None:
     """Once per SEED_VERSION: built-in agents get the new descriptions and default tools (tools an admin added are
     kept), and tools that no longer exist are dropped from every agent."""
-    from mi.tools.registry import TOOLS
+    from mi import tool_catalog
+    tool_catalog.init()
+    TOOLS = tool_catalog.all_names()
+    if TOOLS is None:                         # catalog unreadable: never prune on a guess
+        return
     for r in db.q("SELECT id, tools FROM mi_agent"):
         keep = [t for t in (r["tools"] or []) if t in TOOLS]
         if keep != (r["tools"] or []):

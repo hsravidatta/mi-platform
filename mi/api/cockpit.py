@@ -29,6 +29,7 @@ INTERNAL = [
     ("agent-warroom-action", "War-room Action agent", "Reads war-room messages (Cockpit and Teams) and proposes the next step to the MI owner: resolve, monitoring, remediation, update, bring in a team", "proposes only; the owner confirms", "api"),
     ("agent-scribe", "War-room Scribe", "Tags SME messages (decision, action, impact, hypothesis); answers @mi", "read-only", "api"),
     ("agent-rca", "RCA agent", "Drafts the RCA/PIR report and raises the ServiceNow problem at resolution", "read-only + problem record", "worker"),
+    ("agent-task", "Task agent", "Runs workflow agent steps from their skills: the skill's checks with the tools granted to the step, then a report", "read-only (granted tools only)", "worker"),
     ("svc-executor", "Executor", "The only component that writes: runs approved remediation steps", "write, approval-gated", "worker"),
 ]
 FUNCTIONS = {
@@ -70,6 +71,10 @@ FUNCTIONS = {
                      "Tags decisions, actions, customer impact, hypotheses", "Answers @mi questions"],
     "agent-rca": ["Drafts the RCA / PIR report at resolution", "Five whys, contributing factors, timeline, preventive actions",
                   "Raises the ServiceNow problem record"],
+    "agent-task": ["Runs the agent steps a workflow admin adds with the Task agent (Workflow page)",
+                   "Follows the step's skills: runs each skill's checks through the governed tool API",
+                   "Can only use the tools granted to the step (and needed by its skills), for that incident only",
+                   "Writes a report from the results (LLM optional); never changes anything"],
     "svc-executor": ["Runs approved remediation steps only", "Checks approval ID, tier and domain before each write"],
 }
 LOB_META = {"erp": ("ERP agent (SAP + Salesforce)", "ERP-SAP-Basis"), "network": ("Network agent", "Network-Ops"),

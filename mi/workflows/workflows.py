@@ -132,6 +132,21 @@ class MajorIncidentWorkflow:
                 except asyncio.TimeoutError:
                     pass
 
+    async def _agent_steps(self, number: str, hook: str, extra: dict | None = None) -> list[dict]:
+        """Agent steps a workflow admin added at this hook, all at once; each may take up to its time limit."""
+        if not workflow.patched("agent-steps-v1"):
+            return []
+        steps = [x for x in self.wf.get("steps", []) if x.get("kind") == "agent_step" and x.get("hook") == hook
+                 and x.get("enabled", True)]
+        if not steps:
+            return []
+        tasks = [workflow.execute_activity(
+            "run_agent_step", args=[number, x, extra or {}],
+            start_to_close_timeout=timedelta(seconds=int((x.get("config") or {}).get("timeout_s", 120)) + 60),
+            retry_policy=RetryPolicy(maximum_attempts=1)) for x in steps]
+        out = await asyncio.gather(*tasks, return_exceptions=True)
+        return [r for r in out if isinstance(r, dict)]
+
     async def _stage(self, number: str, stage: str, note: str = "") -> None:
         self.stage = stage
         await workflow.execute_activity("set_stage", args=[number, stage, note], **SHORT)
@@ -165,6 +180,8 @@ class MajorIncidentWorkflow:
         if not t["recommend_mi"] and not declared_by:
             await self._stage(number, "WATCH", "MI criteria not met")
             return {"number": number, "result": "watch"}
+        base_ctx = {"impacted_cis": t["impacted_cis"], "impacted_services": t["impacted_services"], "symptoms": t["symptoms"]}
+        await self._agent_steps(number, "after_triage", base_ctx)
 
         # 2. propose and wait for the human decision (MI Cockpit, Teams, ServiceNow MIM Workbench), unless a human
         #    already declared it in ServiceNow
@@ -184,23 +201,28 @@ class MajorIncidentWorkflow:
             await workflow.execute_activity("open_warroom", args=[number, t["lobs"]], **SHORT)
         if on("summary"):
             await workflow.execute_activity("summarize", args=[number, True], **LONG)
+        await self._agent_steps(number, "after_declare", base_ctx)
 
         # 3. investigate: LOB agents (A2A, separate repos) + runbook agent in parallel
         await self._stage(number, "INVESTIGATING", f"engaging {', '.join(t['lobs'])}")
         ctx = {"number": number, "impacted_cis": t["impacted_cis"], "impacted_services": t["impacted_services"],
                "symptoms": t["symptoms"]}
         lob_tasks = [workflow.execute_activity("investigate_lob", args=[lob, ctx], **LONG) for lob in t["lobs"]]
+        extra_task = self._agent_steps(number, "investigate", base_ctx)
         if conf("investigate", "runbook", True):
             rb_task = workflow.execute_activity("run_runbook_agent", args=[number, t["symptoms"]], **LONG)
-            results = await asyncio.gather(*lob_tasks, rb_task)
-            findings, rb = list(results[:-1]), results[-1]
+            results = await asyncio.gather(*lob_tasks, rb_task, extra_task)
+            findings, rb = list(results[:-2]) + [f for f in results[-1] if f.get("status") != "skipped"], results[-2]
         else:
-            findings = list(await asyncio.gather(*lob_tasks))
+            results = await asyncio.gather(*lob_tasks, extra_task)
+            findings = list(results[:-1]) + [f for f in results[-1] if f.get("status") != "skipped"]
             rb = {"applies": False, "runbook_id": None, "diagnosis": "Runbook agent disabled in the workflow",
                   "remediation": [], "confidence": 0.0}
         merged = await workflow.execute_activity("commander_merge", args=[number, findings, rb], **SHORT)
         if on("summary"):
             await workflow.execute_activity("summarize", args=[number, True], **LONG)
+        await self._agent_steps(number, "before_remediate", {**base_ctx, "hypothesis": merged["hypothesis"],
+                                                             "remediation": [x.get("name") for x in merged["remediation"]]})
 
         # 4. remediate step by step: approval per tier, executor only after approval (change records: your process)
         if merged["remediation"]:
@@ -322,12 +344,14 @@ class MajorIncidentWorkflow:
                     cause = note or cause
             else:
                 await workflow.sleep(window)
+        await self._agent_steps(number, "before_resolve", {**base_ctx, "cause": cause})
         await self._resolve(number, cause)
         await self._stage(number, "RESOLVED")
         if on("summary"):
             await workflow.execute_activity("summarize", args=[number, True], **LONG)
         if on("rca"):
             await workflow.execute_activity("rca_report", number, **LONG)
+        await self._agent_steps(number, "after_resolve", {**base_ctx, "cause": cause})
         return {"number": number, "result": "resolved", "cause": cause}
 
 

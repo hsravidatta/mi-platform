@@ -493,7 +493,10 @@ def init() -> None:
     _import_access()
     from mi import m365, profile, workflowdef
     from mi.agents import registry as agent_registry
+    from mi import skills as _skills, tool_catalog as _tools
+    _tools.init()                                  # before the agents: their allow-lists may name catalog tools
     agent_registry.init()
+    _skills.init()                                 # adds mi_agent.skills; loads bundled skills
     workflowdef.init()
     m365.init()
     profile.init()

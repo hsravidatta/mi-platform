@@ -23,6 +23,7 @@ start(){
   l mock-graph $PY -m uvicorn mi.mocks.graph_app:app --port 8600
   l mock-awx $PY -m uvicorn mi.mocks.awx_app:app --port 8900
   l mock-rag $PY -m uvicorn mi.mocks.rag_app:app --port 8960
+  l mock-tools $PY -m uvicorn mi.mocks.tools_app:app --port 8970
   l lab-sap $PY -m uvicorn mi.lab.sap_app:app --port 8300
   l lab-sfdc $PY -m uvicorn mi.lab.sfdc_app:app --port 8400
   l api $PY -m uvicorn mi.api.app:app --port 8000
