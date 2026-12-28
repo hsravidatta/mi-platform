@@ -25,6 +25,17 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-u
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line2);background:var(--btn);color:var(--text);padding:6px 12px}
 button:hover{border-color:var(--accent)}button:disabled{opacity:.5;cursor:wait}
+.cmd-items{display:flex;flex-direction:column;gap:8px;max-height:460px;overflow:auto;padding:4px 2px 8px}
+.cmd-u{align-self:flex-end;max-width:80%;padding:8px 12px;border-radius:12px 12px 4px 12px;background:var(--sel)}
+.cmd-a{max-width:92%;padding:9px 13px;border-radius:4px 12px 12px 12px;background:var(--panel2);border:1px solid var(--line2);white-space:pre-wrap}
+.cmd-r{color:var(--muted);padding-left:4px}.cmd-t{color:var(--muted);padding:4px 8px;border-left:2px solid var(--line2)}
+.cmd-int{padding:10px 12px;border:1px solid var(--warn);border-radius:10px;background:var(--panel2)}.cmd-int.closed{opacity:.55;border-color:var(--line2)}
+.cmd-caret{display:inline-block;width:7px;height:14px;margin-left:2px;vertical-align:-2px;background:var(--accent);animation:cmdblink .8s steps(2) infinite}
+@keyframes cmdblink{from{opacity:1}to{opacity:0}}@media (prefers-reduced-motion: reduce){.cmd-caret{animation:none}}
+.cmd-form{display:flex;gap:8px;margin-top:6px}.cmd-form input{flex:1;min-width:0;height:42px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.bar{height:8px;border-radius:999px;background:var(--line2)}.bar i{display:block;height:8px;border-radius:999px;background:var(--accent)}
+.lf{padding:6px 0;border-bottom:1px solid var(--line)}
 a.btn{display:inline-flex;align-items:center;gap:6px;border-radius:8px;border:1px solid var(--line2);background:var(--btn);color:var(--text);padding:6px 12px;font-weight:500}a.btn:hover{border-color:var(--accent);text-decoration:none}
 .seg{display:inline-flex;width:fit-content;border:1px solid var(--line2);border-radius:8px;overflow:hidden}.seg button{flex:0 0 auto;border:0;border-radius:0;background:transparent;padding:4px 12px;font-size:12.5px;color:var(--muted)}.seg button+button{border-left:1px solid var(--line2)}.seg button.on{background:var(--sel);color:var(--text);font-weight:600}
 .tplbody.split{display:flex;flex-direction:column;gap:10px}
@@ -926,6 +937,8 @@ VIEWS.dash = async () => {
   const kpi = (v, l, s, alert) => `<div class="kpi ${alert ? "alert" : ""}"><div class="v">${v}</div><div class="l">${l}</div>${s ? `<div class="s">${s}</div>` : ""}</div>`;
   return `${welcomeCard()}
   <div class="row" style="margin-bottom:14px"><h1>Major Incident command centre</h1><span class="spacer"></span><span class="dim small">AI agents run the incident; humans decide. Updated live.</span></div>
+  <div class="card askcard" style="margin-bottom:14px"><div class="row"><h2 style="margin:0">Ask the Commander</h2><span class="small muted">answers from the facts, shows each tool it uses, brings decisions to you</span></div>
+    ${cmdPanel("home", null, ["What needs me?", ...[...(d.mine || []), ...(d.active || [])].slice(0, 1).map(m => `Why is ${m.number} down?`), "How do we restart nginx?"])}</div>
   <div class="kpis">
     ${kpi(k.active_mis, "Running major incidents", `${k.active_p1} × P1 · ${k.watching} P2 watched`, k.active_mis > 0)}
     ${(() => { const seen = new Set(), all = [...(d.mine || []), ...d.active].filter(m => !seen.has(m.number) && seen.add(m.number)).flatMap(m => m.pending || []), mine = all.filter(canApprove).length;
@@ -1135,10 +1148,10 @@ VIEWS.mi = async () => {
   const pending = w.approvals.filter(a => a.status === "pending");
   const tabs = [["Incident", [["overview", "Overview"], ["context", "Context"], ["warroom", "War room", i.war_room.invited ? `${i.war_room.joined}/${i.war_room.invited}` : ""], ["teams", "Teams channels"],
       ["timeline", "Timeline", w.events.length]]],
-    ["Agents", [["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""], ["awx", "Remediation jobs", (w.awx_jobs || []).filter(j => j.phase !== "diagnostic").length || ""], ["ai", "AI usage"]]],
+    ["Agents", [["commander", "Commander (live)"], ["investigation", "Investigation"], ["run", "Workflow run"], ["actions", "Actions & approvals", pending.length || ""], ["awx", "Remediation jobs", (w.awx_jobs || []).filter(j => j.phase !== "diagnostic").length || ""], ["ai", "AI usage"]]],
     ["Communications", [["updates", "Updates", i.comms_pending ? "1 to approve" : ""], ["summary", "Summary", w.summary ? "v" + w.summary.version : ""], ["report", "RCA report", w.report ? "✓" : ""]]]];
   const loading = (id, t) => () => `<div id="${id}"><div class="muted small"><span class="spin"></span> Loading ${t}…</div></div>`;
-  const body = {overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions, awx: wsAwx,
+  const body = {commander: wsCommander, overview: wsOverview, warroom: wsWarroom, timeline: wsTimeline, investigation: wsInvestigation, actions: wsActions, awx: wsAwx,
     summary: wsSummary, report: wsReport, teams: loading("teamspane", "Teams"), run: loading("runpane", "workflow run"),
     updates: loading("commspane", "updates"), context: loading("ctxpane", "context"), ai: loading("aipane", "AI usage")}[tab] || wsOverview;
   const commsDue = i.comms_pending && !i.historical;
@@ -1414,6 +1427,7 @@ AFTER.mi = () => {
   if (ROUTE.tab === "warroom") wrInit();
   if (ROUTE.tab === "teams") teamsPane(i.number);
   if (ROUTE.tab === "run") runPane(i.number);
+  if (ROUTE.tab === "commander") liveConnect(i.number); else liveDisconnect();
 };
 
 function wsOverview(w) {
@@ -2746,6 +2760,153 @@ function agentDetail(a, c) {
       <tr><td class="muted">Events 24h</td><td>${a.events_24h}</td><td class="muted">Tool calls 24h</td><td>${a.tool_calls_24h}${a.denied_24h ? ` <span style="color:var(--crit)">(${a.denied_24h} denied)</span>` : ""}</td></tr></table>
     ${a.endpoint ? `<div class="small dim mono" style="margin-top:6px">${esc(a.endpoint)}/.well-known/agent-card.json</div>` : ""}
     <div class="small" style="margin-top:10px">${a.last_action ? `<span class="dim">Last (${tm(a.last_seen)}):</span> ${esc(a.last_action.slice(0, 200))}` : '<span class="dim">No activity yet</span>'}</div></div>`;
+}
+
+/* ---------------------------------------------------------------- AG-UI (hybrid: only where people work with agents)
+   The Commander conversation (Home and the MI's Commander tab) and the live MI view speak AG-UI; every other screen
+   keeps plain REST and the /stream refresh. Events follow the AG-UI spec (RUN_*, TEXT_MESSAGE_*, TOOL_CALL_*,
+   STATE_SNAPSHOT/DELTA, STEP_*, REASONING_*, ACTIVITY_SNAPSHOT, CUSTOM, interrupts + resume). */
+async function aguiStream(url, opts, onEvent, signal) {
+  const r = await fetch(url, {...opts, headers: {Accept: "text/event-stream", ...(opts.headers || {})}, signal});
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch (e) {} throw new Error(m); }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+  for (;;) {
+    const {value, done} = await rd.read(); if (done) break;
+    buf += dec.decode(value, {stream: true});
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+      const data = chunk.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5).trim()).join("\n");
+      if (data) { let ev; try { ev = JSON.parse(data); } catch (e) { continue; } onEvent(ev); }
+    }
+  }
+}
+const AGUI = {threads: {}, live: null, raf: {}};
+const aguiThread = key => AGUI.threads[key] ||= {id: "th-" + Math.random().toString(36).slice(2, 10), messages: [], items: [], busy: false, state: null};
+function aguiPaint(key) {
+  if (AGUI.raf[key]) return;
+  AGUI.raf[key] = requestAnimationFrame(() => { AGUI.raf[key] = 0; const box = document.getElementById(`cmd-items-${key}`); if (box) { box.innerHTML = cmdItems(key); box.scrollTop = box.scrollHeight; } });
+}
+async function commanderRun(key, text, incident, resume) {
+  const th = aguiThread(key); if (th.busy) return; th.busy = true;
+  if (text) { th.messages.push({id: "u-" + Date.now(), role: "user", content: text}); th.items.push({kind: "user", text}); }
+  th.items.forEach(x => { if (x.kind === "interrupt") x.closed = true; });
+  const input = {threadId: th.id, runId: "run-" + Date.now(), messages: th.messages, state: th.state || {}, tools: [], context: [],
+    forwardedProps: incident ? {incident} : {}, ...(resume ? {resume} : {})};
+  const cur = {}; aguiPaint(key);
+  try {
+    await aguiStream("/agui/commander", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(input)}, ev => {
+      switch (ev.type) {
+        case "REASONING_MESSAGE_CONTENT": th.items.push({kind: "reasoning", text: ev.delta}); break;
+        case "TOOL_CALL_START": cur[ev.toolCallId] = {kind: "tool", name: ev.toolCallName, args: "", result: null}; th.items.push(cur[ev.toolCallId]); break;
+        case "TOOL_CALL_ARGS": if (cur[ev.toolCallId]) cur[ev.toolCallId].args += ev.delta; break;
+        case "TOOL_CALL_RESULT": if (cur[ev.toolCallId]) cur[ev.toolCallId].result = ev.content; break;
+        case "TEXT_MESSAGE_START": cur[ev.messageId] = {kind: "assistant", text: "", streaming: true}; th.items.push(cur[ev.messageId]); break;
+        case "TEXT_MESSAGE_CONTENT": if (cur[ev.messageId]) cur[ev.messageId].text += ev.delta; break;
+        case "TEXT_MESSAGE_END": if (cur[ev.messageId]) { cur[ev.messageId].streaming = false; th.messages.push({id: ev.messageId, role: "assistant", content: cur[ev.messageId].text}); } break;
+        case "STATE_SNAPSHOT": th.state = ev.snapshot; if (AGUI.live && AGUI.live.n === ev.snapshot?.number) { AGUI.live.state = ev.snapshot; livePaint(); } break;
+        case "RUN_FINISHED": if (ev.outcome?.type === "interrupt") th.items.push({kind: "interrupt", ints: ev.outcome.interrupts, incident}); break;
+        case "RUN_ERROR": th.items.push({kind: "error", text: ev.message}); break;
+      }
+      aguiPaint(key);
+    });
+  } catch (e) { th.items.push({kind: "error", text: e.message}); }
+  th.busy = false; aguiPaint(key);
+}
+const shortJson = s => { try { const v = JSON.parse(s); const t = JSON.stringify(v); return t.length > 160 ? t.slice(0, 159) + "…" : t; } catch (e) { return String(s || "").slice(0, 160); } };
+function cmdItems(key) {
+  const th = aguiThread(key);
+  if (!th.items.length) return `<div class="small muted" style="padding:8px 2px">Ask in your own words. The Commander answers from the incident's facts, shows each tool it uses, and brings any decision that is waiting to you here.</div>`;
+  return th.items.map((x, ix) => {
+    if (x.kind === "user") return `<div class="cmd-u">${esc(x.text)}</div>`;
+    if (x.kind === "reasoning") return `<div class="cmd-r small">◦ ${esc(x.text)}</div>`;
+    if (x.kind === "tool") return `<div class="cmd-t small mono">🔧 ${esc(x.name)} ${esc(shortJson(x.args))}${x.result != null ? `<div class="dim">→ ${esc(shortJson(x.result))}</div>` : ' <span class="spin"></span>'}</div>`;
+    if (x.kind === "assistant") return `<div class="cmd-a">${esc(x.text)}${x.streaming ? '<span class="cmd-caret"></span>' : ""}</div>`;
+    if (x.kind === "error") return `<div class="cmd-a" style="border-color:var(--crit)">${esc(x.text)}</div>`;
+    if (x.kind === "interrupt") return x.ints.map(it => { const m = it.metadata || {};
+      return `<div class="cmd-int ${x.closed ? "closed" : ""}"><div class="row" style="gap:8px"><b>Your decision: ${esc(it.message || "")}</b><span class="spacer"></span><a class="small" href="#/mi/${esc(m.incident)}/actions">in Approvals</a></div>
+        ${m.why ? `<div class="small" style="margin-top:4px">${esc(m.why)}</div>` : ""}
+        <div class="small muted" style="margin-top:4px">${[m.blast_radius && "Blast radius: " + m.blast_radius, m.rollback && "Rollback: " + m.rollback, m.change && "Change: " + m.change].filter(Boolean).map(esc).join(" · ")}</div>
+        ${x.closed ? "" : `<div class="row" style="gap:6px;margin-top:8px"><button class="primary" data-int="${esc(it.id)}" data-key="${esc(key)}" data-ix="${ix}" data-d="approve">Approve</button>
+          <button class="bad" data-int="${esc(it.id)}" data-key="${esc(key)}" data-ix="${ix}" data-d="reject">Reject</button><button class="ghost" data-int="${esc(it.id)}" data-key="${esc(key)}" data-ix="${ix}" data-d="later">Later</button></div>`}</div>`; }).join("");
+    return "";
+  }).join("");
+}
+function cmdPanel(key, incident, chips) {
+  const th = aguiThread(key);
+  return `<div class="cmd" id="cmd-${esc(key)}"><div class="cmd-items" id="cmd-items-${esc(key)}">${cmdItems(key)}</div>
+    <form class="cmd-form" data-cmd="${esc(key)}" data-incident="${esc(incident || "")}"><label class="sr" for="cmd-in-${esc(key)}">Ask or tell the Commander</label>
+      <input type="search" id="cmd-in-${esc(key)}" autocomplete="off" placeholder="${incident ? `Ask about ${esc(incident)}: why is it down? what changed? approve the safe steps` : "Ask or tell the Commander: what needs me? why is INC… down?"}">
+      <button class="primary" type="submit" ${th.busy ? "disabled" : ""}>Ask</button></form>
+    ${chips?.length ? `<div class="chips" style="margin-top:8px">${chips.map(c => `<button type="button" class="chip" data-cmd-chip="${esc(key)}" data-incident="${esc(incident || "")}">${esc(c)}</button>`).join("")}</div>` : ""}</div>`;
+}
+document.addEventListener("submit", e => {
+  const f = e.target.closest("form[data-cmd]"); if (!f) return;
+  e.preventDefault(); const inp = f.querySelector("input"), t = inp.value.trim(); if (!t) return;
+  inp.value = ""; commanderRun(f.dataset.cmd, t, f.dataset.incident || null);
+});
+document.addEventListener("click", e => {
+  const c = e.target.closest("[data-cmd-chip]");
+  if (c) { commanderRun(c.dataset.cmdChip, c.textContent, c.dataset.incident || null); return; }
+  const b = e.target.closest("[data-int]"); if (!b) return;
+  const key = b.dataset.key, th = aguiThread(key), item = th.items[+b.dataset.ix];
+  const resume = item.ints.map(it => it.id === b.dataset.int && b.dataset.d !== "later"
+    ? {interruptId: it.id, status: "resolved", payload: {decision: b.dataset.d}} : {interruptId: it.id, status: "cancelled"});
+  commanderRun(key, null, item.incident, resume);
+});
+
+/* ---------- live MI view (AG-UI stream of what the platform records) */
+function liveConnect(n) {
+  if (AGUI.live && AGUI.live.n === n && !AGUI.live.ended && !AGUI.live.failed) { livePaint(); return; }
+  liveDisconnect();
+  const L = AGUI.live = {n, ctrl: new AbortController(), state: null, steps: [], feed: [], tools: {}, ended: false};
+  aguiStream(`/agui/mi/${encodeURIComponent(n)}/stream`, {method: "GET"}, ev => {
+    if (AGUI.live !== L) return;
+    switch (ev.type) {
+      case "STATE_SNAPSHOT": L.state = ev.snapshot; break;
+      case "STATE_DELTA": (ev.delta || []).forEach(op => { const k = op.path.slice(1); if (op.op === "remove") delete L.state[k]; else L.state[k] = op.value; }); break;
+      case "STEP_STARTED": L.steps.push({name: ev.stepName, done: false}); break;
+      case "STEP_FINISHED": { const s = L.steps.findLast(x => x.name === ev.stepName); if (s) s.done = true; break; }
+      case "TOOL_CALL_START": L.tools[ev.toolCallId] = {kind: "tool", name: ev.toolCallName, args: ""}; L.feed.push(L.tools[ev.toolCallId]); break;
+      case "TOOL_CALL_ARGS": if (L.tools[ev.toolCallId]) L.tools[ev.toolCallId].args += ev.delta; break;
+      case "TOOL_CALL_RESULT": if (L.tools[ev.toolCallId]) { try { Object.assign(L.tools[ev.toolCallId], JSON.parse(ev.content)); } catch (e) {} } break;
+      case "CUSTOM": if (ev.name === "mi.event" && ev.value?.kind && ev.value?.summary) L.feed.push({kind: "event", ...ev.value}); break;
+      case "ACTIVITY_SNAPSHOT": if (ev.activityType === "approval") L.feed.push({kind: "approval", ...ev.content}); break;
+      case "RUN_FINISHED": L.ended = true; break;
+      case "RUN_ERROR": L.failed = ev.message; break;
+    }
+    if (L.feed.length > 120) L.feed.splice(0, L.feed.length - 120);
+    livePaint();
+  }, L.ctrl.signal).catch(e => { if (AGUI.live === L && e.name !== "AbortError") { L.failed = e.message; livePaint(); } });
+}
+function liveDisconnect() { if (AGUI.live) { try { AGUI.live.ctrl.abort(); } catch (e) {} AGUI.live = null; } }
+window.addEventListener("hashchange", () => { if (!/^#\/mi\/[^/]+\/commander/.test(location.hash)) liveDisconnect(); });
+function livePaint() {
+  if (AGUI.raf.live) return;
+  AGUI.raf.live = requestAnimationFrame(() => {
+    AGUI.raf.live = 0; const L = AGUI.live, a = document.getElementById("live-state"), b = document.getElementById("live-feed"); if (!L) return;
+    const s = L.state;
+    if (a && s) a.innerHTML = `<div class="small muted">Working cause</div><div style="margin-bottom:6px">${esc(s.cause || "not known yet")}</div>
+      ${s.confidence != null ? `<div class="bar" role="img" aria-label="Confidence ${Math.round(s.confidence * 100)} percent"><i style="width:${Math.round(s.confidence * 100)}%"></i></div><div class="small muted" style="margin:2px 0 8px">confidence ${s.confidence}${s.confidence_was != null && s.confidence_was !== s.confidence ? ` · was ${s.confidence_was}` : ""}</div>` : ""}
+      <div class="small muted">Stage</div><div style="margin-bottom:6px">${esc(STAGE_LABEL[s.stage] || s.stage)}${s.owner ? ` · owner ${esc(s.owner)}` : ""}</div>
+      <div class="small muted">Impact</div><div style="margin-bottom:6px">${esc(s.impact || "")}</div>
+      ${s.ruled_out?.length ? `<div class="small muted">Ruled out</div><div class="chips" style="margin:4px 0 6px">${s.ruled_out.map(x => `<span class="pill">${esc(x)}</span>`).join("")}</div>` : ""}
+      ${s.approvals?.length ? `<div class="small" style="color:var(--warn);margin-top:6px">${s.approvals.length} decision(s) waiting: ask the Commander, or open Actions &amp; approvals.</div>` : ""}
+      <div class="small dim" style="margin-top:8px">${L.failed ? `<span style="color:var(--crit)">Stream stopped: ${esc(L.failed)}</span> · <a href="#" id="live-retry">reconnect</a>` : L.ended ? "Run finished." : '<span class="dot up"></span> live (AG-UI)'}</div>`;
+    if (b) b.innerHTML = (L.steps.length ? `<div class="chips" style="margin-bottom:8px">${L.steps.map(x => `<span class="pill">${x.done ? "✓" : "●"} ${esc(STAGE_LABEL[x.name] || x.name)}</span>`).join("")}</div>` : "")
+      + [...L.feed].reverse().slice(0, 60).map(x => x.kind === "tool"
+        ? `<div class="lf small"><span class="mono">🔧 ${esc(AGENT_NAME[x.agent] || x.agent || "")} · ${esc(x.name)}</span> <span class="dim mono">${esc(shortJson(x.args))}</span>${x.allowed === false ? ` <span style="color:var(--crit)">denied: ${esc(x.reason || "")}</span>` : x.preview ? `<div class="dim mono">→ ${esc(String(x.preview).slice(0, 150))}</div>` : ""}</div>`
+        : x.kind === "approval" ? `<div class="lf small" style="color:var(--warn)">⏸ waiting for a person: ${esc(x.title)}</div>`
+        : `<div class="lf small"><b>${esc(AGENT_NAME[x.actor] || x.actor || "")}</b> <span class="dim">${esc(x.kind)}${x.history ? "" : " · now"}</span><div>${esc((x.summary || "").slice(0, 240))}</div></div>`).join("");
+    document.getElementById("live-retry")?.addEventListener("click", ev => { ev.preventDefault(); const n = L.n; AGUI.live = null; liveConnect(n); });
+  });
+}
+function wsCommander(w) {
+  const n = w.incident.number;
+  return `<div class="cols" style="align-items:start"><div class="card"><div class="row"><h3 style="margin:0">Conversation with the MI Commander</h3><span class="spacer"></span><span class="small dim">AG-UI</span></div>
+      ${cmdPanel("mi-" + n, n, ["Why is it down?", "What changed before it?", "What is waiting for me?", "Show the exec summary"])}</div>
+    <div><div class="card"><h3 style="margin:0 0 8px">What everyone sees</h3><div id="live-state"><span class="spin"></span></div></div>
+      <div class="card" style="margin-top:14px"><h3 style="margin:0 0 8px">What the agents did</h3><div id="live-feed" style="max-height:520px;overflow:auto"></div></div></div></div>`;
 }
 
 /* ---------------------------------------------------------------- catalog: agents · tools · skills */
