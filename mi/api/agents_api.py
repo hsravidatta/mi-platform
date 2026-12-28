@@ -43,7 +43,9 @@ def list_registry(request: Request) -> dict:
     wf = workflowdef.active()
     return {"agents": [{**agent_registry.public(a), "in_workflow": a["enabled"] and workflowdef.agent_enabled(wf, a["id"])}
                        for a in agent_registry.agents()],
-            "tools": [{"name": n, "tier": t, "description": d} for n, (t, _, d) in tool_registry.TOOLS.items() if t == 0]}
+            "tools": [{"name": n, "tier": t, "description": d} for n, (t, _, d) in tool_registry.TOOLS.items() if t == 0]
+            + [{"name": d["name"], "tier": 0, "description": d["description"] or d["title"], "kind": d["kind"]}
+               for d in __import__("mi.tool_catalog", fromlist=["x"]).defs(True)]}
 
 
 # ------------------------------------------------------------------ registry (admin)
@@ -81,7 +83,8 @@ def _clean(body: dict, partial: bool = False) -> dict:
                                 "services": [str(k).strip() for k in tr.get("services", []) if str(k).strip()][:20],
                                 "on_every_p1": bool(tr.get("on_every_p1")), "always": bool(tr.get("always"))})
     if "tools" in body:
-        read = {n for n, (t, _, _) in tool_registry.TOOLS.items() if t == 0}
+        from mi import tool_catalog
+        read = tool_catalog.read_names()
         bad = [x for x in body["tools"] if x not in read]
         if bad:
             raise HTTPException(400, f"not read-only tools (agents can't get write tools): {', '.join(bad)}")
@@ -216,7 +219,10 @@ def put_workflow(request: Request, body: dict = Body(...)) -> dict:
     u = _user(request)
     if not can_edit_workflow(u):
         raise HTTPException(403, "Only workflow admins (capability workflow_admin) or admins can change the workflow")
-    wf = workflowdef.save(body.get("changes") or {}, _actor(u), (body.get("note") or "")[:200])
+    try:
+        wf = workflowdef.save(body.get("changes") or {}, _actor(u), (body.get("note") or "")[:200])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     return {"ok": True, "version": wf["version"]}
 
 
@@ -249,6 +255,12 @@ def trace(number: str, request: Request) -> dict:
         "remediate": ts(first("action_executed", "awaiting_manual")), "monitor": ts(first("verify", "manual_resolution")),
         "rca": ts(first("rca_drafted")),
     }
+    for e in ev:                                   # agent steps added to the workflow: run (or skipped) and why
+        if e["kind"] in ("agent_step", "agent_step_skipped"):
+            pl = e["payload"] or {}
+            steps.setdefault(pl.get("step"), e["ts"])
+            calls.append({"agent": e["actor"], "ts": e["ts"], "status": pl.get("status") or "skipped",
+                          "summary": e["summary"], "why": f"agent step '{pl.get('title')}' ({pl.get('hook')}): {pl.get('why', '')}"})
     return {"number": number, "workflow_version": ver, "steps": steps, "agent_calls": calls,
             "selected": reasons, "runbook": runbook["summary"] if runbook else None,
             "approvals": db.q("SELECT id, tier, status, decided_by, created_at, decided_at FROM mi_approval "

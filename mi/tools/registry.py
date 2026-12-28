@@ -212,22 +212,40 @@ POLICY: dict[str, list[str]] = {
 
 
 def call(agent: str, tool: str, args: dict | None = None, incident: str | None = None) -> Any:
+    """Built-in tools and catalog tools (Admin → Tools: HTTP and MCP, always read-only). Allowed when the tool is in
+    the agent's allow-list, or granted to the agent for this incident by the workflow step it is running."""
+    from mi import tool_catalog
     args = args or {}
-    if tool not in TOOLS:
-        raise ToolDenied(f"unknown tool {tool}")
-    tier = TOOLS[tool][0]
+    custom = None
+    if tool in TOOLS:
+        tier, fn = TOOLS[tool][0], TOOLS[tool][1]
+    else:
+        custom = tool_catalog.get(tool)
+        if not custom or not custom["enabled"]:
+            db.q("INSERT INTO mi_tool_call (agent, tool, tier, allowed, reason, latency_ms, incident) VALUES (%s,%s,0,false,%s,0,%s)",
+                 (agent, tool[:120], "unknown or disabled tool", incident))
+            raise ToolDenied(f"unknown tool {tool}")
+        tier, fn = 0, (lambda a: tool_catalog.execute(tool, a))
     from mi.agents import registry as agent_registry
     policy = POLICY.get(agent)
     reg = agent_registry.tool_policy(agent)
     if reg is not None:                      # registered agents: their allow-list in Admin → Agents wins
         policy = reg
-    allowed = tool in (policy or []) and (tier == 0 or agent == "svc-executor")
-    reason = "allow" if allowed else ("write actions are executor-only" if tier else "tool not in agent allow-list")
+    if custom is not None and reg is None and agent != "svc-executor":
+        policy = [t for t in (policy or []) if t in TOOLS]   # platform agents get catalog tools only by a grant
+    grants = tool_catalog.granted(incident, agent) if tier == 0 and tool not in (policy or []) else {}
+    allowed = (tool in (policy or []) or tool in grants) and (tier == 0 or agent == "svc-executor")
+    reason = ("allow" if tool in (policy or []) else f"granted by step {grants[tool]}") if allowed else (
+        "write actions are executor-only" if tier else "tool not in agent allow-list")
     started = time.time()
     try:
         if not allowed:
             raise ToolDenied(f"{agent} may not call {tool}: {reason}")
-        return TOOLS[tool][1](args)
+        try:
+            return fn(args)
+        except tool_catalog.ToolError as exc:
+            reason = f"allow; tool error: {exc}"[:200]
+            raise
     finally:
         db.q("INSERT INTO mi_tool_call (agent, tool, tier, allowed, reason, latency_ms, incident) VALUES (%s,%s,%s,%s,%s,%s,%s)",
              (agent, tool, tier, allowed, reason, int((time.time() - started) * 1000), incident))
