@@ -49,6 +49,8 @@ from mi.api.remediation_api import router as remediation_router  # noqa: E402
 app.include_router(remediation_router)
 from mi.api.governance_api import router as governance_router  # noqa: E402
 app.include_router(governance_router)
+from mi.api.catalog_api import router as catalog_router  # noqa: E402
+app.include_router(catalog_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()
@@ -1269,10 +1271,13 @@ def call_tool(tool: str, body: dict = Body(default={}), x_agent_key: str = Heade
         (a for a, k in settings.agent_keys.items() if x_agent_key and hmac.compare_digest(k, x_agent_key)), None)
     if not agent:
         raise HTTPException(401, "unknown agent key")
+    from mi import tool_catalog
     try:
         return JSONResponse(registry.call(agent, tool, body.get("args") or {}, incident=body.get("incident")))
     except registry.ToolDenied as exc:
         raise HTTPException(403, str(exc))
+    except tool_catalog.ToolError as exc:
+        raise HTTPException(502, f"{tool}: {exc}")
 
 
 # ------------------------------------------------------------------ Teams outgoing webhook (no admin)
