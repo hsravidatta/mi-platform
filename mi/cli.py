@@ -149,7 +149,14 @@ def main() -> None:
     adm.add_argument("login", nargs="?")
     adm.add_argument("password", nargs="?")
     sub.add_parser("health", help="run all connection checks once and print them")
+    pr = sub.add_parser("probe", help="liveness/readiness probe for containers: database (and Temporal); exit 0 = ready")
+    pr.add_argument("--temporal", action="store_true", help="also check the Temporal frontend")
     a = p.parse_args()
+    if a.cmd == "probe":                                    # no schema init, no logging noise: a probe must be fast
+        from mi import readiness
+        res = readiness.check(temporal=a.temporal, redis=False)
+        print(" ".join(f"{k}={'ok' if v['ok'] else 'FAIL'}" for k, v in res["checks"].items()))
+        raise SystemExit(0 if res["ok"] else 1)
     if a.cmd == "admin" and a.action == "datastore-reset":     # before anything touches the database
         from mi import datastore
         datastore.reset()

@@ -1339,3 +1339,11 @@ async def teams_outgoing(request: Request, authorization: str = Header("")) -> d
 @app.get("/healthz")
 def health() -> dict:
     return {"ok": True}
+
+
+@app.get("/readyz")
+async def ready() -> JSONResponse:
+    """Readiness for Kubernetes: Postgres, Redis and Temporal reachable (cached 5 s, so probes stay cheap)."""
+    from mi import readiness
+    res = await asyncio.to_thread(readiness.check, True, True, 5.0)
+    return JSONResponse(res, status_code=200 if res["ok"] else 503)
