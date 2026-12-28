@@ -62,6 +62,103 @@ DEFAULT: dict[str, Any] = {
 }
 
 
+# ------------------------------------------------------------------ agent steps (added / removed by workflow admins)
+# Where an agent step can run: (stage shown in, step it follows in the diagram, label, what it can do there)
+HOOKS: dict[str, tuple[str, str, str, str]] = {
+    "after_triage": ("QUALIFYING", "triage", "After triage, before the declaration decision",
+                     "enrich the decision: business impact, a compliance or customer check"),
+    "after_declare": ("DECLARED", "comms", "Right after declaration",
+                      "notify or prepare: a vendor bridge, a regulator check, a customer-impact count"),
+    "investigate": ("INVESTIGATING", "investigate", "In the parallel investigation",
+                    "investigate alongside the LOB agents: its finding goes into Merge findings"),
+    "before_remediate": ("MITIGATING", "merge", "After the findings are merged, before remediation",
+                         "review the plan: risk, change freeze, blast radius (advice to the approver)"),
+    "before_resolve": ("MONITORING", "monitor", "Before the MI is resolved",
+                       "confirm recovery from another angle: synthetic checks, customer signals"),
+    "after_resolve": ("RESOLVED", "rca", "After the MI is resolved",
+                      "follow up: problem record review, lessons learned, a compliance record"),
+}
+TASK_AGENT = "task"            # the platform's own Task agent: runs the step's skills with the granted tools
+
+
+def _clean_list(v, n: int = 30) -> list[str]:
+    return [str(x).strip() for x in (v or []) if str(x).strip()][:n]
+
+
+def validate_agent_step(st: dict, existing_ids: set[str]) -> dict:
+    """An agent step as the editor sent it → the stored step (raises ValueError with a plain reason)."""
+    import re
+    from mi import skills as _skills, tool_catalog
+    from mi.agents import registry as agent_registry
+    hook = st.get("hook")
+    if hook not in HOOKS:
+        raise ValueError(f"where it runs: one of {', '.join(HOOKS)}")
+    aid = str(st.get("agent") or "").strip()
+    if aid != TASK_AGENT and not agent_registry.get(aid):
+        raise ValueError(f"no registered agent '{aid}' (Admin → Agents), or use the platform's Task agent")
+    sid = str(st.get("id") or "").strip()
+    if not sid:
+        base = re.sub(r"[^a-z0-9]+", "-", (st.get("title") or aid).lower()).strip("-")[:30] or "agent"
+        sid, n = f"as-{base}", 2
+        while sid in existing_ids:
+            sid, n = f"as-{base}-{n}", n + 1
+    if not re.match(r"^as-[a-z0-9-]{1,40}$", sid):
+        raise ValueError("step id: as-<words>")
+    c = st.get("config") or {}
+    sk = _clean_list(c.get("skills"))
+    unknown = [x for x in sk if not _skills.get(x)]
+    if unknown:
+        raise ValueError(f"unknown skill(s): {', '.join(unknown)}")
+    tools = _clean_list(c.get("tools"))
+    read = tool_catalog.read_names()
+    bad = [t for t in tools if t not in read]
+    if bad:
+        raise ValueError(f"not available to agents (unknown, disabled or a write tool): {', '.join(bad)}")
+    if aid == TASK_AGENT and not sk:
+        raise ValueError("the Task agent works from skills: attach at least one")
+    w = c.get("when") or {}
+    when = {"keywords": [k.lower() for k in _clean_list(w.get("keywords"))],
+            "services": _clean_list(w.get("services"), 20),
+            "priorities": [int(p) for p in (w.get("priorities") or []) if str(p).isdigit() and 1 <= int(p) <= 5]}
+    timeout = int(c.get("timeout_s") or 120)
+    if not 10 <= timeout <= 900:
+        raise ValueError("time limit: 10–900 seconds")
+    a2a_skill = str(c.get("a2a_skill") or "investigate").strip()[:60]
+    stage = HOOKS[hook][0]
+    title = str(st.get("title") or "").strip()[:80] or ("Task agent" if aid == TASK_AGENT else agent_registry.get(aid)["name"])
+    return {"id": sid, "stage": stage, "hook": hook, "title": title, "kind": "agent_step", "agent": aid,
+            "enabled": st.get("enabled", True) is not False, "removable": True,
+            "desc": str(st.get("desc") or "").strip()[:300],
+            "config": {"a2a_skill": a2a_skill, "skills": sk, "tools": tools,
+                       "instructions": str(c.get("instructions") or "").strip()[:4000],
+                       "when": {k: v for k, v in when.items() if v}, "timeout_s": timeout,
+                       "post_to_warroom": bool(c.get("post_to_warroom", True))}}
+
+
+def place(steps: list[dict]) -> list[dict]:
+    """Built-in steps in their order; each agent step right after the step its hook follows (in the order added)."""
+    base = [x for x in steps if x.get("kind") != "agent_step"]
+    custom = [x for x in steps if x.get("kind") == "agent_step"]
+    out = []
+    for b in base:
+        out.append(b)
+        out += [c for c in custom if HOOKS.get(c.get("hook"), ("", "", ""))[1] == b["id"]]
+    out += [c for c in custom if c not in out]
+    return out
+
+
+def agent_steps(defn: dict, hook: str | None = None) -> list[dict]:
+    return [x for x in defn.get("steps", []) if x.get("kind") == "agent_step" and (hook is None or x.get("hook") == hook)]
+
+
+def for_incident(number: str) -> dict:
+    """The definition this MI started with (its workflow_loaded event), else the active one."""
+    ev = db.q1("SELECT payload FROM mi_event WHERE incident=%s AND kind='workflow_loaded' ORDER BY id DESC LIMIT 1", (number,))
+    ver = ((ev or {}).get("payload") or {}).get("version")
+    row = db.q1("SELECT version, body FROM mi_workflow_def WHERE version=%s", (ver,)) if ver else None
+    return {"version": row["version"], **row["body"]} if row else active()
+
+
 def init() -> None:
     db.q(SQL)
     if not db.q1("SELECT 1 AS x FROM mi_workflow_def LIMIT 1"):
@@ -81,7 +178,7 @@ def init() -> None:
                 mine = {**mine, "desc": d["desc"]}
             steps.append(mine or copy.deepcopy(d))
         steps += [x for x in body["steps"] if x["id"] not in {d["id"] for d in DEFAULT["steps"]}]
-        body["steps"] = steps
+        body["steps"] = place(steps)
         db.q("INSERT INTO mi_workflow_def (body, note, created_by) VALUES (%s,%s,'upgrade')",
              (db.j(body), "platform upgrade: added " + ", ".join(x["title"] for x in missing)))
 
@@ -94,6 +191,8 @@ def active() -> dict:
     texts = {d["id"]: d["desc"] for d in DEFAULT["steps"]}
     for st in body.get("steps", []):          # descriptions are platform text, not settings: always the current ones
         st["desc"] = texts.get(st["id"], st.get("desc", ""))
+        if st.get("kind") == "agent_step" and not st.get("desc"):
+            st["desc"] = HOOKS.get(st.get("hook"), ("", "", "", ""))[3].capitalize()
     return {"version": row["version"], "note": row["note"], "created_by": row["created_by"],
             "created_at": row["created_at"], **body}
 
@@ -125,10 +224,37 @@ def save(changes: dict, actor: str, note: str = "") -> dict:
     cur = active()
     body = {k: v for k, v in cur.items() if k not in ("version", "note", "created_by", "created_at")}
     new = copy.deepcopy(body)
+    remove = set(changes.get("remove_steps") or [])
+    for sid in remove:
+        st = step(new, sid)
+        if not st:
+            raise ValueError(f"no step {sid}")
+        if st.get("kind") != "agent_step":
+            raise ValueError(f"{st.get('title', sid)} is a built-in step: switch it off instead of removing it")
+    new["steps"] = [x for x in new["steps"] if x["id"] not in remove]
+    for raw in changes.get("add_steps") or []:
+        ids = {x["id"] for x in new["steps"]}
+        st = validate_agent_step({k: v for k, v in raw.items() if k != "id"}, ids)
+        new["steps"].append(st)
     for s in new["steps"]:
         ch = (changes.get("steps") or {}).get(s["id"])
         if not ch or s.get("locked"):
             continue
+        if s.get("kind") == "agent_step":
+            merged = {**s, **{k: v for k, v in ch.items() if k in ("title", "desc", "enabled", "hook", "agent")},
+                      "config": {**s.get("config", {}), **(ch.get("config") or {})}}
+            s.clear()
+            s.update(validate_agent_step(merged, set()))
+            continue
+        cc0 = ch.get("config") or {}
+        if s["id"] == "investigate" and ("skills" in cc0 or "tools" in cc0):
+            from mi import skills as _skills, tool_catalog
+            sk, tl = _clean_list(cc0.get("skills", (s.get("config") or {}).get("skills"))), _clean_list(cc0.get("tools", (s.get("config") or {}).get("tools")))
+            if [x for x in sk if not _skills.get(x)]:
+                raise ValueError("unknown skill(s): " + ", ".join(x for x in sk if not _skills.get(x)))
+            if [t for t in tl if t not in tool_catalog.read_names()]:
+                raise ValueError("not available to agents: " + ", ".join(t for t in tl if t not in tool_catalog.read_names()))
+            s.setdefault("config", {}).update(skills=sk, tools=tl)
         if "enabled" in ch and "enabled" in s:
             s["enabled"] = bool(ch["enabled"])
         c = s.setdefault("config", {})
@@ -151,6 +277,7 @@ def save(changes: dict, actor: str, note: str = "") -> dict:
                     c[k] = int(cc[k])
         if s["id"] == "monitor" and isinstance(cc.get("monitor_minutes"), (int, float)) and 0 <= cc["monitor_minutes"] <= 240:
             c["monitor_minutes"] = int(cc["monitor_minutes"])
+    new["steps"] = place(new["steps"])
     if new == body:
         return cur
     db.q("INSERT INTO mi_workflow_def (body, note, created_by) VALUES (%s,%s,%s)", (db.j(new), note or None, actor))

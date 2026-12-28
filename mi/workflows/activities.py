@@ -202,6 +202,11 @@ def investigate_lob(lob: str, context: dict) -> dict:
     # key stays their own (never sent to an agent).
     context = {**context, "llm": {"mode": settings.llm_mode, "base_url": settings.litellm_url or "",
                                   "model": settings.model_fast}}
+    try:                                       # skills and tools of the investigation step and of the agent itself
+        from mi.agents import agent_steps
+        context = {**context, **agent_steps.investigate_extras(number, lob, context)}
+    except Exception as exc:
+        activity.logger.warning("skills/tools for %s not added: %s", lob, exc)
     try:
         f = a2a_client.investigate(lob, context)
     except Exception as exc:
@@ -215,6 +220,13 @@ def investigate_lob(lob: str, context: dict) -> dict:
     events.emit(number, f"agent-{lob}", "finding", f"[{f['status'].replace('_', ' ')}] {f['hypothesis']}",
                 evidence=f.get("evidence", []), payload={"confidence": f.get("confidence"), "lob": lob, "via": "A2A"})
     return f
+
+
+@activity.defn(name="run_agent_step")
+def run_agent_step(number: str, st: dict, extra: dict) -> dict:
+    """An agent step a workflow admin added (Workflow page): its agent, skills and tools, at its hook."""
+    from mi.agents import agent_steps
+    return agent_steps.run(number, st, extra)
 
 
 @activity.defn(name="run_runbook_agent")
@@ -651,6 +663,6 @@ def awx_execute(number: str, step: dict, approval_id: str | None) -> dict:
     return out
 
 
-ALL = [comms_tick, teams_sync, awx_catalog_tick, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_runbook_agent,
+ALL = [comms_tick, teams_sync, awx_catalog_tick, load_workflow_def, health_checks, set_stage, triage, propose_mi, declare_mi, reject_mi, summarize, investigate_lob, run_agent_step, run_runbook_agent,
        commander_merge, create_approval, escalate_approval, record_decision, execute_step,
        verify, resolve, record_event, poll_itsm, poll_opsramp, open_warroom, rca_report, awx_plan, awx_execute]
