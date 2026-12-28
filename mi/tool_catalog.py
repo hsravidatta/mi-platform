@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS mi_tool_grant (
   expires_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE mi_tool_call ADD COLUMN IF NOT EXISTS args JSONB;
+ALTER TABLE mi_tool_call ADD COLUMN IF NOT EXISTS result_preview TEXT;
+CREATE INDEX IF NOT EXISTS mi_tool_call_incident ON mi_tool_call (incident, id);
 CREATE INDEX IF NOT EXISTS mi_tool_grant_lookup ON mi_tool_grant (incident, agent, expires_at);
 """
 

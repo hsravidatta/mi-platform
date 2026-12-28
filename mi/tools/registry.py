@@ -238,14 +238,24 @@ def call(agent: str, tool: str, args: dict | None = None, incident: str | None =
     reason = ("allow" if tool in (policy or []) else f"granted by step {grants[tool]}") if allowed else (
         "write actions are executor-only" if tier else "tool not in agent allow-list")
     started = time.time()
+    preview = None
     try:
         if not allowed:
             raise ToolDenied(f"{agent} may not call {tool}: {reason}")
         try:
-            return fn(args)
+            out = fn(args)
         except tool_catalog.ToolError as exc:
             reason = f"allow; tool error: {exc}"[:200]
             raise
+        try:                                   # a short preview for the live MI view (AG-UI tool calls)
+            import json as _json
+            preview = _json.dumps(out, default=str)[:300]
+        except Exception:
+            preview = None
+        return out
     finally:
-        db.q("INSERT INTO mi_tool_call (agent, tool, tier, allowed, reason, latency_ms, incident) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-             (agent, tool, tier, allowed, reason, int((time.time() - started) * 1000), incident))
+        db.q("INSERT INTO mi_tool_call (agent, tool, tier, allowed, reason, latency_ms, incident, args, result_preview) "
+             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+             (agent, tool, tier, allowed, reason, int((time.time() - started) * 1000), incident,
+              db.j({k: v for k, v in (args or {}).items() if "secret" not in k.lower() and "password" not in k.lower()}),
+              preview))

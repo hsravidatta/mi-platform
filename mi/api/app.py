@@ -51,6 +51,8 @@ from mi.api.governance_api import router as governance_router  # noqa: E402
 app.include_router(governance_router)
 from mi.api.catalog_api import router as catalog_router  # noqa: E402
 app.include_router(catalog_router)
+from mi.api.agui_api import router as agui_router  # noqa: E402
+app.include_router(agui_router)
 STATIC = Path(__file__).parent / "static"
 _temporal: Client | None = None
 _tasks: set[asyncio.Task] = set()
@@ -1128,24 +1130,29 @@ async def _decide(approval_id: str, decision: str, by: str, role: str, reason: s
     return {"ok": True}
 
 
-@app.post("/api/approvals/{approval_id}/decision")
-async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> dict:
-    u = need_user(request)
-    if body.get("decision") not in ("approve", "reject"):
+async def decide_as(u: dict, approval_id: str, decision: str, reason: str = "") -> dict:
+    """A person's decision on an approval: the Approve button, Teams and the Commander conversation (AG-UI) all
+    come here, so tiers, roles, impersonation and ownership follow the same rules."""
+    if decision not in ("approve", "reject"):
         raise HTTPException(400, "decision must be approve or reject")
-    not_while_impersonating(u, body["decision"])
-    r = await _decide(approval_id, body["decision"], f"{u.get('display', u['name'])} ({u['auth']})", u["role"],
-                      body.get("reason", ""))
+    not_while_impersonating(u, decision)
+    r = await _decide(approval_id, decision, f"{u.get('display', u['name'])} ({u['auth']})", u["role"], reason)
     if u.get("impersonator"):
         await asyncio.to_thread(db.q, "UPDATE mi_approval SET decided_via=%s WHERE id=%s RETURNING 1",
                                 (u["impersonator"]["name"], approval_id))
-    if body["decision"] == "approve" and (not isinstance(r, dict) or r.get("ok", True)) and \
+    if decision == "approve" and (not isinstance(r, dict) or r.get("ok", True)) and \
             (access.can(u["role"], "warroom_post") or access.is_admin(u)):
         row = await asyncio.to_thread(db.q1, "SELECT incident FROM mi_approval WHERE id=%s", (approval_id,))
         if row:
             await asyncio.to_thread(auto_own, row["incident"], u,
                                     "declared it" if approval_id.endswith("-declare") else "approved a remediation step")
     return r
+
+
+@app.post("/api/approvals/{approval_id}/decision")
+async def decide(approval_id: str, request: Request, body: dict = Body(...)) -> dict:
+    u = need_user(request)
+    return await decide_as(u, approval_id, body.get("decision"), body.get("reason", ""))
 
 
 @app.get("/approvals/{approval_id}", response_class=HTMLResponse)
