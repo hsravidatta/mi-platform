@@ -1,0 +1,121 @@
+{{- range $name, $c := .Values.components }}
+{{- if include "mi.on" (dict "root" $ "c" $c) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "mi.labels" (dict "root" $ "name" $name) | nindent 4 }}
+    mi/tier: {{ $c.tier | default (ternary "lab" "platform" (default false $c.lab)) }}
+spec:
+  replicas: {{ $c.replicas | default 1 }}
+  {{- if $c.recreate }}
+  strategy: {type: Recreate}
+  {{- end }}
+  selector:
+    matchLabels: {{- include "mi.selector" (dict "root" $ "name" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mi.selector" (dict "root" $ "name" $name) | nindent 8 }}
+        mi/tier: {{ $c.tier | default (ternary "lab" "platform" (default false $c.lab)) }}
+      {{- if $c.appEnv }}
+      annotations:
+        checksum/env-defaults: {{ toJson $.Values.envDefaults | sha256sum }}
+        checksum/fixed-env: {{ toJson $.Values.fixedEnv | sha256sum }}
+      {{- end }}
+    spec:
+      enableServiceLinks: false
+      {{- with $c.hostname }}
+      hostname: {{ . }}
+      {{- end }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds | default 30 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "mi.image" (dict "root" $ "key" $c.image) }}
+          imagePullPolicy: {{ $.Values.global.imagePullPolicy }}
+          {{- with $c.command }}
+          command: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.args }}
+          args: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if $c.appEnv }}
+          envFrom:
+            - configMapRef: {name: mi-env-defaults}
+            - secretRef: {name: {{ $.Values.envSecret }}, optional: true}
+          {{- end }}
+          {{- $env := dict }}
+          {{- if $c.appEnv }}{{- $env = merge $env ($c.env | default dict) $.Values.fixedEnv }}{{- else }}{{- $env = merge $env ($c.env | default dict) }}{{- end }}
+          {{- if or $env $c.secretEnv }}
+          env:
+            {{- range $k := keys $env | sortAlpha }}
+            {{- if ne (index $env $k | toString) "" }}
+            - name: {{ $k }}
+              value: {{ index $env $k | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- range $k, $key := $c.secretEnv }}
+            - name: {{ $k }}
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.envSecret }}, key: {{ $key }}, optional: true}
+            {{- end }}
+          {{- end }}
+          {{- with $c.ports }}
+          ports:
+            {{- range . }}
+            - {name: {{ .name }}, containerPort: {{ .port }}}
+            {{- end }}
+          {{- end }}
+          {{- with $c.probe }}
+          readinessProbe: {{- include "mi.probe" (dict "spec" . "ready" true "ports" $c.ports) | nindent 12 }}
+          livenessProbe: {{- include "mi.probe" (dict "spec" . "ready" false "ports" $c.ports) | nindent 12 }}
+          {{- end }}
+          {{- with $c.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $c.volumes }}
+          volumeMounts:
+            {{- range . }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+              {{- if .readOnly }}
+              readOnly: true
+              {{- end }}
+            {{- end }}
+          {{- end }}
+      {{- with $c.volumes }}
+      volumes:
+        {{- range . }}
+        - name: {{ .name }}
+          persistentVolumeClaim: {claimName: mi-{{ .name }}}
+        {{- end }}
+      {{- end }}
+{{- if $c.ports }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mi.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  {{- $np := false }}
+  {{- range $c.ports }}{{- if and .nodePort $.Values.nodePorts.enabled }}{{- $np = true }}{{- end }}{{- end }}
+  type: {{ ternary "NodePort" "ClusterIP" $np }}
+  selector: {{- include "mi.selector" (dict "root" $ "name" $name) | nindent 4 }}
+  ports:
+    {{- range $c.ports }}
+    - name: {{ .name }}
+      port: {{ .port }}
+      targetPort: {{ .port }}
+      {{- if and .nodePort $.Values.nodePorts.enabled }}
+      nodePort: {{ .nodePort }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -10,3 +10,6 @@ recordings/*.json
 models/*/
 !models/models.lock.yaml
 docker/nginx/certs/
+
+deploy/helm/mi-platform/.generated/
+deploy/helm/mi-platform/values-prod.local.yaml

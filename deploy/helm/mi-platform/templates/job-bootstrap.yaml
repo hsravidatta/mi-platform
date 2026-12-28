@@ -1,0 +1,46 @@
+{{- if .Values.bootstrap.enabled }}
+{{- $api := .Values.components.api }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mi-bootstrap
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-bootstrap") | nindent 4 }}
+  annotations:
+    # after install and every upgrade (once the Deployments are ready with --wait): schema, demo data, pollers
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {{- include "mi.selector" (dict "root" $ "name" "mi-bootstrap") | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bootstrap
+          image: {{ include "mi.image" (dict "root" $ "key" "core") }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          command: ["sh", "-c", {{ ternary .Values.bootstrap.labCommand .Values.bootstrap.command .Values.lab.enabled | quote }}]
+          envFrom:
+            - configMapRef: {name: mi-env-defaults}
+            - secretRef: {name: {{ .Values.envSecret }}, optional: true}
+          env:
+            {{- $env := merge (dict) ($api.env | default dict) .Values.fixedEnv }}
+            {{- range $k := keys $env | sortAlpha }}
+            {{- if ne (index $env $k | toString) "" }}
+            - name: {{ $k }}
+              value: {{ index $env $k | toString | quote }}
+            {{- end }}
+            {{- end }}
+          volumeMounts:
+            - {name: state, mountPath: /app/state}
+      volumes:
+        - name: state
+          persistentVolumeClaim: {claimName: mi-state}
+{{- end }}

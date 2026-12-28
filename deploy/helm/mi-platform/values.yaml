@@ -1,0 +1,260 @@
+# MI platform: one chart for every environment.
+#   dev (k3d on one host):     values.yaml + values-dev.yaml  + .generated/sizing.yaml (scripts/k8s/up.sh)
+#   prod (EKS or other):       values.yaml + values-prod.yaml + your overrides
+# Every component below is one Deployment + one Service with the SAME name as in docker-compose.yml, so the
+# platform's internal URLs (http://api:8000, postgres:5432, …) are identical in both.
+
+global:
+  imageRegistry: ""              # e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/ (trailing slash); "" = local images
+  imageTag: local
+  imagePullPolicy: IfNotPresent
+  storageClass: ""               # "" = cluster default (k3d: local-path; EKS: gp3)
+
+# Secret with the contents of .env (scripts/k8s/env2secret.py creates it). Platform components read it whole,
+# like docker compose's env_file; LOB agents get only their own keys from it (secretEnv).
+envSecret: mi-env
+
+lab:
+  enabled: true                  # emulators, lab hosts, lab monitor and demo seeding; false in production
+
+images:
+  core: {repository: mi-core}
+  awx: {repository: mi-awx-emulator}
+  temporal: {repository: mi-temporal}
+  labLinux: {repository: mi-lab-linux}
+  agentErp: {repository: mi-agent-erp}
+  agentNetwork: {repository: mi-agent-network}
+  agentSecurity: {repository: mi-agent-security}
+  agentCloud: {repository: mi-agent-cloud}
+  postgres: {repository: pgvector/pgvector, tag: pg16, external: true}
+  redis: {repository: redis, tag: "8", external: true}
+  nats: {repository: nats, tag: 2.10-alpine, external: true}
+
+# Defaults for every platform component; .env (the secret) overrides them, as ${VAR:-default} does in compose.
+envDefaults:
+  OPSRAMP_BASE_URL: http://mock-opsramp:8200
+  SNOW_INSTANCE_URL: http://mock-servicenow:8100
+  DYNATRACE_URL: http://mock-observability:8700/dynatrace
+  APPD_URL: http://mock-observability:8700/appd
+  SPLUNK_URL: http://mock-observability:8700/splunk
+  GRAPH_URL: http://mock-graph:8600/v1.0
+  LITELLM_BASE_URL: http://mock-litellm:8800
+  SMTP_HOST: mock-mail
+  AWX_URL: http://mock-awx:8900
+  RAG_URL: http://mock-rag:8960
+  ENTRA_AUTHORITY: ""
+  LAB_LINUX_REAL: "1"
+
+# Fixed for every platform component (they win over .env, as compose's `environment:` does).
+fixedEnv:
+  MI_SUPERVISED: "1"
+  MI_DEPLOYMENT: kubernetes
+  PG_DSN: postgresql://mi:mi@postgres:5432/mi
+  REDIS_URL: redis://redis:6379/0
+  NATS_URL: nats://nats:4222
+  TEMPORAL_HOST: temporal:7233
+  OTEL_COLLECTOR_EMU: http://mock-observability:8700/otlp
+  GRAPH_LAB_URL: http://mock-graph:8600
+  LAB_SAP_URL: http://lab-sap:8300
+  LAB_SFDC_URL: http://lab-sfdc:8400
+  LAB_KEYS_DIR: /lab-keys
+  MI_API_URL: http://api:8000
+  AGENT_ERP_URL: http://agent-erp:8501
+  AGENT_NETWORK_URL: http://agent-network:8502
+  AGENT_SECURITY_URL: http://agent-security:8503
+  AGENT_CLOUD_URL: http://agent-cloud:8504
+
+# Persistent volumes (one PVC each). `state` holds datastore.json, the runbooks Git working copy and the AWX
+# emulator state; on one node (k3d) every pod can share it. With several nodes it needs ReadWriteMany (EFS).
+volumes:
+  state: {size: 2Gi, accessMode: ReadWriteOnce}
+  labkeys: {size: 64Mi, accessMode: ReadWriteOnce, lab: true}
+  pgdata: {size: 20Gi, accessMode: ReadWriteOnce, for: postgres}
+  redisdata: {size: 2Gi, accessMode: ReadWriteOnce, for: redis}
+  natsdata: {size: 2Gi, accessMode: ReadWriteOnce, for: nats}
+  temporaldata: {size: 5Gi, accessMode: ReadWriteOnce, for: temporal}
+
+# NodePorts for the lab's browser-facing emulators (Teams/Entra sign-in emulator, mailbox) and the Temporal UI.
+# k3d maps them to the host (8600, 8025, 8233); off in production.
+nodePorts:
+  enabled: false
+
+imagePullSecrets: []
+
+ingress:
+  enabled: true
+  className: nginx
+  host: ""                       # "" = any host name (the EC2's address); set your DNS name in production
+  tlsSecret: mi-tls              # scripts/k8s/up.sh creates it from the self-signed cert (scripts/gen_cert.sh)
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"          # /stream and /agui/ are server-sent events
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+
+# One-shot job after every install/upgrade: schema, demo data (lab), pollers. Same as compose's `bootstrap`.
+bootstrap:
+  enabled: true
+  labCommand: "mi init-db && { mi seed || echo 'seed failed: see above; continuing'; }; mi start-pollers"
+  command: "mi init-db && mi start-pollers"
+
+probes:
+  http: &httpProbe {initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6}
+
+components:
+  # ---------------------------------------------------------------- data services (dev; external in production)
+  postgres:
+    enabled: true
+    tier: data
+    image: postgres
+    recreate: true
+    ports: [{name: pg, port: 5432}]
+    env: {POSTGRES_USER: mi, POSTGRES_PASSWORD: mi, POSTGRES_DB: mi, PGDATA: /var/lib/postgresql/data/pgdata}
+    args: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=512MB"]
+    volumes: [{name: pgdata, mountPath: /var/lib/postgresql/data}]
+    probe: {exec: ["pg_isready", "-U", "mi"]}
+    resources: {requests: {cpu: 250m, memory: 512Mi}}
+  redis:
+    enabled: true
+    tier: data
+    image: redis
+    recreate: true
+    ports: [{name: redis, port: 6379}]
+    args: ["redis-server", "--appendonly", "yes"]
+    volumes: [{name: redisdata, mountPath: /data}]
+    probe: {exec: ["redis-cli", "ping"]}
+    resources: {requests: {cpu: 50m, memory: 64Mi}}
+  nats:
+    enabled: true
+    tier: data
+    image: nats
+    recreate: true
+    ports: [{name: client, port: 4222}, {name: monitor, port: 8222}]
+    args: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes: [{name: natsdata, mountPath: /data}]
+    probe: {tcp: 4222}
+    resources: {requests: {cpu: 50m, memory: 64Mi}}
+  temporal:
+    enabled: true
+    tier: data
+    image: temporal
+    recreate: true
+    ports: [{name: grpc, port: 7233}, {name: ui, port: 8233, nodePort: 30823}]
+    volumes: [{name: temporaldata, mountPath: /data}]
+    probe: {exec: ["temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]}
+    resources: {requests: {cpu: 200m, memory: 256Mi}}
+
+  # ---------------------------------------------------------------- MI platform
+  api:
+    enabled: true
+    image: core
+    appEnv: true
+    replicas: 1
+    command: ["sh", "-c", "exec uvicorn mi.api.app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*' --workers ${API_WORKERS:-2}"]
+    ports: [{name: http, port: 8000}]
+    volumes: [{name: state, mountPath: /app/state}, {name: labkeys, mountPath: /lab-keys}]
+    probe: {http: /healthz, ready: /readyz}
+    resources: {requests: {cpu: 250m, memory: 512Mi}}
+  worker:
+    enabled: true
+    image: core
+    appEnv: true
+    replicas: 2
+    command: ["python", "-m", "mi.worker"]
+    volumes: [{name: state, mountPath: /app/state}, {name: labkeys, mountPath: /lab-keys}]
+    probe: {exec: ["mi", "probe", "--temporal"], periodSeconds: 30}
+    resources: {requests: {cpu: 250m, memory: 512Mi}}
+  intake:
+    enabled: true
+    image: core
+    appEnv: true
+    command: ["python", "-m", "mi.intake.router"]
+    volumes: [{name: state, mountPath: /app/state}]
+    probe: {exec: ["mi", "probe", "--temporal"], periodSeconds: 30}
+    resources: {requests: {cpu: 100m, memory: 256Mi}}
+
+  # ---------------------------------------------------------------- LOB agents (their own repos; only their own keys)
+  agent-erp:
+    enabled: true
+    image: agentErp
+    tier: agent
+    ports: [{name: a2a, port: 8501}]
+    env: {MI_TOOLS_URL: "http://api:8000", AGENT_PUBLIC_URL: "http://agent-erp:8501", LITELLM_BASE_URL: "http://mock-litellm:8800"}
+    secretEnv: {MI_AGENT_KEY: AGENT_KEY_ERP, A2A_API_KEY: A2A_API_KEY, LITELLM_API_KEY: LITELLM_API_KEY}
+    probe: {http: /healthz}
+    resources: {requests: {cpu: 50m, memory: 128Mi}}
+  agent-network:
+    enabled: true
+    image: agentNetwork
+    tier: agent
+    ports: [{name: a2a, port: 8502}]
+    env: {MI_TOOLS_URL: "http://api:8000", AGENT_PUBLIC_URL: "http://agent-network:8502", LITELLM_BASE_URL: "http://mock-litellm:8800"}
+    secretEnv: {MI_AGENT_KEY: AGENT_KEY_NETWORK, A2A_API_KEY: A2A_API_KEY, LITELLM_API_KEY: LITELLM_API_KEY}
+    probe: {http: /healthz}
+    resources: {requests: {cpu: 50m, memory: 128Mi}}
+  agent-security:
+    enabled: true
+    image: agentSecurity
+    tier: agent
+    ports: [{name: a2a, port: 8503}]
+    env: {MI_TOOLS_URL: "http://api:8000", AGENT_PUBLIC_URL: "http://agent-security:8503", LITELLM_BASE_URL: "http://mock-litellm:8800"}
+    secretEnv: {MI_AGENT_KEY: AGENT_KEY_SECURITY, A2A_API_KEY: A2A_API_KEY, LITELLM_API_KEY: LITELLM_API_KEY}
+    probe: {http: /healthz}
+    resources: {requests: {cpu: 50m, memory: 128Mi}}
+  agent-cloud:
+    enabled: true
+    image: agentCloud
+    tier: agent
+    ports: [{name: a2a, port: 8504}]
+    env: {MI_TOOLS_URL: "http://api:8000", AGENT_PUBLIC_URL: "http://agent-cloud:8504", LITELLM_BASE_URL: "http://mock-litellm:8800"}
+    secretEnv: {MI_AGENT_KEY: AGENT_KEY_CLOUD, A2A_API_KEY: A2A_API_KEY, LITELLM_API_KEY: LITELLM_API_KEY}
+    probe: {http: /healthz}
+    resources: {requests: {cpu: 50m, memory: 128Mi}}
+
+  # ---------------------------------------------------------------- emulators and lab (lab.enabled only)
+  mock-servicenow: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8100}], command: ["uvicorn", "mi.mocks.servicenow_app:app", "--host", "0.0.0.0", "--port", "8100"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8100}}
+  mock-opsramp: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8200}], command: ["uvicorn", "mi.mocks.opsramp_app:app", "--host", "0.0.0.0", "--port", "8200"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8200}}
+  mock-observability: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8700}], command: ["uvicorn", "mi.mocks.observability_app:app", "--host", "0.0.0.0", "--port", "8700"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8700}}
+  mock-litellm: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8800}], command: ["uvicorn", "mi.mocks.litellm_app:app", "--host", "0.0.0.0", "--port", "8800"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8800}}
+  mock-mail: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8025, nodePort: 30825}, {name: smtp, port: 2525}], command: ["uvicorn", "mi.mocks.mail_app:app", "--host", "0.0.0.0", "--port", "8025"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8025}}
+  mock-graph:
+    enabled: true
+    lab: true
+    image: core
+    appEnv: true
+    ports: [{name: http, port: 8600, nodePort: 30860}]
+    command: ["uvicorn", "mi.mocks.graph_app:app", "--host", "0.0.0.0", "--port", "8600"]
+    env: {MAIL_EMU_HOST: mock-mail, GRAPH_PUBLIC_URL: "http://localhost:8600"}   # up.sh sets the EC2's address
+    volumes: [{name: state, mountPath: /app/state}]
+    probe: {tcp: 8600}
+  mock-awx:
+    enabled: true
+    lab: true
+    image: awx
+    appEnv: true
+    ports: [{name: http, port: 8900}]
+    command: ["uvicorn", "mi.mocks.awx_app:app", "--host", "0.0.0.0", "--port", "8900"]
+    env: {AWX_EMU_PUBLIC_URL: "http://mock-awx:8900", AWX_EMU_STATE: /app/state/awx-emulator.json}
+    volumes: [{name: state, mountPath: /app/state}]
+    probe: {tcp: 8900}
+  mock-rag: {enabled: true, lab: true, image: core, ports: [{name: http, port: 8960}], command: ["uvicorn", "mi.mocks.rag_app:app", "--host", "0.0.0.0", "--port", "8960"], probe: {tcp: 8960}}
+  mock-tools: {enabled: true, lab: true, image: core, ports: [{name: http, port: 8970}], command: ["uvicorn", "mi.mocks.tools_app:app", "--host", "0.0.0.0", "--port", "8970"], probe: {tcp: 8970}}
+  lab-sap: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8300}], command: ["uvicorn", "mi.lab.sap_app:app", "--host", "0.0.0.0", "--port", "8300"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8300}}
+  lab-sfdc: {enabled: true, lab: true, image: core, appEnv: true, ports: [{name: http, port: 8400}], command: ["uvicorn", "mi.lab.sfdc_app:app", "--host", "0.0.0.0", "--port", "8400"], volumes: [{name: state, mountPath: /app/state}], probe: {tcp: 8400}}
+  lab-monitor: {enabled: true, lab: true, image: core, appEnv: true, command: ["python", "-m", "mi.lab.monitor"], volumes: [{name: state, mountPath: /app/state}]}
+  lab-linux-1:
+    enabled: true
+    lab: true
+    image: labLinux
+    hostname: lab-linux-1
+    ports: [{name: ssh, port: 22}, {name: http, port: 8080}]
+    volumes: [{name: labkeys, mountPath: /lab-keys, readOnly: true}]
+    probe: {tcp: 22}
+  lab-linux-2:
+    enabled: true
+    lab: true
+    image: labLinux
+    hostname: lab-linux-2
+    ports: [{name: ssh, port: 22}, {name: http, port: 8080}]
+    volumes: [{name: labkeys, mountPath: /lab-keys, readOnly: true}]
+    probe: {tcp: 22}

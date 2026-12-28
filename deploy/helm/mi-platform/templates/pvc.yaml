@@ -1,0 +1,26 @@
+{{- range $name, $v := .Values.volumes }}
+{{- $need := true }}
+{{- if and $v.lab (not $.Values.lab.enabled) }}{{- $need = false }}{{- end }}
+{{- if $v.for }}
+{{- $owner := index $.Values.components $v.for }}
+{{- if not (and $owner $owner.enabled) }}{{- $need = false }}{{- end }}
+{{- end }}
+{{- if $need }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mi-{{ $name }}
+  labels: {{- include "mi.labels" (dict "root" $ "name" $name) | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep          # `helm uninstall` keeps the data; delete the PVC to start over
+spec:
+  accessModes: [{{ $v.accessMode | default "ReadWriteOnce" }}]
+  {{- with ($v.storageClass | default $.Values.global.storageClass) }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $v.size }}
+{{- end }}
+{{- end }}

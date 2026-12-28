@@ -1,0 +1,9 @@
+MI platform {{ .Chart.AppVersion }} installed in namespace {{ .Release.Namespace }} ({{ ternary "lab: emulators and demo data on" "production: lab off" .Values.lab.enabled }}).
+
+  Cockpit:   https://{{ .Values.ingress.host | default "<this host>" }}/
+  Status:    kubectl -n {{ .Release.Namespace }} get pods
+  Logs:      kubectl -n {{ .Release.Namespace }} logs deploy/api -f
+  Ready?     curl -sk https://{{ .Values.ingress.host | default "localhost" }}/readyz
+{{- if .Values.nodePorts.enabled }}
+  Temporal UI http://<this host>:8233 · Sign-in emulator :8600 · Mailbox :8025
+{{- end }}

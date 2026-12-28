@@ -1,0 +1,7 @@
+apiVersion: v2
+name: mi-platform
+description: AI-led Major Incident Management platform (MI Cockpit, Temporal workers, A2A LOB agents, lab emulators)
+type: application
+version: 0.1.0
+appVersion: "main"
+keywords: [major-incident, aiops, temporal, a2a, ag-ui]
