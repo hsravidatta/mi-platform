@@ -197,7 +197,9 @@ def conn() -> Iterator[psycopg.Connection]:
 def init_schema() -> None:
     """Idempotent. Serialised with a Postgres advisory lock, so several API workers, workers and replicas starting
     together never race on CREATE TABLE / ALTER TABLE."""
-    with psycopg.connect(settings.pg_dsn, autocommit=True) as lockc:
+    from mi import startup                  # waits for Postgres when the service starts first (Kubernetes)
+    lock_conn = startup.wait_sync("Postgres", lambda: psycopg.connect(settings.pg_dsn, autocommit=True))
+    with lock_conn as lockc:
         lockc.execute("SELECT pg_advisory_lock(727001)")
         try:
             with conn() as c:
