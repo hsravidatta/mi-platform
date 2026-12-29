@@ -11,7 +11,7 @@ metadata:
 spec:
   replicas: {{ $c.replicas | default 1 }}
   {{- if $c.recreate }}
-  strategy: {type: Recreate}
+  strategy: {type: Recreate, rollingUpdate: null}   # null clears the old rolling settings when a running Deployment switches
   {{- end }}
   selector:
     matchLabels: {{- include "mi.selector" (dict "root" $ "name" $name) | nindent 6 }}
