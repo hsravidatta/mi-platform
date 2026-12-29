@@ -2328,7 +2328,7 @@ async function remClick(e) {
           {k: "env", label: "Lab or Real", type: "select", value: h.env, options: [["lab", "Lab — demo and test"], ["real", "Real — production"]]},
           {k: "ci", label: "CMDB CI", value: h.ci || "", help: "the CI name in ServiceNow; the host runs a step only if it (or this CI) is in the MI's impact"},
           {k: "address", label: "Address", value: h.address || "", help: "IP or DNS name, optionally :port (e.g. 10.1.2.3:2222). Your own AWX connects using its inventory; the built-in emulator uses this when you press <i>Add to AWX inventory</i>"},
-          {k: "health_url", label: "Health URL", value: h.health_url || "", help: "optional; read by verification checks"},
+          {k: "health_url", label: "Health URL", value: h.health_url || "", help: "optional; read by verification checks. On Lab hosts a self-signed HTTPS certificate is accepted; Real hosts must present a valid one"},
           {k: "notes", label: "Notes", value: h.notes || ""}],
           async v => { await remPut("hosts", v); toast(`Host ${esc(v.name)} saved.`, "ok"); });
         break; }
