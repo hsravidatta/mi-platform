@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mi-env-defaults
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-env-defaults") | nindent 4 }}
+data:
+{{- range $k, $v := .Values.envDefaults }}
+  {{ $k }}: {{ $v | toString | quote }}
+{{- end }}

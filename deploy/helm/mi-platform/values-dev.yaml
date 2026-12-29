@@ -1,0 +1,10 @@
+# Dev / lab on one host (k3d): everything in the cluster, emulators and lab hosts on, data on the host's disk.
+# scripts/k8s/up.sh adds .generated/sizing.yaml (sized from this machine) and the host's address.
+lab:
+  enabled: true
+nodePorts:
+  enabled: true                  # k3d maps 8233 (Temporal UI), 8600 (sign-in emulator), 8025 (mailbox) to the host
+global:
+  imageRegistry: ""
+  imageTag: local
+  imagePullPolicy: IfNotPresent  # images are built here and imported into k3d

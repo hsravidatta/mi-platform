@@ -154,6 +154,13 @@ make preflight        # checks Docker, ports 80/443/8000/8100/8200/8233/8300/840
 make up               # builds images, starts 18 services incl. nginx; the bootstrap container seeds data and starts pollers
 make status
 ```
+
+**Or on Kubernetes** (one Helm chart for dev and production; on an EC2 instance or any Linux host):
+```bash
+sudo bash scripts/k8s/install-prereqs.sh   # once: Docker, kubectl, Helm, k3d
+make k8s-up                                # detects dev/prod, sizes for this machine, creates k3d, installs
+```
+Step by step for a first install on EC2: [`docs/21`](docs/21_Kubernetes_and_EC2_Install.md).
 - MI Cockpit: **https://<this-host>** through nginx (self-signed certificate; see [HTTPS](#https-nginx-reverse-proxy)).
   On the host itself, http://localhost:8000 also works.
 - Temporal UI: http://localhost:8233

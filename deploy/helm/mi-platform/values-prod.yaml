@@ -1,0 +1,42 @@
+# Production baseline (EKS or any multi-node cluster). Copy to values-prod.local.yaml (git-ignored) and fill in.
+# Postgres, Redis, Temporal and NATS are external (RDS, ElastiCache, Temporal Cloud or its own chart, NATS chart):
+# put their addresses in .env (the mi-env secret) and override fixedEnv below.
+lab:
+  enabled: false                 # no emulators, no lab hosts, no demo data
+nodePorts:
+  enabled: false
+global:
+  imageRegistry: "<account>.dkr.ecr.<region>.amazonaws.com/"   # push the images here (make k8s-push)
+  imageTag: main
+  imagePullPolicy: IfNotPresent
+  storageClass: gp3
+
+fixedEnv:
+  PG_DSN: ""                     # leave "" to take PG_DSN from .env / the secret (RDS, through RDS Proxy)
+  REDIS_URL: ""                  # ElastiCache
+  NATS_URL: nats://nats.nats.svc:4222
+  TEMPORAL_HOST: temporal-frontend.temporal.svc:7233
+
+envDefaults:
+  LAB_LINUX_REAL: "0"
+
+volumes:
+  # several nodes: the shared state volume must be ReadWriteMany (EFS); or keep api/worker on one node
+  state: {size: 5Gi, accessMode: ReadWriteMany, storageClass: efs-sc}
+
+ingress:
+  host: mi.example.com           # your DNS name; TLS secret from cert-manager or the AWS load balancer (ACM)
+
+components:
+  postgres: {enabled: false}
+  redis: {enabled: false}
+  nats: {enabled: false}
+  temporal: {enabled: false}
+  api:
+    replicas: 3
+    resources: {requests: {cpu: "1", memory: 1Gi}, limits: {memory: 2Gi}}
+  worker:
+    replicas: 3
+    resources: {requests: {cpu: "1", memory: 1Gi}, limits: {memory: 2Gi}}
+  intake:
+    replicas: 1
