@@ -23,3 +23,11 @@ def test_health_check_skips_certificate_verification_on_lab_hosts_only():
     uri = next(t for t in play["tasks"] if t["name"] == "Health endpoint answers 200")["ansible.builtin.uri"]
     expr = uri["validate_certs"]
     assert "mi_health_validate_certs" in expr and "'lab'" in expr
+
+
+def test_the_awx_emulator_passes_lab_or_real_to_the_playbook():
+    src = open("mi/mocks/awx_app.py").read()
+    i = src.index('hv = {k: v[k] for k in v if k.startswith("ansible_")')
+    kept = src[i:i + 300]
+    for var in ("mi_env", "mi_health_url", "mi_health_validate_certs"):
+        assert f'"{var}"' in kept

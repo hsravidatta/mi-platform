@@ -733,7 +733,10 @@ def _real(jid: int, hosts: list[dict], playbook: str, xv: dict, check: bool) -> 
         inv = {"all": {"hosts": {}}}
         for h in hosts:
             v = json.loads(h["variables"])
-            hv = {k: v[k] for k in v if k.startswith("ansible_") or k in ("mi_lab_svc", "mi_health_url")}
+            # what the playbooks read about a host: connection, lab service manager, health URL and its certificate
+            # rule, and Lab/Real (mi_env: lab hosts accept a self-signed health URL certificate)
+            hv = {k: v[k] for k in v if k.startswith("ansible_") or k in (
+                "mi_lab_svc", "mi_health_url", "mi_health_validate_certs", "mi_env", "mi_ci")}
             hv["ansible_user"] = ci.get("username", "")
             if v.get("ansible_connection") in ("winrm", "psrp"):
                 hv["ansible_password"] = ci.get("password", "")
