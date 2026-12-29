@@ -161,9 +161,10 @@ async def main() -> None:
     telemetry.setup("intake")
     datastore.listen_for_restart(settings.redis_url, "intake")
     telemetry.register_gauges(telemetry.platform_snapshot)     # one process reports platform gauges
-    client = await Client.connect(settings.temporal_host, namespace=settings.temporal_namespace,
-                                  interceptors=telemetry.temporal_interceptors())
-    nc = await nats.connect(settings.nats_url)
+    from mi import startup
+    client = await startup.wait_async("Temporal", lambda: Client.connect(
+        settings.temporal_host, namespace=settings.temporal_namespace, interceptors=telemetry.temporal_interceptors()))
+    nc = await startup.wait_async("NATS", lambda: nats.connect(settings.nats_url))
     js = nc.jetstream()
     try:
         await js.add_stream(StreamConfig(name="MI", subjects=["events.>"], max_age=7 * 24 * 3600))
