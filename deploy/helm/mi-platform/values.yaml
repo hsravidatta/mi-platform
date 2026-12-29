@@ -168,6 +168,9 @@ components:
   intake:
     enabled: true
     image: core
+    # One intake at a time: its NATS JetStream consumers (intake-alerts, intake-itsm) accept one subscriber, so in a
+    # rolling update the new pod could never start while the old one held them. Recreate stops the old pod first.
+    recreate: true
     appEnv: true
     command: ["python", "-m", "mi.intake.router"]
     volumes: [{name: state, mountPath: /app/state}]

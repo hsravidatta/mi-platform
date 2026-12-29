@@ -184,8 +184,12 @@ async def main() -> None:
     async def itsm_cb(msg) -> None:
         await handler(msg, on_itsm)
 
-    await js.subscribe("events.alerts", durable="intake-alerts", cb=alerts_cb, manual_ack=True)
-    await js.subscribe("events.itsm", durable="intake-itsm", cb=itsm_cb, manual_ack=True)
+    # A durable push consumer takes one subscriber. If an older intake still holds it (a rolling update, or a pod
+    # that has not stopped yet), wait for it to let go instead of exiting.
+    await startup.wait_async("the intake-alerts consumer", lambda: js.subscribe(
+        "events.alerts", durable="intake-alerts", cb=alerts_cb, manual_ack=True))
+    await startup.wait_async("the intake-itsm consumer", lambda: js.subscribe(
+        "events.itsm", durable="intake-itsm", cb=itsm_cb, manual_ack=True))
     log.info("intake router listening")
     while True:
         await asyncio.sleep(3600)
