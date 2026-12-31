@@ -6,6 +6,7 @@ record(results)          stores history, tracks state changes, raises integratio
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import email.utils
 import os
@@ -532,7 +533,7 @@ def _diag_teams_url(url: str, label: str, deep: bool, send: bool) -> dict:
         return {"status": SKIP, "steps": st.items}
     host = urllib.parse.urlsplit(url).hostname or ""
     st.add("URL", OK if any(h in host for h in ("logic.azure.com", "powerplatform.com", "office.com")) else WARN, host)
-    if not network_steps(st, url):
+    if not network_steps(st, url, allow_path=True):       # a Workflows URL is a full URL (path + signature), not a base URL
         return st.result()
     if send:
         from mi.clients import teams
@@ -559,14 +560,31 @@ def diag_teams_exec(deep: bool = True, send: bool = False) -> dict:
 
 
 def diag_teams_outgoing(deep: bool = True) -> dict:
+    """One outgoing webhook per Teams team, each with its own token: war-room team, exec team, or one team (older)."""
     st = Steps()
-    st.add("Security token", OK if settings.teams_hmac else WARN,
-           "set" if settings.teams_hmac else "not set: @MI messages from Teams are accepted unsigned",
-           hint="" if settings.teams_hmac else "paste the token Teams showed when you created the outgoing webhook")
-    pub = settings.public_base_url
-    st.add("Callback URL", OK if pub.startswith("https://") and "localhost" not in pub else WARN,
-           f"{pub.rstrip('/')}/teams/outgoing",
-           hint="Teams needs a public HTTPS URL with a trusted certificate (tunnel or DMZ proxy)")
+    pub = (settings.public_base_url or "").rstrip("/")
+    public = pub.startswith("https://") and "localhost" not in pub
+    hooks = (("War-room team", "teams_hmac_warroom", "/teams/outgoing/warroom", "full commands"),
+             ("Exec team", "teams_hmac_exec", "/teams/outgoing/exec", "read-only: status, summary"),
+             ("Single team (older setup)", "teams_hmac", "/teams/outgoing", "full commands"))
+    two = bool(settings.teams_hmac_warroom or settings.teams_hmac_exec)
+    for label, attr, path, what in hooks:
+        token = getattr(settings, attr, "")
+        if attr == "teams_hmac" and two and not token:
+            continue                                   # the two-team setup is in use: the single URL is not needed
+        if token:
+            try:
+                ok_b64 = len(base64.b64decode(token.strip(), validate=True)) > 0
+            except Exception:
+                ok_b64 = False
+            st.add(f"{label}: token", OK if ok_b64 else FAIL, "set" if ok_b64 else "not a valid token (Teams shows a base64 text)",
+                   hint="" if ok_b64 else "copy the security token again from the dialog Teams showed when the webhook was created")
+        else:
+            st.add(f"{label}: token", WARN if attr != "teams_hmac" else SKIP,
+                   "not set: @MI messages from this team are refused" if attr != "teams_hmac" else "not set",
+                   hint="in that team: Manage team → Apps → Create an outgoing webhook, then paste its security token here")
+        st.add(f"{label}: callback URL", OK if public else WARN, f"{pub}{path} ({what})",
+               hint="" if public else "Teams needs a public HTTPS address with a trusted certificate (Admin → public base URL)")
     n = len(settings.teams_approvers or {})
     linked = (db.q1("SELECT count(*) AS n FROM mi_aad_link") or {"n": 0})["n"]
     st.add("Teams people → Cockpit users", OK,
@@ -602,9 +620,14 @@ def diag_m365(deep: bool = True) -> dict:
                    hint=("never the admin-only ones (" + ", ".join(need_admin) + "): sign-in is not blocked while consent "
                          "is missing; if Entra still refuses, sign-in retries without Teams") if need_admin else "")
         if need_admin:
-            st.add("Needs admin consent", WARN, ", ".join(need_admin),
-                   hint="Entra admin center → App registrations → this app → API permissions → Grant admin consent. "
-                        "Until then Connect falls back to posting only; reconnect after consent")
+            granted, who = m365.admin_consent_seen(need_admin, try_refresh=deep)
+            if granted:
+                st.add("Admin consent", OK, f"granted: {', '.join(need_admin)} (in {who}'s connection)")
+            else:
+                st.add("Admin consent", WARN, f"not seen yet in any connection: {', '.join(need_admin)}",
+                       hint="If an admin has not granted it: Entra admin center → App registrations → this app → API "
+                            "permissions → Grant admin consent. If it is granted: the people who connected before it "
+                            "connect Microsoft 365 again once (profile menu); until then they can post but not read")
         if not network_steps(st, "https://graph.microsoft.com"):
             return st.result()
     else:
