@@ -454,8 +454,17 @@ def _catalog_pick(a: dict, step: dict) -> dict | None:
         return None
 
 
-def _vars(a: dict, step: dict, number: str) -> dict:
+def allowed_vars(a: dict) -> set[str]:
+    """The variables a step may set. A service template (Check/Start/Stop/Restart service) always takes `service`:
+    its playbook fails without it, so a mapping saved without it in its allowed variables still works."""
     allowed = set(a.get("allowed_vars") or [])
+    if "service" in str(a.get("template", "")).lower():
+        allowed.add("service")
+    return allowed
+
+
+def _vars(a: dict, step: dict, number: str) -> dict:
+    allowed = allowed_vars(a)
     params = {k: v for k, v in (step.get("params") or {}).items() if k in allowed}
     return {**(a.get("extra_vars") or {}), **params, "mi_incident": number, "mi_step": step.get("id", ""),
             "mi_action": step.get("action", "")}
@@ -781,13 +790,13 @@ def test_host(name: str, action_key: str, variables: dict, job_type: str, by: st
         if not a:
             raise ValueError(f"action {action_key} is not mapped")
         tname = a["template"]
-        if "service" in (a.get("allowed_vars") or []) and not svc and not _builtin_lab(h):
+        if "service" in allowed_vars(a) and not svc and not _builtin_lab(h):
             raise ValueError(f"enter the service to test, e.g. nginx (the mapping's default "
                              f"'{(a.get('extra_vars') or {}).get('service', '')}' is the lab demo's service)")
     t = cli.template(tname)
     if not t:
         raise ValueError(f"job template '{tname}' not found in AWX")
-    allowed = set(a.get("allowed_vars") or [])
+    allowed = allowed_vars(a) if action_key not in ("ping", "host.service.status") else set(a.get("allowed_vars") or [])
     xv = {**(a.get("extra_vars") or {}), **{k: v for k, v in (variables or {}).items() if k in allowed and v not in ("", None)},
           "mi_incident": "TEST", "mi_step": f"test by {by}"}
     step = {"id": "TEST", "action": action_key}
@@ -1046,12 +1055,13 @@ def lab_health(ci: str = "lab-orders-api") -> dict:
         names |= {r.get("child") for r in ServiceNow().query("cmdb_rel_ci", f"parent={ci}", limit=50) if r.get("child")}
     except Exception:
         pass
-    rows = db.q("SELECT name, health_url FROM mi_rem_host WHERE (ci = ANY(%s) OR name = ANY(%s)) AND health_url<>'' "
+    rows = db.q("SELECT name, health_url, env FROM mi_rem_host WHERE (ci = ANY(%s) OR name = ANY(%s)) AND health_url<>'' "
                 "ORDER BY name", (list(names), list(names)))
     out = {}
     for r in rows:
         try:
-            out[r["name"]] = httpx.get(r["health_url"], timeout=3).status_code == 200
+            # lab hosts may use self-signed certificates; real hosts are verified
+            out[r["name"]] = httpx.get(r["health_url"], timeout=3, verify=r.get("env") != "lab").status_code == 200
         except Exception:
             out[r["name"]] = False
     return {"ci": ci, "hosts": out, "total": len(out), "healthy_hosts": sum(out.values()),

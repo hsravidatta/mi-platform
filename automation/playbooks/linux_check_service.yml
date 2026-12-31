@@ -40,6 +40,9 @@
       ansible.builtin.uri:
         url: "{{ health_url or (mi_health_url | default('')) or ('http://' + (ansible_host | default(inventory_hostname)) + ':8080/health') }}"
         status_code: 200
+        # Lab hosts often serve a self-signed certificate: not verified there. Real hosts verify it unless the host
+        # variable mi_health_validate_certs is false (Admin → Hosts → Health URL, or AWX host variables).
+        validate_certs: "{{ mi_health_validate_certs | default((mi_env | default('real')) != 'lab') | bool }}"
       register: health
       retries: 5
       delay: 2
