@@ -106,11 +106,16 @@ fi
 say "Namespace, settings and TLS"
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 python3 scripts/k8s/env2secret.py .env mi-env | kubectl -n "$NS" apply -f - >/dev/null
-if [ "$PROFILE" = dev ]; then
+# A certificate installed with `make k8s-cert` (label mi/cert-source=custom) is never replaced. Otherwise, in dev, the
+# self-signed one is (re)written so the Cockpit has HTTPS from the first start.
+CERT_SOURCE=$(kubectl -n "$NS" get secret mi-tls -o jsonpath='{.metadata.labels.mi/cert-source}' 2>/dev/null || true)
+if [ "$CERT_SOURCE" = custom ]; then
+  echo "TLS: keeping your certificate (installed with make k8s-cert)"
+elif [ "$PROFILE" = dev ]; then
   bash scripts/gen_cert.sh >/dev/null 2>&1 || true
   if [ -f docker/nginx/certs/mi.crt ]; then
     kubectl -n "$NS" create secret tls mi-tls --cert=docker/nginx/certs/mi.crt --key=docker/nginx/certs/mi.key \
-      --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+      --dry-run=client -o yaml | kubectl label --local -f - mi/cert-source=self-signed -o yaml | kubectl apply -f - >/dev/null
   fi
 fi
 echo "secret mi-env (from .env) and TLS ready in namespace $NS"

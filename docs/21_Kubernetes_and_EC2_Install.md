@@ -119,7 +119,7 @@ MI platform is up (dev).  Cockpit: https://ec2-…compute.amazonaws.com/
 
 ### 8. Open the Cockpit
 
-Open the address in your browser. The certificate is self-signed: choose *Advanced → Proceed*. Sign in as before
+Open the address in your browser. The certificate is self-signed: choose *Advanced → Proceed* (or install your own: see *Your own TLS certificate* below). Sign in as before
 (the users in `.env` / Admin → Users). The lab works as in compose: Start a scenario, or raise a test incident.
 
 ### 9. Optional: bring your docker compose data across
@@ -134,6 +134,29 @@ make k8s-import-compose       # copies the compose Postgres database and the sta
 make k8s-autostart            # systemd unit mi-platform: after Docker, starts the cluster and waits until ready
 make k8s-autostart OFF=1      # to remove it
 ```
+
+## Your own TLS certificate
+
+The ingress serves the certificate in the secret `mi-tls`. `make k8s-up` puts a self-signed one there in dev; install
+yours on the server (the private key never goes through the Cockpit):
+
+```bash
+make k8s-cert CERT=mi.crt KEY=mi.key CHAIN=ca-chain.crt HOST=mi.example.com
+```
+
+- It checks first: the key matches the certificate, it has not expired, it covers `HOST`, the chain is complete. Files
+  must be PEM; a key with a passphrase is refused (`openssl pkey -in key.pem -out mi.key` removes it).
+- `CHAIN` is the intermediate (and root) certificate(s) from your CA; leave it out if `CERT` already contains them.
+- With `HOST` it also sets the ingress host name and the public base URL. Point DNS at the machine, and use
+  `https://HOST/...` for the Entra redirect URIs and the Teams callback URLs.
+- The ingress serves it within seconds: no restart. `make k8s-up` never replaces it. Renewal: run it again.
+- **Microsoft Teams trusts public CAs only.** A certificate from your company CA is fine for browsers that trust it,
+  but Teams cannot call `/teams/outgoing/...` with it: use a public certificate for the address Teams calls.
+- Admin → General → *TLS certificate* (and Integration health) shows the issuer, names and expiry: amber under 30
+  days, red under 7.
+
+On EKS, better than a file you renew by hand: a certificate in **AWS Certificate Manager** on the load balancer, or
+**cert-manager** issuing and renewing `mi-tls` from your CA (ACME) or Let's Encrypt.
 
 ## Day to day
 
