@@ -3674,7 +3674,7 @@ function clusterHtml(c) {
       <span class="pill">${c.nodes.length} node${c.nodes.length === 1 ? "" : "s"}${c.zones?.length ? ` · ${c.zones.length} zone${c.zones.length === 1 ? "" : "s"}` : ""}</span>
       <span class="pill">namespace ${esc(c.namespace)}</span>
       ${c.lab ? `<span class="pill">demo lab on</span>` : ""}
-      <a class="pill" href="#cl-ready" style="text-decoration:none">${prod ? "Production readiness" : "Before production"}: ${done}/${R.length}</a></div>
+      <button type="button" class="pill" id="cl-goready" style="cursor:pointer;font:inherit">${prod ? "Production readiness" : "Before production"}: ${done}/${R.length}</button></div>
     <p class="small muted">${prod ? "Production install: services should be spread over nodes and zones, with managed data stores." : "Dev install: one host, everything in the cluster (data stores, emulators, lab hosts). Production differences are listed under <b>Before production</b>; they do not count against this page's status."} Read with the API's own read-only access. ${c.restart_allowed ? "<b>Restart</b> does a rolling restart (new pods start, old ones stop once the new ones are ready; a service that allows one pod at a time stops first). Admins only, recorded in the audit log." : "Restart is switched off in this install (Helm value <span class=mono>cluster.restart</span>)."}</p>
     ${(c.notes || []).map(n => `<div class="small dim">ℹ ${esc(n)}</div>`).join("")}</div>
   <div class="card" style="margin-top:14px"><h2>Nodes (${c.nodes.length})</h2>
@@ -3715,6 +3715,8 @@ function clusterHtml(c) {
 }
 function clusterWire(v) {
   v.querySelector("#cl-refresh")?.addEventListener("click", () => render(true));
+  // scroll within the page: a "#…" link would change the route and the router would fall back to the Dashboard
+  v.querySelector("#cl-goready")?.addEventListener("click", () => v.querySelector("#cl-ready")?.scrollIntoView({behavior: "smooth", block: "start"}));
   v.querySelectorAll("[data-cl-restart]").forEach(b => b.onclick = async () => {
     const n = b.dataset.clRestart, data = b.dataset.clTier === "data", one = b.dataset.clStrategy === "Recreate";
     const why = data ? "This is a data store running in the cluster: while it restarts the platform cannot read or write it (MIs pause and resume; nothing is lost)."
