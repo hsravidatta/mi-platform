@@ -3657,9 +3657,25 @@ function clusterHtml(c) {
   if (!c.kubernetes) return `<div class="card"><h2>Cluster</h2><div class="empty">${esc(c.message || "Not running on Kubernetes.")}</div></div>`;
   const s = c.summary || {}, tierPill = t => t ? `<span class="pill">${esc(t)}</span>` : "";
   const bar = (used, cap) => used == null || !cap ? "" : `<div style="height:4px;background:var(--line);border-radius:2px;margin-top:3px"><div style="height:4px;width:${Math.min(100, Math.round(used / cap * 100))}%;background:${used / cap > .85 ? "var(--crit)" : used / cap > .7 ? "var(--warn)" : "var(--ok)"};border-radius:2px"></div></div>`;
-  return `<div class="card"><div class="row"><h2 style="margin:0">Cluster</h2>${stPill(s.status || "ok", s.message)}<span class="spacer"></span>
-      <span class="muted small">Kubernetes ${esc(c.version || "?")} · namespace <span class="mono">${esc(c.namespace)}</span></span><button id="cl-refresh">Refresh</button></div>
-    <p class="small muted">What Kubernetes runs for the platform, read with the API's own read-only access. ${c.restart_allowed ? "<b>Restart</b> does a rolling restart (new pods start, old ones stop once the new ones are ready; a service that allows one pod at a time stops first). Admins only, recorded in the audit log." : "Restart is switched off in this install (Helm value <span class=mono>cluster.restart</span>)."}</p>
+  const prod = c.profile === "prod", R = c.readiness || [], done = R.filter(x => x.ok).length;
+  const svcRow = d => `<tr><td><b>${esc(d.name)}</b> ${tierPill(d.tier)}${d.tier === "data" ? `<div class="small dim">in the cluster${prod ? "" : " (production: managed service)"}</div>` : ""}${d.restarted_at ? `<div class="small dim">last restart asked ${esc(d.restarted_at.replace("T", " ").replace("Z", " UTC"))}</div>` : ""}</td>
+      <td>${stPill(d.ready >= d.desired ? "ok" : d.ready === 0 && d.desired > 0 ? (d.tier === "lab" ? "warn" : "fail") : "warn", `${d.ready}/${d.desired}`)}</td>
+      <td class="small">${d.autoscale ? `${d.autoscale.min}–${d.autoscale.max} (now ${d.autoscale.current ?? "?"})` : `<span class="dim">fixed</span>`}${d.pdb ? `<div class="dim">disruption budget</div>` : ""}</td>
+      <td class="small">${d.cpu_req_m ? mcpu(d.cpu_req_m) : "—"} · ${d.mem_req_mi ? mib(d.mem_req_mi) : "—"}</td>
+      <td class="small">${d.restarts || 0}</td><td class="small mono">${esc(d.image)}</td><td class="small dim">${esc(d.age)}</td>
+      <td>${c.restart_allowed && d.mine ? `<button class="ghost small" data-cl-restart="${esc(d.name)}" data-cl-tier="${esc(d.tier)}" data-cl-strategy="${esc(d.strategy)}" data-cl-n="${d.desired}">Restart</button>` : ""}</td></tr>`;
+  const svcHead = `<tr><th>Service</th><th>Ready</th><th>Scaling</th><th>Requests (per pod)</th><th>Restarts</th><th>Image</th><th>Age</th><th></th></tr>`;
+  const core = c.deployments.filter(d => d.tier !== "lab"), lab = c.deployments.filter(d => d.tier === "lab");
+  const labDown = lab.filter(d => d.ready < d.desired).length;
+  return `<div class="card"><div class="row"><h2 style="margin:0">Cluster</h2>${stPill(s.status || "ok", s.message)}<span class="spacer"></span><button id="cl-refresh">Refresh</button></div>
+    <div class="chips" style="margin:8px 0 4px">
+      <span class="pill" style="${prod ? "border-color:var(--ok);color:var(--ok)" : ""}">${prod ? "Production" : "Dev"} profile</span>
+      <span class="pill">${esc(c.flavour || "Kubernetes")} ${esc(c.version || "")}</span>
+      <span class="pill">${c.nodes.length} node${c.nodes.length === 1 ? "" : "s"}${c.zones?.length ? ` · ${c.zones.length} zone${c.zones.length === 1 ? "" : "s"}` : ""}</span>
+      <span class="pill">namespace ${esc(c.namespace)}</span>
+      ${c.lab ? `<span class="pill">demo lab on</span>` : ""}
+      <a class="pill" href="#cl-ready" style="text-decoration:none">${prod ? "Production readiness" : "Before production"}: ${done}/${R.length}</a></div>
+    <p class="small muted">${prod ? "Production install: services should be spread over nodes and zones, with managed data stores." : "Dev install: one host, everything in the cluster (data stores, emulators, lab hosts). Production differences are listed under <b>Before production</b>; they do not count against this page's status."} Read with the API's own read-only access. ${c.restart_allowed ? "<b>Restart</b> does a rolling restart (new pods start, old ones stop once the new ones are ready; a service that allows one pod at a time stops first). Admins only, recorded in the audit log." : "Restart is switched off in this install (Helm value <span class=mono>cluster.restart</span>)."}</p>
     ${(c.notes || []).map(n => `<div class="small dim">ℹ ${esc(n)}</div>`).join("")}</div>
   <div class="card" style="margin-top:14px"><h2>Nodes (${c.nodes.length})</h2>
     <table><tr><th>Node</th><th>Status</th><th>Type / zone</th><th>CPU</th><th>Memory</th><th>Kubelet</th><th>Age</th></tr>
@@ -3668,14 +3684,15 @@ function clusterHtml(c) {
       <td class="small">${n.cpu_used_m != null ? `${mcpu(n.cpu_used_m)} of ` : ""}${mcpu(n.cpu_m)}${bar(n.cpu_used_m, n.cpu_m)}</td>
       <td class="small">${n.mem_used_mi != null ? `${mib(n.mem_used_mi)} of ` : ""}${mib(n.mem_mi)}${bar(n.mem_used_mi, n.mem_mi)}</td>
       <td class="small dim">${esc(n.kubelet)}</td><td class="small dim">${esc(n.age)}</td></tr>`).join("")}</table></div>
-  <div class="card" style="margin-top:14px"><h2>Services (${c.deployments.length})</h2>
-    <table><tr><th>Service</th><th>Ready</th><th>Autoscaling</th><th>Requests (per pod)</th><th>Restarts</th><th>Image</th><th>Age</th><th></th></tr>
-    ${c.deployments.map(d => `<tr><td><b>${esc(d.name)}</b> ${tierPill(d.tier)}${d.restarted_at ? `<div class="small dim">last restart asked ${esc(d.restarted_at.replace("T", " ").replace("Z", " UTC"))}</div>` : ""}</td>
-      <td>${stPill(d.ready >= d.desired ? "ok" : d.ready === 0 && d.desired > 0 ? (d.tier === "lab" ? "warn" : "fail") : "warn", `${d.ready}/${d.desired}`)}</td>
-      <td class="small">${d.autoscale ? `${d.autoscale.min}–${d.autoscale.max} (now ${d.autoscale.current ?? "?"})` : `<span class="dim">fixed</span>`}</td>
-      <td class="small">${d.cpu_req_m ? mcpu(d.cpu_req_m) : "—"} · ${d.mem_req_mi ? mib(d.mem_req_mi) : "—"}</td>
-      <td class="small">${d.restarts || 0}</td><td class="small mono">${esc(d.image)}</td><td class="small dim">${esc(d.age)}</td>
-      <td>${c.restart_allowed && d.mine ? `<button class="ghost small" data-cl-restart="${esc(d.name)}" data-cl-tier="${esc(d.tier)}" data-cl-strategy="${esc(d.strategy)}">Restart</button>` : ""}</td></tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:14px"><h2>Services (${core.length})</h2>
+    <table>${svcHead}${core.map(svcRow).join("")}</table>
+    ${lab.length ? `<details style="margin-top:10px"${labDown ? " open" : ""}><summary class="small"><b>Demo lab and emulators (${lab.length})</b>${labDown ? ` · <span style="color:var(--warn)">${labDown} not ready</span>` : " · all ready"} <span class="dim">(not in production)</span></summary>
+      <table style="margin-top:6px">${svcHead}${lab.map(svcRow).join("")}</table></details>` : ""}</div>
+  <div class="card" style="margin-top:14px"><h2>Dependencies</h2>
+    <p class="small muted">${prod ? "In production these are managed services outside the cluster." : "In dev they run in the cluster; in production they are managed services (RDS, ElastiCache, NATS, Temporal)."}</p>
+    <table><tr><th>Dependency</th><th>Where</th><th>Endpoint</th><th>From here</th></tr>
+    ${(c.dependencies || []).map(d => `<tr><td><b>${esc(d.name)}</b></td><td class="small">${esc(d.where)}${d.service ? ` · service <span class="mono">${esc(d.service)}</span>` : ""}</td>
+      <td class="small mono">${esc(d.endpoint)}</td><td>${stPill(d.ok ? "ok" : "fail", d.ok ? `${d.ms} ms` : "no answer")}${d.ok ? "" : `<div class="small" style="color:var(--crit)">${esc(d.detail)}</div>`}</td></tr>`).join("")}</table></div>
   <div class="card" style="margin-top:14px"><h2>Pods (${c.pods.length})</h2>
     <table><tr><th>Pod</th><th>Ready</th><th>Status</th><th>Restarts</th><th>CPU</th><th>Memory</th><th>Node</th><th>Age</th><th></th></tr>
     ${c.pods.map(p => `<tr><td class="mono small">${esc(p.name)}</td><td>${stPill(p.ok ? "ok" : ["Succeeded", "Completed"].includes(p.status) ? "skip" : "fail", p.ready)}</td>
@@ -3689,6 +3706,10 @@ function clusterHtml(c) {
     ${c.volumes.map(x => `<tr><td class="mono small">${esc(x.name)}</td><td class="small">${esc(x.size)}</td><td class="small">${esc(x.modes.join(", "))}</td>
       <td class="small">${esc(x.class || "default")}${x.provisioner ? `<div class="dim">${esc(x.provisioner)}</div>` : ""}</td><td class="small mono">${esc(x.nodes.join(", ") || "—")}</td>
       <td>${x.warn ? `${stPill("warn", "Warning")}<div class="small" style="color:var(--warn)">${esc(x.warn)}</div>` : stPill(x.phase === "Bound" ? "ok" : "warn", x.phase)}</td></tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:14px" id="cl-ready"><h2>${prod ? "Production readiness" : "Before production"} (${done}/${R.length})</h2>
+    <p class="small muted">${prod ? "How this install measures up to a production setup. Gaps are shown here and in Integration health; they do not mark running services as down." : "What changes when this goes to production (EKS with values-prod). In dev these gaps are expected."}</p>
+    <table><tr><th></th><th>Item</th><th>Now</th><th>${prod ? "To fix" : "In production"}</th></tr>
+    ${R.map(x => `<tr><td>${stPill(x.ok ? "ok" : prod ? "warn" : "skip", " ").replace(/<\/i>\s*<\/span>/, "</i></span>")}</td><td class="small"><b>${esc(x.item)}</b></td><td class="small">${esc(x.detail)}</td><td class="small muted">${esc(x.how)}</td></tr>`).join("")}</table></div>
   <div class="card" style="margin-top:14px"><h2>Warning events (last hour)</h2>
     ${c.events.length ? `<table><tr><th>When</th><th>Object</th><th>Reason</th><th>Message</th></tr>${c.events.map(e => `<tr><td class="small dim">${esc(e.ago)} ago${e.count > 1 ? ` · ×${e.count}` : ""}</td><td class="small mono">${esc(e.object)}</td><td class="small"><b>${esc(e.reason)}</b></td><td class="small">${esc(e.message)}</td></tr>`).join("")}</table>` : `<div class="empty">No warnings in the last hour.</div>`}</div>`;
 }
@@ -3696,9 +3717,9 @@ function clusterWire(v) {
   v.querySelector("#cl-refresh")?.addEventListener("click", () => render(true));
   v.querySelectorAll("[data-cl-restart]").forEach(b => b.onclick = async () => {
     const n = b.dataset.clRestart, data = b.dataset.clTier === "data", one = b.dataset.clStrategy === "Recreate";
-    const why = data ? "This is a data store: while it restarts the platform cannot read or write it (MIs pause and resume; nothing is lost)."
+    const why = data ? "This is a data store running in the cluster: while it restarts the platform cannot read or write it (MIs pause and resume; nothing is lost)."
       : one ? "This service runs one pod at a time: it stops, then starts again (a few seconds without it; queued work waits)."
-      : "New pods start first; the old ones stop once the new ones are ready, so the service stays up.";
+      : `New pods start first; the old ${b.dataset.clN === "1" ? "one stops once the new one is" : "ones stop once the new ones are"} ready, so the service stays up.`;
     if (!await confirmDlg(`Restart ${n}?`, why, "Restart", data || one)) return;
     b.disabled = true;
     try { await post(`/api/admin/cluster/restart/${encodeURIComponent(n)}`); toast(`Restarting ${esc(n)}… refresh in a few seconds to follow it.`, "ok", 8000); setTimeout(() => ROUTE.tab === "cluster" && render(true), 6000); }

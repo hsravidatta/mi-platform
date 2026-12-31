@@ -872,7 +872,13 @@ def diag_cluster(deep: bool = True) -> dict:
         return {"status": SKIP, "steps": st.items}
     t = time.time()
     o = cluster.overview()
-    st.add("API server", OK, f"{o.get('version') or '?'} · namespace {o['namespace']}", _ms(t))
+    st.add("API server", OK, f"{o.get('flavour')} {o.get('version') or '?'} · namespace {o['namespace']} · "
+           f"{'production' if o.get('profile') == 'prod' else 'dev'} profile", _ms(t))
+    r = o.get("readiness", [])
+    gaps = [x["item"] for x in r if not x["ok"]]
+    st.add("Production readiness", SKIP, f"{len(r) - len(gaps)}/{len(r)} in place"
+           + (f"; open: {', '.join(gaps[:3])}{'…' if len(gaps) > 3 else ''}" if gaps else ""),
+           hint="Admin → Cluster → Production readiness" + (" (expected in dev)" if o.get("profile") != "prod" else ""))
     for n in o["nodes"]:
         st.add(f"Node {n['name']}", OK if n["ready"] and not n["pressure"] else FAIL if not n["ready"] else WARN,
                ("ready" if n["ready"] else "NOT ready") + (f" · {', '.join(n['pressure'])}" if n["pressure"] else "")

@@ -1,6 +1,7 @@
 # Production baseline (EKS or any multi-node cluster). Copy to values-prod.local.yaml (git-ignored) and fill in.
 # Postgres, Redis, Temporal and NATS are external (RDS, ElastiCache, Temporal Cloud or its own chart, NATS chart):
 # put their addresses in .env (the mi-env secret) and override fixedEnv below.
+profile: prod
 lab:
   enabled: false                 # no emulators, no lab hosts, no demo data
 nodePorts:
@@ -33,10 +34,14 @@ components:
   nats: {enabled: false}
   temporal: {enabled: false}
   api:
-    replicas: 3
+    autoscale: {min: 2, max: 6, cpu: 70}     # HorizontalPodAutoscaler (needs metrics-server)
+    pdb: true                                # at most one pod down during node drains / upgrades
+    spread: true                             # across availability zones and nodes
     resources: {requests: {cpu: "1", memory: 1Gi}, limits: {memory: 2Gi}}
   worker:
-    replicas: 3
+    autoscale: {min: 2, max: 10, cpu: 70}
+    pdb: true
+    spread: true
     resources: {requests: {cpu: "1", memory: 1Gi}, limits: {memory: 2Gi}}
   intake:
     replicas: 1

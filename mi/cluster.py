@@ -224,8 +224,130 @@ def overview() -> dict:
                                v["spec"].get("resources", {}).get("requests", {}).get("storage", ""),
                                "modes": modes, "class": sc, "provisioner": prov.get(sc, ""), "phase": v["status"].get("phase", ""),
                                "nodes": nodes_using, "warn": warn})
+    pdbs, _ = _try(f"/apis/policy/v1/namespaces/{ns}/poddisruptionbudgets")
+    pdb_for = {p["metadata"]["name"] for p in (pdbs or {}).get("items", [])}
+    for d in out["deployments"]:
+        d["pdb"] = d["name"] in pdb_for
+    out["profile"] = profile()
+    out["flavour"] = flavour(out.get("version", ""), (nodes or {}).get("items", []))
+    out["zones"] = sorted({n["zone"] for n in out["nodes"] if n["zone"]})
+    out["lab"] = any(d["tier"] == "lab" for d in out["deployments"])
+    out["dependencies"] = dependencies(out["deployments"])
+    out["readiness"] = readiness(out)
     out["summary"] = summarize(out)
     return out
+
+
+def profile() -> str:
+    """dev | prod, from the chart (values `profile`, set by values-dev / values-prod)."""
+    p = os.environ.get("MI_PROFILE", "dev").lower()
+    return "prod" if p in ("prod", "production") else "dev"
+
+
+def flavour(version: str, nodes: list[dict]) -> str:
+    labels = [n["metadata"].get("labels", {}) for n in nodes]
+    names = [n["metadata"]["name"] for n in nodes]
+    if "-eks" in version or any("eks.amazonaws.com/nodegroup" in lab or "eks.amazonaws.com/compute-type" in lab for lab in labels):
+        return "Amazon EKS"
+    if any(nm.startswith("k3d-") for nm in names):
+        return "k3d"
+    if "+k3s" in version:
+        return "k3s"
+    if any("cloud.google.com/gke-nodepool" in lab for lab in labels):
+        return "GKE"
+    if any("kubernetes.azure.com/agentpool" in lab for lab in labels):
+        return "AKS"
+    return "Kubernetes"
+
+
+def _hostport(url: str, default_port: int) -> tuple[str, int]:
+    import urllib.parse
+    u = urllib.parse.urlparse(url if "://" in url else f"x://{url}")
+    return u.hostname or "", u.port or default_port
+
+
+def dependencies(deps: list[dict]) -> list[dict]:
+    """Postgres, Redis, NATS, Temporal: in this cluster (a data-tier service) or outside it (production: RDS,
+    ElastiCache, NATS / Temporal of their own), and whether they answer from here."""
+    import socket
+    import time
+    from mi.config import settings
+    here = {d["name"]: d for d in deps}
+    rows = []
+    for name, url, port, svc in (("PostgreSQL", settings.pg_dsn, 5432, "postgres"), ("Redis", settings.redis_url, 6379, "redis"),
+                                 ("NATS", settings.nats_url, 4222, "nats"), ("Temporal", settings.temporal_host, 7233, "temporal")):
+        host, p = _hostport(url or "", port)
+        short = host.split(".")[0]
+        inside = short in here and (host == short or host.endswith((".svc", ".svc.cluster.local", ".cluster.local"))
+                                    and f".{namespace()}." in f"{host}.")
+        t = time.time()
+        try:
+            socket.create_connection((host, p), timeout=3).close()
+            ok, detail = True, f"{host}:{p} answers"
+        except OSError as exc:
+            ok, detail = False, f"{host}:{p}: {exc}"
+        rows.append({"name": name, "where": "in this cluster" if inside else "outside the cluster",
+                     "service": short if inside else "", "endpoint": f"{host}:{p}", "ok": ok, "detail": detail,
+                     "ms": round((time.time() - t) * 1000)})
+    return rows
+
+
+def readiness(o: dict) -> list[dict]:
+    """What production needs, checked against what runs. In dev these are expected gaps (shown, not counted)."""
+    deps = {d["name"]: d for d in o["deployments"]}
+    multi = len(o["nodes"]) > 1
+    items = []
+
+    def add(item: str, ok: bool, detail: str, how: str) -> None:
+        items.append({"item": item, "ok": ok, "detail": detail, "how": "" if ok else how})
+
+    inside = [d["name"] for d in o["dependencies"] if d["where"] == "in this cluster"]
+    add("Data stores are managed services", not inside,
+        "PostgreSQL, Redis, NATS and Temporal run outside the cluster" if not inside else f"in the cluster: {', '.join(inside)}",
+        "Amazon RDS (through RDS Proxy) and ElastiCache, NATS and Temporal from their own charts or Temporal Cloud: "
+        "values-prod disables the in-cluster ones")
+    for svc in ("api", "worker"):
+        d = deps.get(svc)
+        if not d:
+            continue
+        n = d["autoscale"]["min"] if d["autoscale"] else d["desired"]
+        add(f"{svc}: at least 2 replicas", n >= 2, f"{n} minimum" if d["autoscale"] else f"{d['desired']} replica(s)",
+            f"components.{svc}.replicas ≥ 2 or autoscale.min ≥ 2, so a node loss or upgrade does not stop it")
+        add(f"{svc}: autoscaling", bool(d["autoscale"]),
+            f"{d['autoscale']['min']}–{d['autoscale']['max']} pods on CPU" if d["autoscale"] else "fixed replica count",
+            f"components.{svc}.autoscale: {{min, max, cpu}} (HorizontalPodAutoscaler; needs metrics-server)")
+        add(f"{svc}: disruption budget", d["pdb"], "node drains take one pod at a time" if d["pdb"] else "none",
+            f"components.{svc}.pdb: true")
+    zones = o.get("zones", [])
+    add("Nodes in 2 or more availability zones", len(zones) >= 2, ", ".join(zones) or "no zone labels",
+        "an EKS node group spanning 2–3 subnets in different zones")
+    st = next((v for v in o["volumes"] if v["name"] == "mi-state"), None)
+    if st:
+        add("Shared state volume works across nodes", "ReadWriteMany" in st["modes"] or not multi,
+            f"{', '.join(st['modes'])} · {st['class'] or 'default'}" + ("" if multi else " (one node)"),
+            "volumes.state: accessMode ReadWriteMany, storageClass efs-sc (Amazon EFS CSI driver)")
+    plat = [d for d in o["deployments"] if d["tier"] == "platform"]
+    local = [d["name"] for d in plat if d["image"].endswith((":local", ":latest")) or ":" not in d["image"]]
+    add("Images from a registry, with a version", not local,
+        "every platform image is versioned" if not local else f":local / :latest on {', '.join(local[:4])}",
+        "make k8s-push (ECR), then global.imageRegistry and global.imageTag in values-prod.local.yaml")
+    nores = [d["name"] for d in plat if not d["cpu_req_m"] or not d["mem_req_mi"]]
+    add("CPU and memory requests on every service", not nores, "all set" if not nores else f"missing on {', '.join(nores[:5])}",
+        "components.<name>.resources.requests, so the scheduler and autoscaler can plan")
+    add("Demo lab switched off", not o.get("lab"), "no emulators or lab hosts" if not o.get("lab") else "emulators and lab hosts run",
+        "lab.enabled: false (values-prod)")
+    try:
+        from mi import health
+        tls = {s["name"]: s for s in health.diag_tls(False)["steps"]}
+        issued = tls.get("Issued by", {})
+        if issued:
+            add("Trusted HTTPS certificate", issued["status"] == "ok" and tls.get("Expires", {}).get("status") != "fail",
+                issued.get("detail", ""), "make k8s-cert with your certificate, or ACM on the load balancer / cert-manager")
+    except Exception as exc:                            # the certificate check is informative here, never fatal
+        log.debug("tls check for readiness failed: %s", exc)
+    add("metrics-server", bool(o.get("metrics")), "CPU and memory use available" if o.get("metrics") else "not available",
+        "EKS add-on metrics-server: autoscaling and the CPU / memory columns need it")
+    return items
 
 
 def summarize(o: dict) -> dict:

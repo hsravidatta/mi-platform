@@ -46,14 +46,21 @@ def fake_api(path, params=None, text=False):
                            "status": {"phase": "Bound", "capacity": {"storage": "5Gi"}}}]}
     if "storageclasses" in path:
         return {"items": [{"metadata": {"name": "gp3"}, "provisioner": "ebs.csi.aws.com"}]}
+    if "poddisruptionbudgets" in path:
+        return {"items": [{"metadata": {"name": "worker"}}]}
     raise cluster.ClusterError(404, "not found")
 
 
 @pytest.fixture
 def k8s(monkeypatch):
+    import socket
+    from mi import health
     monkeypatch.setattr(cluster, "in_cluster", lambda: True)
     monkeypatch.setattr(cluster, "namespace", lambda: "mi")
     monkeypatch.setattr(cluster, "_get", fake_api)
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: type("S", (), {"close": lambda self: None})())
+    monkeypatch.setattr(health, "diag_tls", lambda deep=False: {"status": "warn", "steps": [
+        {"name": "Issued by", "status": "warn", "detail": "mi-dev (self-signed)"}]})
 
 
 def test_overview_reads_nodes_services_pods_volumes_events(k8s):
@@ -124,3 +131,30 @@ def test_chart_gives_only_the_api_kubernetes_access_and_restart_is_limited():
     assert "verbs: [patch]" in rbac and "resourceNames:" in rbac and "cluster.restart" in rbac
     assert "delete" not in rbac and "create" not in rbac and "secrets" not in rbac
     assert "automountServiceAccountToken: false" in comp
+
+
+def test_profile_flavour_dependencies_and_readiness(k8s, monkeypatch):
+    from mi.config import settings
+    monkeypatch.setattr(settings, "pg_dsn", "postgresql://mi:mi@postgres:5432/mi", raising=False)
+    monkeypatch.setattr(settings, "redis_url", "rediss://cache.abc.use1.cache.amazonaws.com:6379/0", raising=False)
+    monkeypatch.setenv("MI_PROFILE", "prod")
+    o = cluster.overview()
+    assert o["profile"] == "prod" and o["flavour"] == "Amazon EKS"
+    dep = {d["name"]: d for d in o["dependencies"]}
+    assert dep["Redis"]["where"] == "outside the cluster" and dep["Redis"]["endpoint"].startswith("cache.abc")
+    ready = {r["item"]: r for r in o["readiness"]}
+    assert ready["worker: autoscaling"]["ok"] and not ready["api: autoscaling"]["ok"]
+    assert ready["worker: disruption budget"]["ok"] and not ready["api: disruption budget"]["ok"]
+    assert not ready["Shared state volume works across nodes"]["ok"]           # RWO gp3 on two nodes
+    assert not ready["Trusted HTTPS certificate"]["ok"] and ready["Demo lab switched off"]["ok"]
+    assert all(r["how"] for r in o["readiness"] if not r["ok"])               # every gap says how to fix it
+
+
+def test_readiness_never_changes_the_runtime_status(k8s, monkeypatch):
+    monkeypatch.setenv("MI_PROFILE", "dev")
+    o = cluster.overview()
+    o["deployments"] = [d for d in o["deployments"] if d["name"] != "intake"]
+    o["pods"] = [p for p in o["pods"] if p["component"] != "intake"]
+    o["volumes"] = []
+    assert any(not r["ok"] for r in o["readiness"])
+    assert cluster.summarize(o)["status"] == "ok"

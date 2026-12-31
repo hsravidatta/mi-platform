@@ -177,6 +177,15 @@ cluster:
   restart: false  # read-only page
 ```
 
+The page knows the install's **profile** (`profile: dev` in values.yaml, `prod` in values-prod) and the cluster type
+(k3d, EKS…). It lists the **dependencies** (PostgreSQL, Redis, NATS, Temporal: in the cluster or outside it, and
+whether they answer) and a **production readiness** list: managed data stores, api/worker with 2+ replicas,
+autoscaling and a disruption budget, nodes in 2+ zones, a shared volume that works across nodes (EFS), versioned
+images from a registry, CPU/memory requests, demo lab off, a trusted certificate, metrics-server. In dev it is titled
+*Before production* and the gaps are expected; in production gaps show amber there. Either way they never mark running
+services as down. values-prod turns on for api and worker: `autoscale` (HorizontalPodAutoscaler), `pdb`
+(PodDisruptionBudget) and `spread` (across zones and nodes).
+
 On Kubernetes, Admin → Database & cache is read-only (the addresses belong to the deployment: `PG_DSN` / `REDIS_URL`
 in `.env` or the Helm values), Performance & scale shows the replicas, and the Demo lab page is hidden when
 `lab.enabled` is false. The proxy is never used for `*.svc` and `*.cluster.local` names or the API server.

@@ -16,6 +16,7 @@ envSecret: mi-env
 
 # Admin → Platform → Cluster. view: the API pod gets read-only access to this namespace (pods, logs, deployments,
 # events, volumes) and to the node list. restart: admins may also ask for a rolling restart of a platform service.
+profile: dev                     # dev | prod: shown on Admin → Cluster, which judges production-only items by it
 cluster:
   view: true
   restart: true
