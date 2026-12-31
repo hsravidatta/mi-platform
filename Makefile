@@ -46,7 +46,7 @@ native-down:     ## stop the native run
 	bash scripts/dev_native.sh stop
 models:          ## milestone 2: pull pinned local models
 	bash scripts/models_pull.sh
-.PHONY: help install bootstrap preflight users certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models k8s-prereqs k8s-up k8s-deploy k8s-status k8s-diagnose k8s-logs k8s-stop k8s-start k8s-delete k8s-autostart k8s-import-compose k8s-push
+.PHONY: help install bootstrap preflight users certs up status demo reset break-sap chaos-worker logs down clean test native-up native-down models k8s-prereqs k8s-up k8s-deploy k8s-status k8s-diagnose k8s-logs k8s-stop k8s-start k8s-delete k8s-autostart k8s-import-compose k8s-cert k8s-push
 
 # ---------------------------------------------------------------- Kubernetes (one chart for dev and production: docs/21)
 k8s-prereqs:     ## install Docker, kubectl, Helm, k3d on this Linux host (sudo)
@@ -71,5 +71,7 @@ k8s-autostart:   ## start the platform at every boot (systemd); OFF=1 to remove
 	sudo bash scripts/k8s/autostart.sh $(if $(OFF),off,on)
 k8s-import-compose: ## copy the docker compose database and state into the k3d install
 	STATE_ONLY=$(STATE_ONLY) bash scripts/k8s/import-compose-data.sh
+k8s-cert:        ## install your TLS certificate: make k8s-cert CERT=mi.crt KEY=mi.key [CHAIN=ca.crt] [HOST=mi.example.com]
+	CERT="$(CERT)" KEY="$(KEY)" CHAIN="$(CHAIN)" HOST="$(HOST)" bash scripts/k8s/install-cert.sh
 k8s-push:        ## production: build and push images to MI_REGISTRY (e.g. ECR)
 	bash scripts/k8s/push.sh

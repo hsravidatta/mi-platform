@@ -773,6 +773,95 @@ def diag_lab(deep: bool = True) -> dict:
     return st.result()
 
 
+# ------------------------------------------------------------------ TLS certificate
+def _tls_targets() -> list[tuple[str, int, str]]:
+    """Where to read the certificate people see: the public address first, then the in-cluster ingress (Kubernetes)
+    or the nginx proxy (Docker Compose), asking for the public host name (SNI)."""
+    pub = urllib.parse.urlparse(settings.public_base_url or "")
+    host = pub.hostname or ""
+    out = []
+    if host and pub.scheme == "https":
+        out.append((host, pub.port or 443, host))
+    extra = os.environ.get("MI_TLS_CHECK_ADDR", "")          # host:port, when neither of the below fits
+    if extra:
+        h, _, p = extra.partition(":")
+        out.append((h, int(p or 443), host or h))
+    out += [("ingress-nginx-controller.ingress-nginx.svc.cluster.local", 443, host or "localhost"),
+            ("nginx", 443, host or "localhost")]
+    return out
+
+
+def _read_cert(addr: str, port: int, sni: str) -> tuple[bytes, bool, str]:
+    """The served certificate (DER), whether the default (public) CA list trusts it for sni, and why not."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    with socket.create_connection((addr, port), timeout=4) as sock, ctx.wrap_socket(sock, server_hostname=sni) as tls:
+        der = tls.getpeercert(binary_form=True)
+    why = ""
+    try:
+        with socket.create_connection((addr, port), timeout=4) as sock, \
+                ssl.create_default_context().wrap_socket(sock, server_hostname=sni):
+            pass
+        trusted = True
+    except ssl.SSLCertVerificationError as exc:
+        trusted, why = False, exc.verify_message or str(exc)
+    except Exception as exc:
+        trusted, why = False, str(exc)
+    return der, trusted, why
+
+
+def diag_tls(deep: bool = True) -> dict:
+    """The HTTPS certificate in front of the Cockpit: who issued it, names, expiry (amber < 30 days, red < 7)."""
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    st = Steps()
+    pub = settings.public_base_url or ""
+    if not pub.startswith("https://"):
+        st.add("Public base URL", WARN, pub or "not set", hint="Admin → General → Public base URL: https://<your DNS name>")
+    der = None
+    for addr, port, sni in _tls_targets():
+        t = time.time()
+        try:
+            der, trusted, why = _read_cert(addr, port, sni)
+            st.add("Read from", OK, f"{addr}:{port} (as {sni})", _ms(t))
+            break
+        except Exception:
+            continue
+    if der is None:
+        st.add("Certificate", WARN, "could not reach the HTTPS front door from here",
+               hint="set MI_TLS_CHECK_ADDR=host:port for the address that serves the Cockpit")
+        return st.result()
+    c = x509.load_der_x509_certificate(der)
+    cn = lambda n: ", ".join(a.value for a in n.get_attributes_for_oid(NameOID.COMMON_NAME)) or n.rfc4514_string()
+    try:
+        names = c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        sans = [str(v) for v in names.get_values_for_type(x509.DNSName)] + [str(v) for v in names.get_values_for_type(x509.IPAddress)]
+    except x509.ExtensionNotFound:
+        sans = []
+    self_signed = c.issuer == c.subject
+    st.add("Issued by", WARN if self_signed else OK, cn(c.issuer) + (" (self-signed)" if self_signed else ""),
+           hint="install your certificate: make k8s-cert CERT=… KEY=… CHAIN=… HOST=…" if self_signed else "")
+    st.add("Names", OK, ", ".join(sans[:8]) or cn(c.subject))
+    host = urllib.parse.urlparse(pub).hostname
+    if host and not self_signed:
+        def covers(name: str) -> bool:
+            return name == host or (name.startswith("*.") and host.split(".", 1)[-1] == name[2:])
+        st.add(f"Covers {host}", OK if any(covers(n) for n in sans + [cn(c.subject)]) else FAIL,
+               "yes" if any(covers(n) for n in sans + [cn(c.subject)]) else "no: browsers will refuse it",
+               hint="" if any(covers(n) for n in sans) else "get a certificate for this name, or fix the public base URL")
+    end = c.not_valid_after_utc
+    days = (end - dt.datetime.now(dt.timezone.utc)).days
+    st.add("Expires", FAIL if days < 7 else WARN if days < 30 else OK,
+           f"{end:%d %b %Y} ({'expired' if days < 0 else f'{days} days left'})",
+           hint="renew it, then run make k8s-cert again with the new files" if days < 30 else "")
+    if not self_signed:
+        st.add("Trusted by public CAs", OK if trusted else SKIP,
+               "yes: Microsoft Teams can call the callback URLs" if trusted else
+               f"no ({why[:80]}): fine for company browsers that trust your CA; Microsoft Teams cannot call "
+               "/teams/outgoing/... with it")
+    return st.result()
+
+
 # ------------------------------------------------------------------ registry
 CONNECTORS: dict[str, dict] = {
     "servicenow": {"name": "ServiceNow", "group": "servicenow", "diag": diag_servicenow, "quick": quick_servicenow,
@@ -795,6 +884,8 @@ CONNECTORS: dict[str, dict] = {
                    "quick": lambda: diag_teams_exec(False)},
     "teams_outgoing": {"name": "Teams: @MI outgoing webhook", "group": "teams", "diag": diag_teams_outgoing,
                        "quick": lambda: diag_teams_outgoing(False)},
+    "tls": {"name": "TLS certificate (HTTPS)", "group": "general", "diag": diag_tls, "quick": lambda: diag_tls(False),
+            "critical": False},
     "entra": {"name": "Microsoft Entra ID", "group": "signin", "diag": diag_entra, "quick": lambda: diag_entra(False)},
     "agents": {"name": "LOB agents (A2A)", "group": "agents", "diag": diag_agents, "quick": diag_agents, "critical": True},
     "platform": {"name": "Platform (Postgres, Redis, NATS, Temporal)", "group": "platform", "diag": diag_platform,
