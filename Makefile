@@ -70,6 +70,6 @@ k8s-delete:      ## delete the k3d cluster AND its data
 k8s-autostart:   ## start the platform at every boot (systemd); OFF=1 to remove
 	sudo bash scripts/k8s/autostart.sh $(if $(OFF),off,on)
 k8s-import-compose: ## copy the docker compose database and state into the k3d install
-	bash scripts/k8s/import-compose-data.sh
+	STATE_ONLY=$(STATE_ONLY) bash scripts/k8s/import-compose-data.sh
 k8s-push:        ## production: build and push images to MI_REGISTRY (e.g. ECR)
 	bash scripts/k8s/push.sh
