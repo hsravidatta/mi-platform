@@ -3619,8 +3619,16 @@ function formValues(root) {
 function stepsHtml(r) {
   return `<div class="row" style="margin-top:10px">${stPill(r.status)}<b>${esc(r.name)}</b><span class="muted small">${esc(r.message)} · ${r.ms} ms</span></div>
     <ul class="steps">${r.steps.map(x => `<li><span>${stPill(x.status, " ").replace(/<\/i>\s*<\/span>/, "</i></span>")}</span><b style="font-weight:600">${esc(x.name)}</b><span>${esc(x.detail)}</span><span class="dim small">${x.ms != null ? x.ms + " ms" : ""}</span>
-    ${x.hint ? `<span class="hint">→ ${esc(x.hint)}</span>` : ""}</li>`).join("")}</ul>`;
+    ${x.hint ? `<span class="hint" ${x.status === "skip" ? 'style="color:var(--muted,#94a3b8)"' : ""}>→ ${esc(x.hint)}</span>` : ""}
+    ${x.action ? `<span class="hint"><button class="btn small" data-step-post="${esc(x.action.post)}" data-step-confirm="${esc(x.action.confirm || "")}">${esc(x.action.label)}</button></span>` : ""}</li>`).join("")}</ul>`;
 }
+document.addEventListener("click", async e => {      // a step's own action (e.g. remove old emulator connections)
+  const b = e.target.closest("[data-step-post]"); if (!b) return;
+  if (b.dataset.stepConfirm && !confirm(b.dataset.stepConfirm)) return;
+  b.disabled = true;
+  try { const r = await api(b.dataset.stepPost, {method: "POST"}); b.replaceWith(Object.assign(document.createElement("span"), {className: "small", textContent: `Removed ${(r.removed || []).length}. Run the test again to refresh.`})); }
+  catch (err) { b.disabled = false; alert(err.message || err); }
+});
 async function adminSave(root, keys, extra = {}) {
   const vals = formValues(root), values = {};
   const orig = Object.fromEntries(CACHE.adm.settings.map(x => [x.key, x]));

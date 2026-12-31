@@ -284,6 +284,14 @@ def cockpit_login(name: str | None, oid: str | None = None) -> tuple[str | None,
     return None, "no Cockpit user with this Entra identity or name"
 
 
+def remove_foreign() -> list[str]:
+    """Delete connections made in the other mode (they are never used in this one). Returns who they belonged to."""
+    gone = [r["display"] or r["login"] for r in foreign_tokens()]
+    for r in foreign_tokens():
+        db.q("DELETE FROM mi_m365_token WHERE login=%s", (r["login"],))
+    return gone
+
+
 def disconnect(login: str) -> None:
     db.q("DELETE FROM mi_m365_token WHERE login=%s", (login,))
 

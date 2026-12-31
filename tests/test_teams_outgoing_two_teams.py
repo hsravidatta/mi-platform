@@ -72,3 +72,19 @@ def test_admin_consent_is_read_from_granted_scopes(monkeypatch):
     assert ok and who == "Priya Nair"
     rows[0]["scopes"] = "openid User.Read ChannelMessage.Send"
     assert m365.admin_consent_seen([m365.READ_SCOPE])[0] is False
+
+
+def test_old_emulator_connections_do_not_count_against_the_live_test(monkeypatch):
+    from mi import health
+    monkeypatch.setattr(m365, "mode", lambda: "live")
+    monkeypatch.setattr(m365, "tokens", lambda: [])
+    monkeypatch.setattr(m365, "foreign_tokens", lambda: [{"login": "a", "display": "Asha"}, {"login": "b", "display": "Ben"}])
+    monkeypatch.setattr(health, "network_steps", lambda *a, **k: True)
+    monkeypatch.setattr(health.db, "q1", lambda *a, **k: None)
+    for a, v in (("entra_tenant_id", "t"), ("entra_client_id", "c"), ("entra_client_secret", "s")):
+        monkeypatch.setattr(settings, a, v, raising=False)
+    monkeypatch.setattr(settings, "m365_scopes_at_signin", False, raising=False)
+    r = health.diag_m365(deep=False)
+    old = next(s for s in r["steps"] if s["name"].startswith("Old emulator connections"))
+    assert old["status"] == "skip" and old["action"]["post"] == "/api/admin/m365/foreign"
+    assert "Asha" in old["detail"]
