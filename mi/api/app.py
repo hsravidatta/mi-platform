@@ -1288,22 +1288,66 @@ def call_tool(tool: str, body: dict = Body(default={}), x_agent_key: str = Heade
 
 
 # ------------------------------------------------------------------ Teams outgoing webhook (no admin)
+# Teams makes one outgoing webhook per team, each with its own security token. Two teams (any names): the war-room
+# team calls /teams/outgoing/warroom (full commands), the exec team /teams/outgoing/exec (read-only). /teams/outgoing
+# is the older single-team setup.
+TEAMS_CHANNELS = {"warroom": "teams_hmac_warroom", "exec": "teams_hmac_exec", "single": "teams_hmac"}
+
+
+def teams_signature_ok(token: str, raw: bytes, authorization: str) -> bool:
+    try:
+        key = base64.b64decode(token.strip())
+    except Exception:
+        return False
+    expected = base64.b64encode(hmac.new(key, raw, hashlib.sha256).digest()).decode()
+    return hmac.compare_digest(authorization.removeprefix("HMAC ").strip(), expected)
+
+
+def teams_check_signature(channel: str, raw: bytes, authorization: str) -> None:
+    """The token of this channel's webhook. A channel without a token: refused, except the older single-team URL when
+    no token is set at all (kept for setups made before the tokens existed)."""
+    token = getattr(settings, TEAMS_CHANNELS[channel], "") or ""
+    if token:
+        if not teams_signature_ok(token, raw, authorization):
+            raise HTTPException(401, "bad HMAC: the security token in Admin → Integrations → Teams does not match this team's webhook")
+        return
+    if channel == "single" and not any(getattr(settings, a, "") for a in TEAMS_CHANNELS.values()):
+        return
+    raise HTTPException(401, f"no security token set for the {channel} team's outgoing webhook (Admin → Integrations → Teams)")
+
+
 @app.post("/teams/outgoing")
 async def teams_outgoing(request: Request, authorization: str = Header("")) -> dict:
+    return await _teams_outgoing(request, authorization, "single")
+
+
+@app.post("/teams/outgoing/warroom")
+async def teams_outgoing_warroom(request: Request, authorization: str = Header("")) -> dict:
+    return await _teams_outgoing(request, authorization, "warroom")
+
+
+@app.post("/teams/outgoing/exec")
+async def teams_outgoing_exec(request: Request, authorization: str = Header("")) -> dict:
+    return await _teams_outgoing(request, authorization, "exec")
+
+
+async def _teams_outgoing(request: Request, authorization: str, channel: str) -> dict:
     raw = await request.body()
-    if settings.teams_hmac:
-        expected = base64.b64encode(hmac.new(base64.b64decode(settings.teams_hmac), raw, hashlib.sha256).digest()).decode()
-        if not hmac.compare_digest(authorization.removeprefix("HMAC ").strip(), expected):
-            raise HTTPException(401, "bad HMAC")
+    teams_check_signature(channel, raw, authorization)
     msg = json.loads(raw)
     text = re.sub(r"<at>.*?</at>", "", msg.get("text", "")).replace("&nbsp;", " ").strip()
     frm = msg.get("from") or {}
     who = frm.get("name", "Teams user")
     parts = text.split()
     cmd = parts[0].lower() if parts else "help"
-    if cmd == "status":
+    if channel == "exec" and cmd not in ("status", "summary"):
+        reply = ("This channel is read-only. Commands: status · summary <INC>. "
+                 "Approvals and war-room notes go in the war-room channel or the MI Cockpit.")
+    elif cmd == "status":
         rows = db.q("SELECT number, stage, title FROM mi_incident WHERE mode='mi' AND stage<>'RESOLVED' ORDER BY created_at")
         reply = "\n".join(f"• {r['number']} — {r['stage']} — {r['title']}" for r in rows) or "No active major incidents."
+    elif cmd == "summary" and len(parts) < 2:
+        reply = "Which MI? summary <INC>, e.g. summary INC0010000"
     elif cmd == "summary" and len(parts) > 1:
         row = db.q1("SELECT body FROM mi_summary WHERE incident=%s ORDER BY version DESC LIMIT 1", (parts[1],))
         reply = row["body"]["exec"] if row else f"No summary for {parts[1]} yet."
@@ -1332,7 +1376,7 @@ async def teams_outgoing(request: Request, authorization: str = Header("")) -> d
         else:
             reply = ("Which MI? Mention the incident number (e.g. INC0010000). "
                      "Commands: status · summary <INC> · approve <ID> · reject <ID> <reason>")
-    events.emit(None, who, "teams_message", f"Teams: {text[:120]}", actor_type="human")
+    events.emit(None, who, "teams_message", f"Teams ({channel}): {text[:120]}", actor_type="human")
     return {"type": "message", "text": reply}
 
 

@@ -159,7 +159,9 @@ class Settings:
     comms_timezone: str = field(default_factory=lambda: _env("COMMS_TIMEZONE", "UTC"))
     brand_name: str = field(default_factory=lambda: _env("BRAND_NAME", "MI Cockpit"))
     brand_show_name: bool = field(default_factory=lambda: _env("BRAND_SHOW_NAME", "true").lower() == "true")
-    teams_hmac: str = field(default_factory=lambda: _env("TEAMS_OUTGOING_HMAC", ""))
+    teams_hmac: str = field(default_factory=lambda: _env("TEAMS_OUTGOING_HMAC", ""))           # /teams/outgoing (one team)
+    teams_hmac_exec: str = field(default_factory=lambda: _env("TEAMS_OUTGOING_HMAC_EXEC", ""))       # /teams/outgoing/exec
+    teams_hmac_warroom: str = field(default_factory=lambda: _env("TEAMS_OUTGOING_HMAC_WARROOM", ""))  # /teams/outgoing/warroom
     teams_approvers: dict[str, str] = field(default_factory=lambda: _pairs(_env(
         "TEAMS_APPROVERS", "")))   # only for people whose Teams identity is not their Cockpit one
 

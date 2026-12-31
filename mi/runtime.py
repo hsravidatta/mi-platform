@@ -338,7 +338,16 @@ DEFS: list[Def] = [
     # Teams fallbacks
     Def("teams_url_warroom", "teams", "Fallback Workflows URL: war room", "secret", "teams_url_warroom", "TEAMS_WORKFLOW_URL_WARROOM", "the URL contains a signature: treated as a secret"),
     Def("teams_url_exec", "teams", "Fallback Workflows URL: exec", "secret", "teams_url_exec", "TEAMS_WORKFLOW_URL_EXEC"),
-    Def("teams_hmac", "teams", "Outgoing webhook security token", "secret", "teams_hmac", "TEAMS_OUTGOING_HMAC"),
+    Def("teams_hmac_warroom", "teams", "Outgoing webhook token: war-room team", "secret", "teams_hmac_warroom",
+        "TEAMS_OUTGOING_HMAC_WARROOM", "the team your MIM / war-room channel is in (any name). In Teams: Manage team → "
+        "Apps → Create an outgoing webhook, callback URL <public address>/teams/outgoing/warroom, then paste the security "
+        "token Teams shows here. There @MI does everything: status, summary, approve/reject, and notes go to the war room"),
+    Def("teams_hmac_exec", "teams", "Outgoing webhook token: exec team", "secret", "teams_hmac_exec",
+        "TEAMS_OUTGOING_HMAC_EXEC", "the team your executive / leadership channel is in (any name). Callback URL "
+        "<public address>/teams/outgoing/exec. Read-only there: @MI answers status and summary <INC>, nothing else"),
+    Def("teams_hmac", "teams", "Outgoing webhook token: single team (older setup)", "secret", "teams_hmac",
+        "TEAMS_OUTGOING_HMAC", "only when one team holds both channels: callback URL <public address>/teams/outgoing "
+        "(full commands). Leave empty when you use the two tokens above"),
     Def("teams_approvers", "teams", "Teams name → Cockpit login (exceptions only)", "text", "teams_approvers", "TEAMS_APPROVERS",
         "leave empty when people sign in to the Cockpit with the same Entra ID they use in Teams: they are matched by "
         "their Entra identity. Only for someone with a different identity: Teams name:cockpit login, comma-separated, "

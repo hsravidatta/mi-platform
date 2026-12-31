@@ -288,6 +288,29 @@ def disconnect(login: str) -> None:
     db.q("DELETE FROM mi_m365_token WHERE login=%s", (login,))
 
 
+def granted(scopes_str: str | None) -> set[str]:
+    """Scopes as Entra granted them, short names (Entra may answer https://graph.microsoft.com/X for X)."""
+    return {x.rsplit("/", 1)[-1] for x in (scopes_str or "").split()}
+
+
+def admin_consent_seen(need: list[str], try_refresh: bool = False) -> tuple[bool, str]:
+    """Is admin consent visible in a stored connection? A token issued before the consent lacks the scopes; with
+    try_refresh, the newest connection is refreshed asking for every scope, which picks up a consent given since."""
+    rows = tokens()
+    for r in rows:
+        if set(need) <= granted(r["scopes"]):
+            return True, r["display"] or r["login"]
+    if try_refresh and rows:
+        try:
+            access_token(rows[0]["login"], force=True)
+            r = next((x for x in tokens() if x["login"] == rows[0]["login"]), None)
+            if r and set(need) <= granted(r["scopes"]):
+                return True, r["display"] or r["login"]
+        except Exception as exc:
+            log.info("refresh to check admin consent failed: %s", exc)
+    return False, ""
+
+
 def status(login: str) -> dict:
     r = next((x for x in tokens() if x["login"] == login), None)
     if not r:
@@ -295,28 +318,35 @@ def status(login: str) -> dict:
         return {"connected": False, "mode": mode(),
                 **({"note": f"connected earlier in {_issuer(other)} mode: connect again"} if other else {})}
     r = {k: r[k] for k in ("login", "upn", "display", "expires_at", "scopes", "source", "connected_at", "last_error")}
-    sc = set((r["scopes"] or "").split())
+    sc = granted(r["scopes"])
     return {"connected": True, "mode": mode(), **r, "can_send": "ChannelMessage.Send" in sc,
             "can_read": READ_SCOPE in sc, "can_transcripts": TRANSCRIPT_SCOPE in sc}
 
 
-def access_token(login: str) -> str:
+def access_token(login: str, force: bool = False) -> str:
     r = next((x for x in tokens() if x["login"] == login), None)
     if not r:
         if any(x["login"] == login for x in foreign_tokens()):
             raise RuntimeError(f"{login} connected Microsoft 365 in {'live' if mode() == 'emulator' else 'emulator'} mode: "
                                "connect again in this mode")
         raise RuntimeError(f"{login} has not connected Microsoft 365")
-    if r["expires_at"] and r["expires_at"] > dt.datetime.now(dt.timezone.utc) and r["access_token"]:
+    if not force and r["expires_at"] and r["expires_at"] > dt.datetime.now(dt.timezone.utc) and r["access_token"]:
         return runtime.decrypt(r["access_token"])
     if not r["refresh_token"]:
         raise RuntimeError(f"{login}'s Microsoft 365 session expired: connect again")
-    data = {"grant_type": "refresh_token", "refresh_token": runtime.decrypt(r["refresh_token"]),
-            "scope": r["scopes"] or " ".join(scopes())}
-    if mode() != "emulator":
-        data.update(client_id=settings.entra_client_id, **_secret())
-    with _client() as c:
-        resp = c.post(f"{authority()}/oauth2/v2.0/token", data=data)
+    have, want = granted(r["scopes"]), scopes()
+    # ask for every scope the platform uses, so a consent given after this person connected (admin consent for
+    # reading channels / transcripts) is picked up at the next refresh; if Entra refuses, ask for what they had
+    tries = [" ".join(want)] + ([r["scopes"]] if r["scopes"] and not set(want) <= have else [])
+    resp = None
+    for scope in tries:
+        data = {"grant_type": "refresh_token", "refresh_token": runtime.decrypt(r["refresh_token"]), "scope": scope}
+        if mode() != "emulator":
+            data.update(client_id=settings.entra_client_id, **_secret())
+        with _client() as c:
+            resp = c.post(f"{authority()}/oauth2/v2.0/token", data=data)
+        if resp.status_code == 200:
+            break
     if resp.status_code != 200:
         err = _aad_error(resp)
         db.q("UPDATE mi_m365_token SET last_error=%s WHERE login=%s", (err, login))
