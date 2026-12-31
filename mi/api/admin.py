@@ -26,11 +26,21 @@ def actor(u: dict) -> str:
     return f"{u.get('display', u['name'])} ({u['auth']})"
 
 
+def platform_facts() -> dict:
+    """How this install runs, for the Cockpit's Admin menu (Cluster page, read-only database page, lab pages)."""
+    import os
+    from mi import cluster
+    k8s = cluster.in_cluster() or os.environ.get("MI_DEPLOYMENT") == "kubernetes"
+    return {"kubernetes": k8s, "lab": os.environ.get("MI_LAB_ENABLED", "true").lower() != "false",
+            "datastore_editable": not k8s or os.environ.get("MI_DATASTORE_EDIT") == "1",
+            "restart_allowed": cluster.restart_allowed()}
+
+
 # ------------------------------------------------------------------ settings
 @router.get("/api/admin/settings")
 def get_settings(request: Request) -> dict:
     admin(request)
-    return {"settings": runtime.describe(), "roles": list(access.roles()),
+    return {"settings": runtime.describe(), "roles": list(access.roles()), "platform": platform_facts(),
             "connectors": [{"id": k, "name": v["name"], "group": v["group"], "critical": v.get("critical", False)}
                            for k, v in health.CONNECTORS.items()]}
 
@@ -117,17 +127,24 @@ def get_scale(request: Request) -> dict:
         "db_connections": one("SELECT count(*) AS v FROM pg_stat_activity WHERE datname=current_database()"),
         "db_size": one("SELECT pg_size_pretty(pg_database_size(current_database())) AS v"),
     }
+    from mi import cluster
+    reps = cluster.replicas()                     # {} outside Kubernetes
+    k8s = bool(reps) or platform_facts()["kubernetes"]
+    api_w, pool = int(os.environ.get("API_WORKERS", "2")), int(os.environ.get("PG_POOL_MAX", "16"))
+    n_api, n_worker, n_intake = reps.get("api", 1), reps.get("worker", 1), reps.get("intake", 1)
+    need = (n_api * api_w + n_worker + n_intake) * pool + 40
+    maxc = one("SELECT current_setting('max_connections') AS v")
     startup = [
-        {"key": "API_WORKERS", "label": "Cockpit API processes", "value": os.environ.get("API_WORKERS", "2"),
-         "where": "API container", "why": "one per CPU core for large estates"},
+        {"key": "API_WORKERS", "label": "Cockpit API processes per pod" if k8s else "Cockpit API processes",
+         "value": api_w, "where": "API pod" if k8s else "API container", "why": "one per CPU core requested by the pod"},
         {"key": "WORKER_ACTIVITIES", "label": "Agent steps in parallel per worker", "value": os.environ.get("WORKER_ACTIVITIES", "64"),
-         "where": "worker container", "why": "add worker replicas to scale out"},
-        {"key": "PG_POOL_MAX", "label": "DB connections per process", "value": os.environ.get("PG_POOL_MAX", "16"),
-         "where": "every process", "why": ""},
-        {"key": "PG_MAX_CONNECTIONS", "label": "Postgres connection limit", "value": one("SELECT current_setting('max_connections') AS v"),
-         "where": "Postgres", "why": "≥ API processes × pool + workers × pool + 40"},
+         "where": "worker pod" if k8s else "worker container", "why": "add worker replicas to scale out"},
+        {"key": "PG_POOL_MAX", "label": "DB connections per process", "value": pool, "where": "every process", "why": ""},
+        {"key": "PG_MAX_CONNECTIONS", "label": "Postgres connection limit", "value": maxc, "where": "Postgres / RDS",
+         "why": f"needs ≥ {need} with today's replicas: (api {n_api} × {api_w} + worker {n_worker} + intake {n_intake}) × {pool} + 40"
+                + (" · too low" if maxc and int(maxc) < need else "") + (" · on RDS put RDS Proxy in front" if k8s else "")},
     ]
-    return {"load": load, "startup": startup}
+    return {"load": load, "startup": startup, "kubernetes": k8s, "replicas": reps}
 
 
 # ------------------------------------------------------------------ database & cache (datastore file)
@@ -145,7 +162,15 @@ def ds_get(request: Request) -> dict:
     admin(request)
     from mi import datastore
     from mi.config import settings
-    return datastore.describe(settings.pg_dsn_env, settings.redis_url_env)
+    return {**datastore.describe(settings.pg_dsn_env, settings.redis_url_env), **platform_facts()}
+
+
+def _ds_editable() -> None:
+    """On Kubernetes the database and cache addresses belong to the deployment (Helm values / the mi-env secret, RDS
+    and ElastiCache): editing them here would fight with it. MI_DATASTORE_EDIT=1 allows it anyway."""
+    if not platform_facts()["datastore_editable"]:
+        raise HTTPException(409, "On Kubernetes the database and cache are set in the deployment: PG_DSN / REDIS_URL in "
+                                 ".env (the mi-env secret) or the Helm values, then make k8s-deploy. Shown here read-only.")
 
 
 @router.post("/api/admin/datastore/test")
@@ -161,6 +186,7 @@ def ds_test(request: Request, body: dict = Body(...)) -> dict:
 def ds_save(request: Request, body: dict = Body(...)) -> dict:
     """Saved only if a connection test with exactly these values passes; applies when services restart."""
     u = admin(request)
+    _ds_editable()
     from mi import datastore
     kind = body.get("kind", "")
     v = _ds_values(kind, body)
@@ -177,6 +203,7 @@ def ds_save(request: Request, body: dict = Body(...)) -> dict:
 @router.delete("/api/admin/datastore/{kind}")
 def ds_reset(kind: str, request: Request) -> dict:
     u = admin(request)
+    _ds_editable()
     from mi import datastore
     datastore.reset(kind)
     runtime.audit(u["name"], "datastore", kind, "back to .env (applies after restart)")
@@ -186,6 +213,7 @@ def ds_reset(kind: str, request: Request) -> dict:
 @router.post("/api/admin/datastore/restart")
 def ds_restart(request: Request) -> dict:
     u = admin(request)
+    _ds_editable()
     from mi import datastore
     from mi.config import settings
     import os
@@ -455,3 +483,47 @@ async def comms_template_preview(key: str, request: Request, body: dict = Body(.
     title, text_body = comms_templates.render(text, v)
     return {"title": title, "body": text_body, "unknown": comms_templates.unknown(text),
             "empty": sorted(k for k, val in v.items() if val in ("", None))}
+
+
+# ------------------------------------------------------------------ Admin → Platform → Cluster
+def _k8s_error(exc: Exception) -> HTTPException:
+    from mi import cluster
+    if isinstance(exc, cluster.ClusterError):
+        return HTTPException(exc.status if exc.status in (400, 403, 404, 409) else 502, str(exc))
+    return HTTPException(502, f"{type(exc).__name__}: {exc}")
+
+
+@router.get("/api/admin/cluster")
+async def cluster_overview(request: Request) -> dict:
+    admin(request)
+    from mi import cluster
+    try:
+        return await asyncio.to_thread(cluster.overview)
+    except Exception as exc:
+        raise _k8s_error(exc) from exc
+
+
+@router.get("/api/admin/cluster/logs")
+async def cluster_logs(request: Request, pod: str, container: str = "", tail: int = 100, previous: bool = False) -> dict:
+    u = admin(request)
+    from mi import cluster
+    try:
+        text = await asyncio.to_thread(cluster.logs, pod, container, tail, previous)
+    except Exception as exc:
+        raise _k8s_error(exc) from exc
+    runtime.audit(actor(u), "cluster", "logs", f"{pod}{'/' + container if container else ''}{' (previous)' if previous else ''}")
+    return {"pod": pod, "container": container, "previous": previous, "text": text}
+
+
+@router.post("/api/admin/cluster/restart/{name}")
+async def cluster_restart(name: str, request: Request) -> dict:
+    """Admins only: rolling restart of one platform deployment (old pods stop once new ones are ready)."""
+    u = admin(request)
+    from mi import cluster
+    try:
+        res = await asyncio.to_thread(cluster.restart, name)
+    except Exception as exc:
+        runtime.audit(actor(u), "cluster", "restart", f"{name}: refused or failed: {exc}"[:300])
+        raise _k8s_error(exc) from exc
+    runtime.audit(actor(u), "cluster", "restart", f"rolling restart of {name} ({res['strategy'] or 'RollingUpdate'})")
+    return res

@@ -366,7 +366,9 @@ DEFS: list[Def] = [
     # Network
     Def("https_proxy", "network", "HTTPS proxy", "str", None, "HTTPS_PROXY", "http://proxy.corp:8080; used for ServiceNow, OpsRamp, Entra, Teams, LiteLLM"),
     Def("http_proxy", "network", "HTTP proxy", "str", None, "HTTP_PROXY"),
-    Def("no_proxy", "network", "No proxy for", "str", None, "NO_PROXY", "internal names are always added"),
+    Def("no_proxy", "network", "No proxy for", "str", None, "NO_PROXY", "internal names are always added: the platform's "
+        "services, and on Kubernetes every *.svc and *.cluster.local name and the API server. Add RDS / ElastiCache / "
+        "in-VPC names here if they must not go through the proxy"),
     Def("tls_verify", "network", "Verify TLS certificates", "bool", "tls_verify", "TLS_VERIFY", "turn off only to diagnose", default=True),
     Def("ca_bundle_pem", "network", "Extra CA certificates (PEM)", "text", None, "CA_BUNDLE_PEM", "paste your corporate root/intercepting CA if TLS inspection is used"),
     # General / health
@@ -455,7 +457,10 @@ def brand(text: str, al: dict[str, str] | None = None) -> str:
             text = re.sub(r"\bTeams\b", a, text)
     return text
 INTERNAL_NO_PROXY = "localhost,127.0.0.1,::1,postgres,redis,nats,temporal,api,worker,intake,mock-servicenow,mock-opsramp,mock-observability,mock-graph," \
-                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,mock-rag,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx"
+                    "lab-sap,lab-sfdc,lab-monitor,mock-awx,mock-rag,lab-linux-1,lab-linux-2,agent-erp,agent-network,agent-security,agent-cloud,nginx," \
+                    ".svc,.cluster.local,.internal"   # Kubernetes: nats.nats.svc, temporal-frontend.temporal.svc, …
+if os.environ.get("KUBERNETES_SERVICE_HOST"):           # the Kubernetes API server's own address
+    INTERNAL_NO_PROXY += "," + os.environ["KUBERNETES_SERVICE_HOST"]
 _env_snapshot = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")}
 
 

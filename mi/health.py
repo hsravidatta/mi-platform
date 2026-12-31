@@ -862,6 +862,40 @@ def diag_tls(deep: bool = True) -> dict:
     return st.result()
 
 
+# ------------------------------------------------------------------ Kubernetes
+def diag_cluster(deep: bool = True) -> dict:
+    """Admin → Cluster in one line: services ready, nodes ready, pods not ready, shared volume on several nodes."""
+    from mi import cluster
+    st = Steps()
+    if not cluster.in_cluster():
+        st.add("Kubernetes", SKIP, "not running on Kubernetes")
+        return {"status": SKIP, "steps": st.items}
+    t = time.time()
+    o = cluster.overview()
+    st.add("API server", OK, f"{o.get('flavour')} {o.get('version') or '?'} · namespace {o['namespace']} · "
+           f"{'production' if o.get('profile') == 'prod' else 'dev'} profile", _ms(t))
+    r = o.get("readiness", [])
+    gaps = [x["item"] for x in r if not x["ok"]]
+    st.add("Production readiness", SKIP, f"{len(r) - len(gaps)}/{len(r)} in place"
+           + (f"; open: {', '.join(gaps[:3])}{'…' if len(gaps) > 3 else ''}" if gaps else ""),
+           hint="Admin → Cluster → Production readiness" + (" (expected in dev)" if o.get("profile") != "prod" else ""))
+    for n in o["nodes"]:
+        st.add(f"Node {n['name']}", OK if n["ready"] and not n["pressure"] else FAIL if not n["ready"] else WARN,
+               ("ready" if n["ready"] else "NOT ready") + (f" · {', '.join(n['pressure'])}" if n["pressure"] else "")
+               + (f" · {n['instance']}" if n["instance"] else ""))
+    for d in o["deployments"]:
+        down = d["desired"] > 0 and d["ready"] == 0
+        st.add(f"Service {d['name']}", OK if d["ready"] >= d["desired"] else (WARN if d["tier"] == "lab" or not down else FAIL),
+               f"{d['ready']}/{d['desired']} ready" + (f" · {d['restarts']} restarts" if d["restarts"] else ""),
+               hint="Admin → Cluster: pod status, last restart reason and logs" if d["ready"] < d["desired"] else "")
+    for v in o["volumes"]:
+        if v["warn"]:
+            st.add(f"Volume {v['name']}", WARN, v["warn"])
+    for note in o["notes"]:
+        st.add("Note", SKIP, note)
+    return st.result()
+
+
 # ------------------------------------------------------------------ registry
 CONNECTORS: dict[str, dict] = {
     "servicenow": {"name": "ServiceNow", "group": "servicenow", "diag": diag_servicenow, "quick": quick_servicenow,
@@ -884,6 +918,8 @@ CONNECTORS: dict[str, dict] = {
                    "quick": lambda: diag_teams_exec(False)},
     "teams_outgoing": {"name": "Teams: @MI outgoing webhook", "group": "teams", "diag": diag_teams_outgoing,
                        "quick": lambda: diag_teams_outgoing(False)},
+    "cluster": {"name": "Kubernetes cluster", "group": "general", "diag": diag_cluster, "quick": lambda: diag_cluster(False),
+                "critical": False},
     "tls": {"name": "TLS certificate (HTTPS)", "group": "general", "diag": diag_tls, "quick": lambda: diag_tls(False),
             "critical": False},
     "entra": {"name": "Microsoft Entra ID", "group": "signin", "diag": diag_entra, "quick": lambda: diag_entra(False)},

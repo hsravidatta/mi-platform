@@ -1,0 +1,77 @@
+{{- if .Values.cluster.view }}
+# Admin → Platform → Cluster: the API pod reads what runs in this namespace (read-only), lists nodes, and, when
+# cluster.restart is on, may ask for a rolling restart of the platform's own deployments (patch), nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mi-api
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-api") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mi-cluster-view
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-cluster-view") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, persistentvolumeclaims, services]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list]
+  {{- if .Values.cluster.restart }}
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [patch]
+    resourceNames:
+      {{- range $name, $c := .Values.components }}
+      {{- if include "mi.on" (dict "root" $ "c" $c) }}
+      - {{ $name }}
+      {{- end }}
+      {{- end }}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mi-cluster-view
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-cluster-view") | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: mi-cluster-view}
+subjects:
+  - {kind: ServiceAccount, name: mi-api, namespace: {{ .Release.Namespace }}}
+---
+# nodes, node metrics and storage classes are cluster-wide: read-only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mi-cluster-view-{{ .Release.Namespace }}
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-cluster-view") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mi-cluster-view-{{ .Release.Namespace }}
+  labels: {{- include "mi.labels" (dict "root" $ "name" "mi-cluster-view") | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: mi-cluster-view-{{ .Release.Namespace }}}
+subjects:
+  - {kind: ServiceAccount, name: mi-api, namespace: {{ .Release.Namespace }}}
+{{- end }}

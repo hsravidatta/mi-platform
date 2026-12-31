@@ -9,7 +9,9 @@ metadata:
     {{- include "mi.labels" (dict "root" $ "name" $name) | nindent 4 }}
     mi/tier: {{ $c.tier | default (ternary "lab" "platform" (default false $c.lab)) }}
 spec:
-  replicas: {{ $c.replicas | default 1 }}
+  {{- if not $c.autoscale }}
+  replicas: {{ $c.replicas | default 1 }}             # with autoscale the HorizontalPodAutoscaler owns the count
+  {{- end }}
   {{- if $c.recreate }}
   strategy: {type: Recreate, rollingUpdate: null}   # null clears the old rolling settings when a running Deployment switches
   {{- end }}
@@ -27,6 +29,11 @@ spec:
       {{- end }}
     spec:
       enableServiceLinks: false
+      {{- if and $c.serviceAccount $.Values.cluster.view }}
+      serviceAccountName: {{ $c.serviceAccount }}
+      {{- else }}
+      automountServiceAccountToken: false            # no Kubernetes API access for the other services
+      {{- end }}
       {{- with $c.hostname }}
       hostname: {{ . }}
       {{- end }}
@@ -34,6 +41,16 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       terminationGracePeriodSeconds: {{ $c.terminationGracePeriodSeconds | default 30 }}
+      {{- if $c.spread }}
+      topologySpreadConstraints:                       # production: replicas across availability zones and nodes
+        {{- range list "topology.kubernetes.io/zone" "kubernetes.io/hostname" }}
+        - maxSkew: 1
+          topologyKey: {{ . }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "mi.selector" (dict "root" $ "name" $name) | nindent 14 }}
+        {{- end }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ include "mi.image" (dict "root" $ "key" $c.image) }}
@@ -117,6 +134,33 @@ spec:
       nodePort: {{ .nodePort }}
       {{- end }}
     {{- end }}
+{{- end }}
+{{- with $c.autoscale }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mi.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ $name }}}
+  minReplicas: {{ .min | default 2 }}
+  maxReplicas: {{ .max | default 6 }}
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: {{ .cpu | default 70 }}}}
+{{- end }}
+{{- if $c.pdb }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "mi.labels" (dict "root" $ "name" $name) | nindent 4 }}
+spec:
+  maxUnavailable: 1                                    # node drains and upgrades take one pod at a time
+  selector:
+    matchLabels: {{- include "mi.selector" (dict "root" $ "name" $name) | nindent 6 }}
 {{- end }}
 {{- end }}
 {{- end }}

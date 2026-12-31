@@ -14,6 +14,13 @@ global:
 # like docker compose's env_file; LOB agents get only their own keys from it (secretEnv).
 envSecret: mi-env
 
+# Admin → Platform → Cluster. view: the API pod gets read-only access to this namespace (pods, logs, deployments,
+# events, volumes) and to the node list. restart: admins may also ask for a rolling restart of a platform service.
+profile: dev                     # dev | prod: shown on Admin → Cluster, which judges production-only items by it
+cluster:
+  view: true
+  restart: true
+
 lab:
   enabled: true                  # emulators, lab hosts, lab monitor and demo seeding; false in production
 
@@ -150,6 +157,7 @@ components:
     enabled: true
     image: core
     appEnv: true
+    serviceAccount: mi-api           # reads the cluster for Admin → Cluster (templates/rbac.yaml)
     replicas: 1
     command: ["sh", "-c", "exec uvicorn mi.api.app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*' --workers ${API_WORKERS:-2}"]
     ports: [{name: http, port: 8000}]
