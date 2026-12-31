@@ -3568,7 +3568,7 @@ const ADM_NAV = [
   ["Access", [["signin", "Sign-in (SSO)", "entra"], ["users", "Users"], ["roles", "Roles"], ["impersonation", "Impersonation"], ["ownership", "MI ownership"]]],
   ["Agents", [["agents", "Agent registry", "agents"], ["templates", "Message templates"]]],
   ["Remediation", [["awx", "AWX"], ["awxcatalog", "AWX catalog"], ["vault", "Vault & credentials"], ["hosts", "Hosts & target groups"], ["remactions", "Action mapping"], ["runbooks", "Runbooks"], ["remguard", "Guard rails"]]],
-  ["Platform", [["general", "General & branding", "tls"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit & sign-in"]]]];
+  ["Platform", [["general", "General & branding", "tls"], ["cluster", "Cluster", "cluster"], ["models", "AI models", "litellm"], ["usage", "AI usage"], ["agentbehaviour", "Agent behaviour"], ["scale", "Performance & scale"], ["datastore", "Database & cache"], ["network", "Network"], ["demo", "Demo lab", "lab"], ["audit", "Audit & sign-in"]]]];
 const INTEGRATIONS = ["servicenow", "teams", "opsramp", "dynatrace", "splunk", "appdynamics", "email"];
 const GROUPS = {
   servicenow: ["ServiceNow", ["servicenow"], `One instance, one integration user. <b>Modules</b>: Major Incident Management (intake, declaration, resolution), Change Management (read only: recent changes for context, changes linked to an MI), Problem Management (open problems, the RCA problem record) and ITOM (CMDB relationships and Event Management alerts). Mode <b>pdi</b> uses your instance with Basic auth. The test checks the network, credentials, the user's roles and time zone, each module's table and that incident numbers match.`],
@@ -3649,6 +3649,75 @@ async function adminTest(cid, root, out, send) {
   catch (e) { out.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
+/* Admin → Platform → Cluster (Kubernetes): nodes, services, pods, volumes, warning events; logs; admin-only restart */
+const mib = n => n == null ? "—" : n >= 1024 ? `${(n / 1024).toFixed(1)} GiB` : `${n} MiB`;
+const mcpu = n => n == null ? "—" : n >= 1000 ? `${(n / 1000).toFixed(n % 1000 ? 1 : 0)} CPU` : `${n}m`;
+function clusterHtml(c) {
+  if (c.error) return `<div class="card"><h2>Cluster</h2><div class="empty">${esc(c.error)}</div></div>`;
+  if (!c.kubernetes) return `<div class="card"><h2>Cluster</h2><div class="empty">${esc(c.message || "Not running on Kubernetes.")}</div></div>`;
+  const s = c.summary || {}, tierPill = t => t ? `<span class="pill">${esc(t)}</span>` : "";
+  const bar = (used, cap) => used == null || !cap ? "" : `<div style="height:4px;background:var(--line);border-radius:2px;margin-top:3px"><div style="height:4px;width:${Math.min(100, Math.round(used / cap * 100))}%;background:${used / cap > .85 ? "var(--crit)" : used / cap > .7 ? "var(--warn)" : "var(--ok)"};border-radius:2px"></div></div>`;
+  return `<div class="card"><div class="row"><h2 style="margin:0">Cluster</h2>${stPill(s.status || "ok", s.message)}<span class="spacer"></span>
+      <span class="muted small">Kubernetes ${esc(c.version || "?")} · namespace <span class="mono">${esc(c.namespace)}</span></span><button id="cl-refresh">Refresh</button></div>
+    <p class="small muted">What Kubernetes runs for the platform, read with the API's own read-only access. ${c.restart_allowed ? "<b>Restart</b> does a rolling restart (new pods start, old ones stop once the new ones are ready; a service that allows one pod at a time stops first). Admins only, recorded in the audit log." : "Restart is switched off in this install (Helm value <span class=mono>cluster.restart</span>)."}</p>
+    ${(c.notes || []).map(n => `<div class="small dim">ℹ ${esc(n)}</div>`).join("")}</div>
+  <div class="card" style="margin-top:14px"><h2>Nodes (${c.nodes.length})</h2>
+    <table><tr><th>Node</th><th>Status</th><th>Type / zone</th><th>CPU</th><th>Memory</th><th>Kubelet</th><th>Age</th></tr>
+    ${c.nodes.map(n => `<tr><td class="mono small">${esc(n.name)}</td><td>${stPill(n.ready ? (n.pressure.length ? "warn" : "ok") : "fail", n.ready ? (n.pressure.join(", ") || "Ready") : "Not ready")}</td>
+      <td class="small">${esc(n.instance || "—")}${n.zone ? ` · ${esc(n.zone)}` : ""}</td>
+      <td class="small">${n.cpu_used_m != null ? `${mcpu(n.cpu_used_m)} of ` : ""}${mcpu(n.cpu_m)}${bar(n.cpu_used_m, n.cpu_m)}</td>
+      <td class="small">${n.mem_used_mi != null ? `${mib(n.mem_used_mi)} of ` : ""}${mib(n.mem_mi)}${bar(n.mem_used_mi, n.mem_mi)}</td>
+      <td class="small dim">${esc(n.kubelet)}</td><td class="small dim">${esc(n.age)}</td></tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:14px"><h2>Services (${c.deployments.length})</h2>
+    <table><tr><th>Service</th><th>Ready</th><th>Autoscaling</th><th>Requests (per pod)</th><th>Restarts</th><th>Image</th><th>Age</th><th></th></tr>
+    ${c.deployments.map(d => `<tr><td><b>${esc(d.name)}</b> ${tierPill(d.tier)}${d.restarted_at ? `<div class="small dim">last restart asked ${esc(d.restarted_at.replace("T", " ").replace("Z", " UTC"))}</div>` : ""}</td>
+      <td>${stPill(d.ready >= d.desired ? "ok" : d.ready === 0 && d.desired > 0 ? (d.tier === "lab" ? "warn" : "fail") : "warn", `${d.ready}/${d.desired}`)}</td>
+      <td class="small">${d.autoscale ? `${d.autoscale.min}–${d.autoscale.max} (now ${d.autoscale.current ?? "?"})` : `<span class="dim">fixed</span>`}</td>
+      <td class="small">${d.cpu_req_m ? mcpu(d.cpu_req_m) : "—"} · ${d.mem_req_mi ? mib(d.mem_req_mi) : "—"}</td>
+      <td class="small">${d.restarts || 0}</td><td class="small mono">${esc(d.image)}</td><td class="small dim">${esc(d.age)}</td>
+      <td>${c.restart_allowed && d.mine ? `<button class="ghost small" data-cl-restart="${esc(d.name)}" data-cl-tier="${esc(d.tier)}" data-cl-strategy="${esc(d.strategy)}">Restart</button>` : ""}</td></tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:14px"><h2>Pods (${c.pods.length})</h2>
+    <table><tr><th>Pod</th><th>Ready</th><th>Status</th><th>Restarts</th><th>CPU</th><th>Memory</th><th>Node</th><th>Age</th><th></th></tr>
+    ${c.pods.map(p => `<tr><td class="mono small">${esc(p.name)}</td><td>${stPill(p.ok ? "ok" : ["Succeeded", "Completed"].includes(p.status) ? "skip" : "fail", p.ready)}</td>
+      <td class="small">${esc(p.status)}</td><td class="small">${p.restarts}${p.last_restart ? `<div class="dim">${esc(p.last_restart)}</div>` : ""}</td>
+      <td class="small">${mcpu(p.cpu_m)}</td><td class="small">${mib(p.mem_mi)}</td>
+      <td class="small dim mono">${esc(p.node)}</td><td class="small dim">${esc(p.age)}</td>
+      <td style="white-space:nowrap"><button class="ghost small" data-cl-logs="${esc(p.name)}" data-cl-c="${esc(p.containers[0] || "")}">Logs</button>${p.restarts ? `<button class="ghost small" data-cl-logs="${esc(p.name)}" data-cl-c="${esc(p.containers[0] || "")}" data-cl-prev="1" title="the run before the last restart">Before restart</button>` : ""}</td></tr>`).join("")}</table>
+    <div id="cl-log" style="margin-top:10px"></div></div>
+  <div class="card" style="margin-top:14px"><h2>Volumes (${c.volumes.length})</h2>
+    <table><tr><th>Volume</th><th>Size</th><th>Access</th><th>Storage class</th><th>Used on</th><th>Status</th></tr>
+    ${c.volumes.map(x => `<tr><td class="mono small">${esc(x.name)}</td><td class="small">${esc(x.size)}</td><td class="small">${esc(x.modes.join(", "))}</td>
+      <td class="small">${esc(x.class || "default")}${x.provisioner ? `<div class="dim">${esc(x.provisioner)}</div>` : ""}</td><td class="small mono">${esc(x.nodes.join(", ") || "—")}</td>
+      <td>${x.warn ? `${stPill("warn", "Warning")}<div class="small" style="color:var(--warn)">${esc(x.warn)}</div>` : stPill(x.phase === "Bound" ? "ok" : "warn", x.phase)}</td></tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:14px"><h2>Warning events (last hour)</h2>
+    ${c.events.length ? `<table><tr><th>When</th><th>Object</th><th>Reason</th><th>Message</th></tr>${c.events.map(e => `<tr><td class="small dim">${esc(e.ago)} ago${e.count > 1 ? ` · ×${e.count}` : ""}</td><td class="small mono">${esc(e.object)}</td><td class="small"><b>${esc(e.reason)}</b></td><td class="small">${esc(e.message)}</td></tr>`).join("")}</table>` : `<div class="empty">No warnings in the last hour.</div>`}</div>`;
+}
+function clusterWire(v) {
+  v.querySelector("#cl-refresh")?.addEventListener("click", () => render(true));
+  v.querySelectorAll("[data-cl-restart]").forEach(b => b.onclick = async () => {
+    const n = b.dataset.clRestart, data = b.dataset.clTier === "data", one = b.dataset.clStrategy === "Recreate";
+    const why = data ? "This is a data store: while it restarts the platform cannot read or write it (MIs pause and resume; nothing is lost)."
+      : one ? "This service runs one pod at a time: it stops, then starts again (a few seconds without it; queued work waits)."
+      : "New pods start first; the old ones stop once the new ones are ready, so the service stays up.";
+    if (!await confirmDlg(`Restart ${n}?`, why, "Restart", data || one)) return;
+    b.disabled = true;
+    try { await post(`/api/admin/cluster/restart/${encodeURIComponent(n)}`); toast(`Restarting ${esc(n)}… refresh in a few seconds to follow it.`, "ok", 8000); setTimeout(() => ROUTE.tab === "cluster" && render(true), 6000); }
+    catch (e) { toast(esc(e.message), "err", 9000); b.disabled = false; }
+  });
+  v.querySelectorAll("[data-cl-logs]").forEach(b => b.onclick = async () => {
+    const out = v.querySelector("#cl-log"), pod = b.dataset.clLogs, prev = b.dataset.clPrev === "1";
+    out.innerHTML = `<div class="muted small"><span class="spin"></span> Reading the last 200 lines of ${esc(pod)}${prev ? " (before its last restart)" : ""}…</div>`;
+    try {
+      const r = await api(`/api/admin/cluster/logs?pod=${encodeURIComponent(pod)}&container=${encodeURIComponent(b.dataset.clC)}&tail=200${prev ? "&previous=true" : ""}`);
+      out.innerHTML = `<div class="row"><b class="mono small">${esc(pod)}</b><span class="muted small">${prev ? "before the last restart · " : ""}last 200 lines</span><span class="spacer"></span><button class="ghost small" id="cl-copy">Copy</button><button class="ghost small" id="cl-close">Close</button></div>
+        <pre class="mono small" style="max-height:420px;overflow:auto;white-space:pre-wrap;background:var(--bg2, rgba(0,0,0,.25));padding:10px;border-radius:6px">${esc(r.text || "(no output)")}</pre>`;
+      out.querySelector("#cl-copy").onclick = () => navigator.clipboard.writeText(r.text || "").then(() => toast("Copied.", "ok"));
+      out.querySelector("#cl-close").onclick = () => { out.innerHTML = ""; };
+      out.scrollIntoView({behavior: "smooth", block: "nearest"});
+    } catch (e) { out.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  });
+}
+
 VIEWS.admin = async () => {
   if (!ME.admin) return `<div class="empty">Admin only. An admin can grant access in Admin → Users, or on the host: <span class="mono">mi admin grant-admin ${esc(ME.name)}</span></div>`;
   const tab = ROUTE.tab || "integrations", sub = INTEGRATIONS.includes(ROUTE.sub) ? ROUTE.sub : "servicenow", pane = ROUTE.pane === "test" ? "test" : "config";
@@ -3661,7 +3730,9 @@ VIEWS.admin = async () => {
   const worst = cids => cids.map(c => hmap[c]?.status).filter(Boolean).sort((x, y) => (RANK[y] || 0) - (RANK[x] || 0))[0];
   const dotSt = st => st ? `<span class="dot" style="background:${{ok: "var(--ok)", warn: "var(--warn)", fail: "var(--crit)"}[st] || "var(--dim)"}" title="${esc(st)}"></span>` : "";
   const dotFor = c => c === "*" ? dotSt(worst(INTEGRATIONS.flatMap(g => GROUPS[g][1]))) : dotSt(hmap[c]?.status);
-  const side = `<nav class="side" aria-label="Admin">${ADM_NAV.map(([h, items]) => `<h4>${h}</h4>${items.map(([k, l, c]) => `<a href="#/admin/${k}" class="${k === tab ? "on" : ""}">${c ? dotFor(c) : ""}${l}${k === "integrations" ? `<span class="c">${INTEGRATIONS.length}</span>` : ""}</a>`).join("")}`).join("")}
+  const PF = cfg.platform || {};
+  const navHidden = k => (k === "cluster" && !PF.kubernetes) || (k === "demo" && PF.lab === false);
+  const side = `<nav class="side" aria-label="Admin">${ADM_NAV.map(([h, items]) => `<h4>${h}</h4>${items.filter(([k]) => !navHidden(k)).map(([k, l, c]) => `<a href="#/admin/${k}" class="${k === tab ? "on" : ""}">${c ? dotFor(c) : ""}${l}${k === "integrations" ? `<span class="c">${INTEGRATIONS.length}</span>` : ""}</a>`).join("")}`).join("")}
     <h4>Elsewhere</h4><a href="#/workflow">Workflow editor</a></nav>`;
   let body = "";
   const pubBase = (by("general").find(s => s.key === "public_base_url") || {}).value || "";
@@ -3700,7 +3771,7 @@ VIEWS.admin = async () => {
     body = `<div class="card" data-group="${g}"><div class="row"><h2>${esc(title)}</h2>${cids.map(c => hmap[c] ? `<span title="${esc(hmap[c].message || "")}">${stPill(hmap[c].status, hmap[c].name)}</span>` : "").join("")}<span class="spacer"></span>
         ${by(g).length ? `<button class="primary" data-save="${g}">Save</button>` : ""}</div>
       <p class="small muted">${g === "general" ? "Public base URL (used in links on Teams cards and as the base of OAuth redirect URIs) and demo settings. <b>TLS certificate</b>: the test shows who issued the HTTPS certificate, its names and expiry (amber under 30 days, red under 7). To install your own, on the server: <span class=\"mono\">make k8s-cert CERT=mi.crt KEY=mi.key CHAIN=ca-chain.crt HOST=mi.example.com</span> (the private key never goes through the Cockpit)." : intro}</p>
-      <div class="form" style="margin-top:10px">${by(g).map(field).join("")}</div>
+      <div class="form" style="margin-top:10px">${by(g).filter(s => !(s.key === "demo_speed" && PF.lab === false)).map(field).join("")}</div>
       ${cids.length ? `<div class="row" style="margin-top:12px">${cids.map(c => `<button data-test="${c}">Test ${esc(hmap[c]?.name || c)}</button>`).join("")}</div>` : ""}
       <div class="out"></div></div>${g === "general" ? brandingCard() : ""}${g === "impersonation" ? await impLogCard() : ""}${["awx", "vault"].includes(g) ? await remExtra(g) : ""}${g === "ownership" ? `<div class="card" style="margin-top:14px"><h2>Changes of owner</h2>${ownTable(await api("/api/admin/ownership-log"))}</div>` : ""}${g === "knowledge" ? knExtra() : ""}${g === "rbgit" ? await gitExtra() : ""}${g === "awxcatalog" ? await catExtra() : ""}${g === "audit" ? auditExtra() : ""}`;
   } else if (tab === "templates") {
@@ -3741,18 +3812,20 @@ VIEWS.admin = async () => {
       <div class="chips" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">${Object.entries(d.vars).map(([k, vv]) => `<button type="button" class="chip mono small" data-tpl-var="${esc(k)}" title="${esc(vv)}">{{${esc(k)}}}</button>`).join("")}</div></div>`;
   } else if (tab === "datastore") {
     const ds = await api("/api/admin/datastore");
+    const RO = ds.datastore_editable === false, dis = RO ? " disabled" : "";
     const src = x => x.source === "admin" ? `<span class="pill">saved in Admin</span>` : `<span class="pill">from .env</span>`;
-    const inp = (k, key, val, type = "text", ph = "") => `<input type="${type}" data-ds="${k}" data-k="${key}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" autocomplete="off">`;
-    const sel = (k, key, val, opts) => `<select data-ds="${k}" data-k="${key}">${opts.map(o => `<option ${String(o) === String(val) ? "selected" : ""}>${o}</option>`).join("")}</select>`;
-    const chk = (k, key, val) => `<label style="padding:0;color:var(--text)"><input type="checkbox" data-ds="${k}" data-k="${key}" ${val ? "checked" : ""}> ${val ? "on" : "off"}</label>`;
-    const pw = (k, x) => `<input type="password" data-ds="${k}" data-k="password" autocomplete="new-password" placeholder="${x.password_set ? "•••••• (set) · leave blank to keep" : "not set"}">`;
+    const inp = (k, key, val, type = "text", ph = "") => `<input type="${type}" data-ds="${k}" data-k="${key}" value="${esc(val ?? "")}" placeholder="${esc(ph)}" autocomplete="off"${dis}>`;
+    const sel = (k, key, val, opts) => `<select data-ds="${k}" data-k="${key}"${dis}>${opts.map(o => `<option ${String(o) === String(val) ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+    const chk = (k, key, val) => `<label style="padding:0;color:var(--text)"><input type="checkbox" data-ds="${k}" data-k="${key}" ${val ? "checked" : ""}${dis}> ${val ? "on" : "off"}</label>`;
+    const pw = (k, x) => `<input type="password" data-ds="${k}" data-k="password" autocomplete="new-password"${dis} placeholder="${x.password_set ? "•••••• (set) · leave blank to keep" : "not set"}">`;
     const P = ds.postgres, R = ds.redis;
     body = `<div class="card"><div class="row"><h2 style="margin:0">Database &amp; cache</h2><span class="spacer"></span>
-        ${ds.supervised ? `<button id="ds-restart" class="ghost" title="Every platform service restarts and reconnects with the saved settings">Restart platform services</button>` : ""}</div>
-      <p class="small muted">Point the platform at a managed PostgreSQL (Amazon RDS / Aurora, Azure Database for PostgreSQL, Cloud SQL…) or a managed Redis / Valkey (ElastiCache, Azure Cache, Memorystore…). Settings are kept in <span class="mono">${esc(ds.file)}</span> on a volume shared by the services (passwords encrypted) because the database can't hold its own address. A value is saved <b>only if its connection test passes</b>, and applies when the services restart${ds.supervised ? "" : " (restart them with <span class=mono>scripts/dev_native.sh</span>)"}. Recovery from the host: <span class="mono">mi admin datastore-reset</span>.${ds.saved_at ? ` Last saved ${esc(tm(ds.saved_at))} by ${esc(ds.saved_by || "")}.` : ""}</p>
-      <div class="now" style="margin-top:6px"><div class="ic">ℹ</div><div class="d small">Moving to an <b>empty</b> database creates the schema on restart but does not copy settings, users or MI history: restore a <span class="mono">pg_dump</span> of the current database there first. Temporal keeps its own storage and is not affected.</div></div></div>
+        ${ds.supervised && !RO ? `<button id="ds-restart" class="ghost" title="Every platform service restarts and reconnects with the saved settings">Restart platform services</button>` : ""}${RO ? `<span class="pill">read-only on Kubernetes</span>` : ""}</div>
+      ${RO ? `<p class="small muted">On Kubernetes the database and cache are part of the deployment, so they are shown here read-only: set <span class="mono">PG_DSN</span> and <span class="mono">REDIS_URL</span> in <span class="mono">.env</span> (the <span class="mono">mi-env</span> secret) or the Helm values (for EKS: Amazon RDS, through RDS Proxy, and ElastiCache), then <span class="mono">make k8s-deploy</span>. <b>Test</b> checks the connection as configured. The services' replicas and restarts: <a href="#/admin/cluster">Admin → Cluster</a>.</p>` : ""}
+      <p class="small muted"${RO ? " hidden" : ""}>Point the platform at a managed PostgreSQL (Amazon RDS / Aurora, Azure Database for PostgreSQL, Cloud SQL…) or a managed Redis / Valkey (ElastiCache, Azure Cache, Memorystore…). Settings are kept in <span class="mono">${esc(ds.file)}</span> on a volume shared by the services (passwords encrypted) because the database can't hold its own address. A value is saved <b>only if its connection test passes</b>, and applies when the services restart${ds.supervised ? "" : " (restart them with <span class=mono>scripts/dev_native.sh</span>)"}. Recovery from the host: <span class="mono">mi admin datastore-reset</span>.${ds.saved_at ? ` Last saved ${esc(tm(ds.saved_at))} by ${esc(ds.saved_by || "")}.` : ""}</p>
+      <div class="now" style="margin-top:6px"${RO ? " hidden" : ""}><div class="ic">ℹ</div><div class="d small">Moving to an <b>empty</b> database creates the schema on restart but does not copy settings, users or MI history: restore a <span class="mono">pg_dump</span> of the current database there first. Temporal keeps its own storage and is not affected.</div></div></div>
     <div class="grid2" style="margin-top:14px">
-      <div class="card" data-dsc="postgres"><div class="row"><h2 style="margin:0">PostgreSQL</h2>${src(P)}<span class="spacer"></span><button data-dstest="postgres">Test</button><button class="primary" data-dssave="postgres">Save</button></div>
+      <div class="card" data-dsc="postgres"><div class="row"><h2 style="margin:0">PostgreSQL</h2>${src(P)}<span class="spacer"></span><button data-dstest="postgres">Test</button>${RO ? "" : `<button class="primary" data-dssave="postgres">Save</button>`}</div>
         <div class="form" style="margin-top:10px">
           <label>Host</label><div class="fv">${inp("postgres", "host", P.host, "text", "mydb.xxxx.eu-west-1.rds.amazonaws.com")}</div>
           <label>Port</label><div class="fv">${inp("postgres", "port", P.port, "number")}</div>
@@ -3763,8 +3836,8 @@ VIEWS.admin = async () => {
           <label>CA certificate file</label><div class="fv">${inp("postgres", "sslrootcert", P.sslrootcert, "text", "/app/state/rds-ca.pem")}<span class="src">for verify-ca / verify-full</span></div>
           <label>Application name</label><div class="fv">${inp("postgres", "application_name", P.application_name, "text", "mi-platform")}</div></div>
         <div class="out"></div>
-        ${P.source === "admin" ? `<p class="small"><a href="#" data-dsreset="postgres">Go back to .env (PG_DSN)</a></p>` : ""}</div>
-      <div class="card" data-dsc="redis"><div class="row"><h2 style="margin:0">Redis / Valkey</h2>${src(R)}<span class="spacer"></span><button data-dstest="redis">Test</button><button class="primary" data-dssave="redis">Save</button></div>
+        ${P.source === "admin" && !RO ? `<p class="small"><a href="#" data-dsreset="postgres">Go back to .env (PG_DSN)</a></p>` : ""}</div>
+      <div class="card" data-dsc="redis"><div class="row"><h2 style="margin:0">Redis / Valkey</h2>${src(R)}<span class="spacer"></span><button data-dstest="redis">Test</button>${RO ? "" : `<button class="primary" data-dssave="redis">Save</button>`}</div>
         <div class="form" style="margin-top:10px">
           <label>Host</label><div class="fv">${inp("redis", "host", R.host, "text", "mycache.xxxx.cache.amazonaws.com")}</div>
           <label>Port</label><div class="fv">${inp("redis", "port", R.port, "number")}</div>
@@ -3774,7 +3847,9 @@ VIEWS.admin = async () => {
           <label>TLS</label><div class="fv">${chk("redis", "tls", R.tls)}<span class="src">rediss:// — required by most managed services</span></div>
           <label>Verify certificate</label><div class="fv">${chk("redis", "tls_verify", R.tls_verify)}</div></div>
         <div class="out"></div>
-        ${R.source === "admin" ? `<p class="small"><a href="#" data-dsreset="redis">Go back to .env (REDIS_URL)</a></p>` : ""}</div></div>`;
+        ${R.source === "admin" && !RO ? `<p class="small"><a href="#" data-dsreset="redis">Go back to .env (REDIS_URL)</a></p>` : ""}</div></div>`;
+  } else if (tab === "cluster") {
+    body = clusterHtml(await api("/api/admin/cluster").catch(e => ({error: e.message})));
   } else if (tab === "scale") {
     const sc = await api("/api/admin/scale"), L = sc.load;
     body = `<div class="card" data-group="scale"><div class="row"><h2>Performance &amp; scale</h2><span class="spacer"></span><button class="primary" data-save="scale">Save</button></div>
@@ -3783,7 +3858,10 @@ VIEWS.admin = async () => {
         .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v" style="font-size:20px">${esc(String(v ?? "—"))}</div></div>`).join("")}</div>
       <div class="form">${by("scale").map(field).join("")}</div><div class="out"></div></div>
     <div class="card" style="margin-top:14px"><h2>Fixed when the platform starts</h2>
-      <p class="small muted">These size the processes and Postgres themselves, so they are read once at start-up and can't change while running. They are set in the deployment (<span class="mono">.env</span>, then <span class="mono">make up</span>) — shown here so you can see the current values.</p>
+      <p class="small muted">These size the processes and Postgres themselves, so they are read once at start-up and can't change while running. ${sc.kubernetes
+        ? `On Kubernetes they are set in the deployment: <span class="mono">.env</span> (the <span class="mono">mi-env</span> secret) or the Helm values (<span class="mono">values-prod.local.yaml</span>), then <span class="mono">make k8s-deploy</span>. Replicas, autoscaling and CPU/memory per service: <a href="#/admin/cluster">Admin → Cluster</a>.`
+        : `They are set in the deployment (<span class="mono">.env</span>, then <span class="mono">make up</span>) — shown here so you can see the current values.`}</p>
+      ${sc.kubernetes && Object.keys(sc.replicas || {}).length ? `<div class="chips" style="margin:6px 0 10px">${["api", "worker", "intake"].filter(k => k in sc.replicas).map(k => `<span class="pill">${k}: ${sc.replicas[k]} replica${sc.replicas[k] === 1 ? "" : "s"}</span>`).join("")}</div>` : ""}
       <table><tr><th>Setting</th><th>Now</th><th>Applies to</th><th>Guidance</th></tr>${sc.startup.map(x => `<tr><td><b>${esc(x.label)}</b><div class="small dim mono">${esc(x.key)}</div></td><td><b>${esc(String(x.value))}</b></td><td class="small">${esc(x.where)}</td><td class="small muted">${esc(x.why)}</td></tr>`).join("")}</table></div>`;
   } else if (tab === "usage") {
     body = `<div id="admusage"><div class="card"><div class="muted small"><span class="spin"></span> Loading AI usage…</div></div></div>`;
@@ -3888,6 +3966,7 @@ const keysBox = r => `<div class="now human" style="margin-top:10px"><div><b>Cop
 AFTER.admin = () => {
   const v = $("#view");
   if (ROUTE.tab === "usage") admUsage();
+  if (ROUTE.tab === "cluster") clusterWire(v);
   if (ROUTE.tab === "datastore") {
     const vals = k => { const o = {}; v.querySelectorAll(`[data-ds="${k}"]`).forEach(el => o[el.dataset.k] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value); return o; };
     const show = (k, r, extra = "") => { v.querySelector(`[data-dsc="${k}"] .out`).innerHTML = stepsHtml({status: r.ok ? "ok" : "fail", name: r.ok ? "Connection OK" : "Connection failed", message: extra, ms: r.steps.reduce((a, x) => a + (x.ms || 0), 0), steps: r.steps}); };

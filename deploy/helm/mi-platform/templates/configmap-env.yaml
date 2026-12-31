@@ -4,6 +4,9 @@ metadata:
   name: mi-env-defaults
   labels: {{- include "mi.labels" (dict "root" $ "name" "mi-env-defaults") | nindent 4 }}
 data:
+  MI_DEPLOYMENT: "kubernetes"
+  MI_LAB_ENABLED: {{ .Values.lab.enabled | quote }}
+  MI_CLUSTER_RESTART: {{ ternary "1" "0" (and .Values.cluster.view .Values.cluster.restart) | quote }}
 {{- range $k, $v := .Values.envDefaults }}
   {{ $k }}: {{ $v | toString | quote }}
 {{- end }}

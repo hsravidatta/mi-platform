@@ -27,6 +27,11 @@ spec:
       {{- end }}
     spec:
       enableServiceLinks: false
+      {{- if and $c.serviceAccount $.Values.cluster.view }}
+      serviceAccountName: {{ $c.serviceAccount }}
+      {{- else }}
+      automountServiceAccountToken: false            # no Kubernetes API access for the other services
+      {{- end }}
       {{- with $c.hostname }}
       hostname: {{ . }}
       {{- end }}

@@ -158,6 +158,29 @@ make k8s-cert CERT=mi.crt KEY=mi.key CHAIN=ca-chain.crt HOST=mi.example.com
 On EKS, better than a file you renew by hand: a certificate in **AWS Certificate Manager** on the load balancer, or
 **cert-manager** issuing and renewing `mi-tls` from your CA (ACME) or Let's Encrypt.
 
+## Admin → Platform → Cluster
+
+Shown when the platform runs on Kubernetes: nodes (ready, instance type, CPU and memory), services (ready / desired,
+autoscaling, requests, restarts, image), pods (status, last restart reason, CPU and memory with metrics-server, logs and
+the logs from before the last restart), volumes (with a warning when a ReadWriteOnce volume is used on several nodes:
+use EFS) and the warning events of the last hour. Its menu dot and Integration health turn amber or red when something
+is not ready.
+
+The API pod reads this with its own service account (`templates/rbac.yaml`): read-only on its namespace, the node list
+and storage classes. No other pod gets Kubernetes API access. With `cluster.restart: true` (default) admins also get a
+**Restart** button per service: a rolling restart, the same as `kubectl rollout restart`, limited by name to the
+platform's own deployments and recorded in the audit log. Turn either off in your values:
+
+```yaml
+cluster:
+  view: true      # false: no service account, no Cluster page
+  restart: false  # read-only page
+```
+
+On Kubernetes, Admin → Database & cache is read-only (the addresses belong to the deployment: `PG_DSN` / `REDIS_URL`
+in `.env` or the Helm values), Performance & scale shows the replicas, and the Demo lab page is hidden when
+`lab.enabled` is false. The proxy is never used for `*.svc` and `*.cluster.local` names or the API server.
+
 ## Day to day
 
 | Command | Does |
