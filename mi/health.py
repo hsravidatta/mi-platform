@@ -636,10 +636,13 @@ def diag_m365(deep: bool = True) -> dict:
     rows = m365.tokens()                               # newest first; only tokens issued in this mode
     stale = m365.foreign_tokens()
     if stale:
-        st.add("Connections from another mode", WARN,
-               f"{len(stale)} ignored ({', '.join(r['display'] or r['login'] for r in stale[:4])}): made in "
-               f"{'emulator' if mode == 'live' else 'live'} mode",
-               hint="they connect again from their profile menu; the old token is never sent")
+        # left over from the other mode (e.g. connected while Teams ran on the emulator): never sent, never counted
+        other = "emulator" if mode == "live" else "live"
+        st.add(f"Old {other} connections (ignored)", SKIP,
+               f"{len(stale)} from {other} mode, not used now: {', '.join(r['display'] or r['login'] for r in stale[:6])}",
+               hint="nothing to fix: they connect again from their profile menu if they need Teams, or remove them")
+        st.items[-1]["action"] = {"label": f"Remove {len(stale)}", "post": "/api/admin/m365/foreign",
+                                  "confirm": f"Remove {len(stale)} old {other} connection(s)? They can connect again any time."}
     senders = [r for r in rows if "ChannelMessage.Send" in (r["scopes"] or "")]
     st.add("Connected people", OK if senders else WARN,
            f"{len(rows)} connected, {len(senders)} can post" + (": " + ", ".join(r["display"] or r["login"] for r in senders[:5]) if senders else ""),

@@ -297,6 +297,18 @@ def brand_logo(mode: str) -> Response:
                                                     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
 
+@app.post("/api/admin/m365/foreign")
+def m365_remove_foreign(request: Request) -> dict:
+    """Remove Microsoft 365 connections left from the other mode (e.g. emulator ones after switching to live)."""
+    u = need_user(request)
+    if not access.is_admin(u):
+        raise HTTPException(403, "admins only")
+    from mi import m365, runtime
+    gone = m365.remove_foreign()
+    runtime.audit(u["name"], "teams", "m365_remove_foreign", f"removed {len(gone)}: {', '.join(gone)}"[:500])
+    return {"removed": gone}
+
+
 @app.post("/api/admin/brand/logo/{mode}")
 async def brand_upload(mode: str, request: Request, file: UploadFile = File(...)) -> dict:
     u = need_user(request)
